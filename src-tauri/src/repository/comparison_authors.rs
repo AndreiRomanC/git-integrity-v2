@@ -72,6 +72,29 @@ fn conversion_roots(diff: &git2::Diff, before: Option<&git2::Tree>, after: &git2
     Ok(roots)
 }
 
+// The compared snapshots establish a structural transition, even if its
+// removal and replacement were committed separately. At such a boundary we
+// cannot prove individual file edits. Ordinary edits while the folder exists
+// on both sides of a commit still qualify. Only inspect these few roots, not
+// each descendant or the submodule's contents/history.
+fn is_gap_conversion(before: Option<i32>, after: Option<i32>) -> bool {
+    matches!((before, after), (Some(0o40000), None) | (None, Some(0o40000)))
+}
+
+fn gap_conversion_roots(before: Option<&git2::Tree>, after: &git2::Tree, snapshot_roots: &HashSet<String>) -> Result<HashSet<String>, String> {
+    let mode = |tree: Option<&git2::Tree>, path: &str| match tree.map(|tree| tree.get_path(Path::new(path))) {
+        Some(Ok(entry)) => Ok(Some(entry.filemode())),
+        None => Ok(None),
+        Some(Err(e)) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Some(Err(e)) => Err(e.to_string()),
+    };
+    snapshot_roots.iter().filter_map(|path| {
+        match mode(before, path).and_then(|a| mode(Some(after), path).map(|b| is_gap_conversion(a, b))) {
+            Ok(true) => Some(Ok(path.clone())), Ok(false) => None, Err(error) => Some(Err(error)),
+        }
+    }).collect()
+}
+
 fn conversion_for_path<'a>(path: &'a str, roots: &HashSet<String>) -> Option<&'a str> {
     if roots.is_empty() { return None; }
     let mut prefix = path;
@@ -96,19 +119,25 @@ fn collect_for_paths(repo: &Repository, left: Oid, right: Oid, comparison_paths:
     }
     let started = Instant::now();
     let scoped = comparison_paths.is_some();
+    if comparison_paths.as_ref().is_some_and(Vec::is_empty) {
+        perf_log("comparison_authors: scoped_paths=0; authors=0; history walk skipped", started.elapsed());
+        return Ok(Vec::new());
+    }
+    let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
+    let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
+    let comparison = repo.diff_tree_to_tree(Some(&left_tree), Some(&right_tree), None).map_err(|e| e.to_string())?;
+    let mut snapshot_roots = conversion_roots(&comparison, Some(&left_tree), &right_tree)?;
     let relevant: HashSet<String> = if let Some(paths) = comparison_paths {
         // The caller supplies the exact loaded file/gitlink paths, including
         // folder scope. For workspaces do not intersect only HEAD's net diff:
         // a committed change may have been undone before a local edit.
         paths.into_iter().collect()
     } else {
-        let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
-        let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
-        let comparison = repo.diff_tree_to_tree(Some(&left_tree), Some(&right_tree), None).map_err(|e| e.to_string())?;
         comparison.deltas().flat_map(|d| {
             [d.old_file().path().map(normalized), d.new_file().path().map(normalized)].into_iter().flatten()
         }).collect()
     };
+    snapshot_roots.retain(|root| { let prefix = format!("{root}/"); relevant.iter().any(|path| path == root || path.starts_with(&prefix)) });
     if scoped && relevant.is_empty() {
         perf_log("comparison_authors: scoped_paths=0; authors=0; history walk skipped", started.elapsed());
         return Ok(Vec::new());
@@ -162,14 +191,17 @@ fn collect_for_paths(repo: &Repository, left: Oid, right: Oid, comparison_paths:
                     else { Some(commit.parent(parent_index).and_then(|p| p.tree()).map_err(|e| e.to_string())?) };
                 let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
                 let conversions = conversion_roots(&diff, parent_tree.as_ref(), &tree)?;
+                let gaps = gap_conversion_roots(parent_tree.as_ref(), &tree, &snapshot_roots)?;
                 for delta in diff.deltas() {
                     // Renames retain existing comparison semantics (delete/add).
                     for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
                         let path = normalized(path);
                         if relevant.contains(&path) {
-                            let conversion = conversion_for_path(&path, &conversions);
+                            let gap = conversion_for_path(&path, &gaps);
+                            let conversion = conversion_for_path(&path, &conversions).or(gap);
                             let structural_child = conversion.is_some_and(|root| root != path);
-                            let kind = if conversion.is_some() { "folder-submodule-conversion" }
+                            let kind = if gap.is_some() && structural_child { "unproven-structural-change" }
+                                else if conversion.is_some() { "folder-submodule-conversion" }
                                 else if delta.old_file().mode() == git2::FileMode::Commit || delta.new_file().mode() == git2::FileMode::Commit { "submodule-update" }
                                 else { "file-change" };
                             touched_scope |= !structural_child;
@@ -715,5 +747,53 @@ mod tests {
         fs::write(f.repo.path().join("shallow"), format!("{base}\n")).unwrap();
         let reopened = Repository::open(&f.path).unwrap();
         assert!(collect(&reopened, base, tip).unwrap_err().contains("shallow"));
+    }
+}
+
+#[cfg(test)]
+mod gap_conversion_tests {
+    use super::*;
+    use super::tests::Fixture;
+
+    #[test]
+    fn split_conversion_excludes_unproven_imports_but_keeps_later_edits_and_other_folders() {
+        let f = Fixture::new();
+        let base = f.entries("base", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let imported = f.commit("alice", &[("unit/imported", "copied\n"), ("unit/edited", "copied\n"), ("unit-other/own", "own\n")], &[removed]);
+        let edited = f.commit("alice", &[("unit/imported", "copied\n"), ("unit/edited", "copied\nnew edit\n"), ("unit-other/own", "own\n")], &[imported]);
+        for (left, right) in [(base, edited), (edited, base)] {
+            let authors = collect_for_paths(&f.repo, left, right, Some(vec!["unit/imported".into(), "unit/edited".into(), "unit-other/own".into()])).unwrap();
+            let author = authors.iter().find(|a| a.email == "alice").unwrap();
+            assert_eq!(author.paths, ["unit-other/own", "unit/edited"]);
+            assert_eq!(author.evidence["unit/imported"][0].kind, "unproven-structural-change");
+            assert_eq!(author.evidence["unit/imported"][0].witness_path.as_deref(), Some("unit"));
+        }
+        let scope = collect_for_paths(&f.repo, base, edited, Some(vec!["unit/imported".into()])).unwrap();
+        assert!(scope[0].paths.is_empty(), "unproven is not a personal touch or a Shared contributor");
+    }
+
+    #[test]
+    fn split_folder_to_submodule_does_not_claim_the_removed_file_contents() {
+        let f = Fixture::new();
+        let base = f.commit("bob", &[("unit/file", "bob's content\n")], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let packed = f.entries("alice", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[removed]);
+        let authors = collect_for_paths(&f.repo, base, packed, Some(vec!["unit".into(), "unit/file".into()])).unwrap();
+        let author = authors.iter().find(|a| a.email == "alice").unwrap();
+        assert_eq!(author.paths, ["unit"]);
+        assert_eq!(author.evidence["unit/file"][0].kind, "unproven-structural-change");
+    }
+
+    #[test]
+    fn ordinary_folder_additions_and_deletions_still_belong_to_the_recorded_author() {
+        let f = Fixture::new();
+        let base = f.commit("bob", &[("old/file", "old\n")], &[]);
+        let next = f.commit("alice", &[("new/file", "new\n")], &[base]);
+        let authors = collect(&f.repo, base, next).unwrap();
+        let author = authors.iter().find(|a| a.email == "alice").unwrap();
+        assert_eq!(author.paths, ["new/file", "old/file"]);
+        assert_eq!(author.evidence["new/file"][0].change, "Added");
+        assert_eq!(author.evidence["old/file"][0].change, "Deleted");
     }
 }

@@ -17,6 +17,7 @@ pub struct Introduction {
     date: String,
     parent: Option<String>,
     kind: String,
+    change: String,
     #[serde(flatten)]
     context: EvidenceContext,
     witness_path: String,
@@ -63,18 +64,22 @@ fn record(authors: &mut Authors, commit: &git2::Commit, path: &str, witness: Int
     Ok(())
 }
 
-fn witness(commit: &git2::Commit, path: &str, kind: &str, before: Option<Oid>, after: Option<Oid>, parent_repository: Option<&str>, context: &EvidenceContext) -> Result<Introduction, String> {
+fn witness(commit: &git2::Commit, path: &str, kind: &str, change: git2::Delta, before: Option<Oid>, after: Option<Oid>, parent_repository: Option<&str>, context: &EvidenceContext) -> Result<Introduction, String> {
     Ok(Introduction {
         commit: commit.id().to_string(), date: short_date(commit.time().seconds()),
         parent: if commit.parent_count() == 0 { None } else { Some(commit.parent_id(0).map_err(|e| e.to_string())?.to_string()) },
-        kind: kind.into(), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
+        kind: kind.into(), change: format!("{change:?}"), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
         after_revision: after.map(|id| id.to_string()), parent_repository: parent_repository.map(str::to_owned),
     })
 }
 
 fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
-    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &EvidenceContext, &mut Budget) -> Result<(), String>) -> Result<(), String> {
+    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &HashSet<String>, &EvidenceContext, &mut Budget) -> Result<(), String>) -> Result<(), String> {
     if repo.is_shallow() { return Err("Introduction history is incomplete: this repository is shallow. No partial results were applied.".into()); }
+    let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
+    let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
+    let endpoints = repo.diff_tree_to_tree(Some(&left_tree), Some(&right_tree), None).map_err(|e| e.to_string())?;
+    let snapshot_roots = conversion_roots(&endpoints, Some(&left_tree), &right_tree)?;
     for (tip, hide, side) in [(left, right, "left"), (right, left, "right")] {
         let context = EvidenceContext::new(repo, side);
         let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
@@ -90,7 +95,8 @@ fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
             let parent = if commit.parent_count() == 0 { None } else { Some(commit.parent(0).and_then(|p| p.tree()).map_err(|e| e.to_string())?) };
             let diff = repo.diff_tree_to_tree(parent.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
             let conversions = conversion_roots(&diff, parent.as_ref(), &tree)?;
-            visit(&commit, &diff, &conversions, &context, budget)?;
+            let gaps = gap_conversion_roots(parent.as_ref(), &tree, &snapshot_roots)?;
+            visit(&commit, &diff, &conversions, &gaps, &context, budget)?;
         }
     }
     budget.check()
@@ -132,7 +138,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
     };
     let mut authors = Authors::new();
     if relevant.is_empty() { return Ok(vec![]); }
-    walk(repo, left, right, &mut budget, |commit, diff, conversions, context, budget| {
+    walk(repo, left, right, &mut budget, |commit, diff, conversions, gaps, context, budget| {
         for delta in diff.deltas() {
             budget.check()?;
             let before = gitlink(delta.old_file()); let after = gitlink(delta.new_file());
@@ -141,11 +147,12 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
             };
             for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten().map(normalized) {
                 if relevant.contains(&path) {
-                    let conversion = conversion_for_path(&path, conversions);
-                    let kind = if conversion.is_some() {
+                    let gap = conversion_for_path(&path, gaps).filter(|root| *root != path);
+                    let conversion = conversion_for_path(&path, conversions).or(gap);
+                    let kind = if gap.is_some() { "unproven-structural-change" } else if conversion.is_some() {
                         if commit.parent_count() > 1 { "merge-folder-submodule-conversion" } else { "folder-submodule-conversion" }
                     } else { kind };
-                    record(&mut authors, commit, &path, witness(commit, conversion.unwrap_or(&path), kind, before, after, None, context)?, budget)?;
+                    record(&mut authors, commit, &path, witness(commit, conversion.unwrap_or(&path), kind, delta.status(), before, after, None, context)?, budget)?;
                 }
             }
         }
@@ -157,7 +164,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
         // Cache only this request's bounded set of pointer pairs; no repository
         // cache or polling. Repeated merges do not repeatedly diff child trees.
         let mut pairs: BTreeMap<(Option<Oid>, Option<Oid>), Vec<String>> = BTreeMap::new();
-        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, context, budget| {
+        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, _, context, budget| {
             for delta in diff.deltas() {
                 budget.check()?;
                 if ![delta.old_file().path(), delta.new_file().path()].into_iter().flatten().any(|p| normalized(p) == parent_path) { continue; }
@@ -191,7 +198,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
                 }
                 for path in &pairs[&pair] {
                     let kind = if commit.parent_count() > 1 { "parent-merge-submodule" } else { "parent-submodule-update" };
-                    record(&mut authors, commit, path, witness(commit, &parent_path, kind, before, after, Some(&parent.repository_path), context)?, budget)?;
+                    record(&mut authors, commit, path, witness(commit, &parent_path, kind, delta.status(), before, after, Some(&parent.repository_path), context)?, budget)?;
                 }
             }
             Ok(())
@@ -472,5 +479,26 @@ mod tests {
         fs::write(sub.repo.path().join("shallow"),format!("{base}\n")).unwrap();
         let reopened=Repository::open(&sub.path).unwrap();
         assert!(collect_introductions(&reopened,base,end,None,None).err().unwrap().contains("shallow"));
+    }
+}
+
+#[cfg(test)]
+mod gap_conversion_tests {
+    use super::*;
+    use crate::repository::comparison_authors::tests::Fixture;
+
+    #[test]
+    fn integrated_keeps_split_conversion_with_an_honest_reason_and_recorded_action() {
+        let f = Fixture::new();
+        let base = f.entries("base", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let imported = f.commit("alice", &[("unit/copied", "imported\n")], &[removed]);
+        let authors = collect_introductions(&f.repo, base, imported, None, None).unwrap();
+        let author = authors.iter().find(|a| a.email == "alice").unwrap();
+        assert!(author.paths.contains(&"unit/copied".into()));
+        let event = &author.evidence["unit/copied"][0];
+        assert_eq!(event.kind, "unproven-structural-change");
+        assert_eq!(event.change, "Added");
+        assert_eq!(event.witness_path, "unit");
     }
 }

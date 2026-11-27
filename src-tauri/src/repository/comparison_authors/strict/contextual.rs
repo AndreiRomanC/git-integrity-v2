@@ -118,6 +118,8 @@ impl Analysis<'_> {
             Proof::Other
         } else if let Some(root) = info.parents.first().map(|p| self.conversion_root(id, *p, path)).transpose()?.flatten() {
             Proof::Structure(id, info.parents.first().copied(), root)
+        } else if info.parents.first().map(|p| self.gap_conversion(id, *p, path)).transpose()?.unwrap_or(false) {
+            Proof::Unknown(SPLIT_CONVERSION)
         } else {
             let parent = info.parents.first().copied();
             let parent_path = match parent {

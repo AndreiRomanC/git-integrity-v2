@@ -5,6 +5,8 @@ use super::*;
 use std::sync::Arc;
 mod contextual;
 
+const SPLIT_CONVERSION: &str = "Folder/submodule transition spans separate commits; individual file edits at this boundary are unproven.";
+
 #[derive(Debug, Serialize, Default)]
 pub struct Contributions {
     paths: Vec<String>,
@@ -38,6 +40,7 @@ struct Analysis<'a> {
     repo: &'a Repository,
     author: &'a str,
     exclusive: HashMap<Oid, &'static str>, // event's comparison side, from the existing walk
+    snapshot_roots: HashSet<String>,
     commits: HashMap<Oid, CommitInfo>,
     entries: HashMap<(Oid, String), Option<Entry>>,
     texts: HashMap<Oid, Arc<Text>>,
@@ -273,13 +276,16 @@ impl<'a> Analysis<'a> {
         } else if info.author == self.author {
             if let Some(root) = info.parents.first().map(|parent| self.conversion_root(id, *parent, path)).transpose()?.flatten() {
                 Proof::Structure(id, info.parents.first().copied(), root)
-            } else if let (Probe::Line(line, false), Some(parent)) = (probe, info.parents.first()) {
-                // A->B->C must not credit B's author merely because A is still
-                // absent. Replacement provenance is proved by surviving added
-                // lines; absence alone proves only a standalone deletion hunk.
-                if self.standalone_deletion(id, *parent, path, line)? {
-                    Proof::Own(id, Some(*parent), path.into())
-                } else { Proof::Other } // replaced line, not a surviving standalone deletion
+            } else if let Some(parent) = info.parents.first() {
+                if self.gap_conversion(id, *parent, path)? {
+                    Proof::Unknown(SPLIT_CONVERSION)
+                } else if let Probe::Line(line, false) = probe {
+                    // Replacement absence alone is not a surviving deletion.
+                    // A -> B -> C must not credit the author of overwritten B.
+                    if self.standalone_deletion(id, *parent, path, line)? {
+                        Proof::Own(id, Some(*parent), path.into())
+                    } else { Proof::Other }
+                } else { Proof::Own(id, Some(*parent), path.into()) }
             } else { Proof::Own(id, info.parents.first().copied(), path.into()) }
         } else { Proof::Other };
         self.proofs.insert(key, proof.clone());
@@ -300,6 +306,19 @@ impl<'a> Analysis<'a> {
             }
         }
         Ok(None)
+    }
+
+    fn gap_conversion(&mut self, child: Oid, parent: Oid, path: &str) -> Result<bool, String> {
+        let mut prefix = path;
+        while let Some((ancestor, _)) = prefix.rsplit_once('/') {
+            prefix = ancestor;
+            if self.snapshot_roots.contains(prefix) {
+                let before = self.entry(parent, prefix)?.map(|e| e.mode);
+                let after = self.entry(child, prefix)?.map(|e| e.mode);
+                if is_gap_conversion(before, after) { return Ok(true); }
+            }
+        }
+        Ok(false)
     }
 
     fn standalone_deletion(&mut self, id: Oid, parent: Oid, path: &str, line: &[u8]) -> Result<bool, String> {
@@ -352,10 +371,11 @@ fn collect_strict_candidates(repo: &Repository, left: Oid, right: Oid, author: &
             }
         }
     }
-    let mut analysis = Analysis { repo, author, exclusive, commits: HashMap::new(), entries: HashMap::new(), texts: HashMap::new(), renames: HashMap::new(), proofs: HashMap::new(), deletions: HashMap::new(), unchanged_origins: HashMap::new(), started, visits: 0, bytes: 0, peak_bytes: 0, current_path: String::new(), request_id, file_total: 0, outcomes: [0; 3], file_started: started, file_visits: 0, probes: 0, probes_done: 0, detail_logs: 0 };
     let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
     let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
     let mut diff = repo.diff_tree_to_tree(Some(&left_tree), Some(&right_tree), None).map_err(|e| e.to_string())?;
+    let snapshot_roots = conversion_roots(&diff, Some(&left_tree), &right_tree)?;
+    let mut analysis = Analysis { repo, author, exclusive, snapshot_roots, commits: HashMap::new(), entries: HashMap::new(), texts: HashMap::new(), renames: HashMap::new(), proofs: HashMap::new(), deletions: HashMap::new(), unchanged_origins: HashMap::new(), started, visits: 0, bytes: 0, peak_bytes: 0, current_path: String::new(), request_id, file_total: 0, outcomes: [0; 3], file_started: started, file_visits: 0, probes: 0, probes_done: 0, detail_logs: 0 };
     let (removed, added) = rename_counts(&diff);
     let mut options = git2::DiffFindOptions::new();
     options.renames(true).exact_match_only(true).rename_threshold(100).rename_limit(200);
@@ -461,8 +481,10 @@ fn collect_strict_candidates(repo: &Repository, left: Oid, right: Oid, author: &
             match analysis.contextual(left, right, old_path, new_path)? {
                 Proof::Own(commit, parent, path) => witness = Some((commit, parent, path)),
                 proof @ Proof::Structure(..) => structure = Some(proof),
-                Proof::Unknown(actual) => reason = Some(actual),
-                Proof::Other => reason = None,
+                // A fallback without its own witness must not replace the
+                // concrete structural uncertainty found by the line trace.
+                Proof::Unknown(actual) => { if reason != Some(SPLIT_CONVERSION) { reason = Some(actual); } },
+                Proof::Other => { if reason != Some(SPLIT_CONVERSION) { reason = None; } },
             }
         }
         let structural_root = if witness.is_none() {
@@ -484,9 +506,15 @@ fn collect_strict_candidates(repo: &Repository, left: Oid, right: Oid, author: &
                 // The witness's historic path may differ after an exact rename.
                 let pointer = analysis.entry(*commit, witness_path)?.is_some_and(|e| e.mode == 0o160000)
                     || match parent { Some(parent) => analysis.entry(*parent, witness_path)?.is_some_and(|e| e.mode == 0o160000), None => false };
+                let prior = parent.map(|id| analysis.entry(id, witness_path)).transpose()?.flatten();
+                let current = analysis.entry(*commit, witness_path)?;
+                let action = match (prior, current) {
+                    (None, Some(_)) => "Added", (Some(_), None) => "Deleted",
+                    (Some(a), Some(b)) if a.mode != b.mode => "Typechange", _ => "Modified",
+                };
                 let kind = if structural_root.is_some() { "folder-submodule-conversion" } else if pointer { "submodule-update" } else { "file-change" };
                 let side = analysis.exclusive.get(commit).copied().ok_or("Attribution witness is outside the compared history.")?;
-                result.evidence.insert(path, vec![ComparisonTouch { commit: commit.to_string(), date: short_date(analysis.commit(*commit)?.time), parent: parent.map(|p| p.to_string()), change: if structural_root.is_some() { "Folder/submodule conversion" } else { "Surviving contribution" }.into(), direct: true, kind, context: EvidenceContext::new(repo, side), witness_path: Some(witness_path.clone()) }]);
+                result.evidence.insert(path, vec![ComparisonTouch { commit: commit.to_string(), date: short_date(analysis.commit(*commit)?.time), parent: parent.map(|p| p.to_string()), change: if structural_root.is_some() { "Folder/submodule conversion" } else { action }.into(), direct: true, kind, context: EvidenceContext::new(repo, side), witness_path: Some(witness_path.clone()) }]);
             } else if let Some(reason) = reason {
                 result.ambiguous_paths.insert(path, reason.into());
             } else { result.no_contribution_paths.push(path); }
@@ -945,4 +973,54 @@ mod tests {
         assert!(result.ambiguous_paths["one-line.xml"].contains("64 KiB"));
         assert!(result.no_contribution_paths.is_empty());
     }
+}
+
+#[cfg(test)]
+mod gap_conversion_tests {
+    use super::*;
+    use crate::repository::comparison_authors::tests::Fixture;
+
+    #[test]
+    fn split_conversion_is_inconclusive_for_imports_but_proves_independent_later_edits() {
+        let f = Fixture::new();
+        let base = f.entries("base", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let imported = f.commit("alice", &[("unit/copied", "copied\n"), ("unit/own", "copied\n")], &[removed]);
+        let edited = f.commit("alice", &[("unit/copied", "copied\n"), ("unit/own", "copied\nmy independent edit\n")], &[imported]);
+        for (left, right) in [(base, edited), (edited, base)] {
+            let result = collect_strict(&f.repo, left, right, "email:alice").unwrap();
+            assert!(!result.paths.contains(&"unit/copied".into()));
+            assert!(result.ambiguous_paths["unit/copied"].contains("separate commits"));
+            assert!(result.paths.contains(&"unit/own".into()));
+            assert_eq!(result.evidence["unit/own"][0].change, "Modified");
+        }
+    }
+
+    #[test]
+    fn split_conversion_deletions_do_not_become_personal_content_removals() {
+        let f = Fixture::new();
+        let base = f.commit("bob", &[("unit/file", "bob's content\n")], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let packed = f.entries("alice", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[removed]);
+        let result = collect_strict(&f.repo, base, packed, "email:alice").unwrap();
+        assert!(!result.paths.contains(&"unit/file".into()));
+        assert!(result.ambiguous_paths["unit/file"].contains("separate commits"), "{:?}", result);
+    }
+
+    #[test]
+    fn repetitive_context_cannot_reclassify_a_split_import_as_a_personal_edit() {
+        let f = Fixture::new();
+        let base = f.entries("base", &[("unit", "1111111111111111111111111111111111111111", 0o160000)], &[]);
+        let removed = f.commit("alice", &[], &[base]);
+        let xml = "<A>\n1\n</A>\n<B>\n1\n</B>\n<C>\n2\n</C>\n<D>\n2\n</D>\n";
+        let imported = f.commit("alice", &[("unit/data.xml", xml)], &[removed]);
+        let result = collect_strict(&f.repo, base, imported, "email:alice").unwrap();
+        assert!(!result.paths.contains(&"unit/data.xml".into()));
+        assert!(result.ambiguous_paths["unit/data.xml"].contains("separate commits"));
+        let edited = f.commit("alice", &[("unit/data.xml", &xml.replacen("1", "2", 1))], &[imported]);
+        let result = collect_strict(&f.repo, base, edited, "email:alice").unwrap();
+        assert!(result.paths.contains(&"unit/data.xml".into()));
+        assert_eq!(result.evidence["unit/data.xml"][0].commit, edited.to_string());
+    }
+
 }

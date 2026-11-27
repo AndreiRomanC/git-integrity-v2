@@ -205,7 +205,7 @@ test('real renderers use projected rows, keep parent navigation on empty results
     const refs=new Proxy({}, {get(o,k){return o[k] ||= makeElement();}});
     const state={repository:{path:'/repo'},view:'commander',compareMode:submodule?'submodule':'git',gitCompareMode:'refs',commanderPath:'src',commanderRows:[row('src/deep','folder'),row('src/solo')],compareFlatMode:false,subCompareFlatMode:false,compareFlatFilter:'all',subCompareFlatFilter:'all',
       branchCompareLeftRevision:'a',branchCompareRightRevision:'b',submoduleCompare:{submodulePath:'module',rows:[row('src/deep','folder'),row('src/solo')],leftRevision:'a',rightRevision:'b'}};
-    const opened=[],h={...helpers,state,refs,$,esc:String,localDriveWorkspace:null,renderComparisonLocation(){},renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},
+    const opened=[],h={...helpers,state,refs,$,esc:String,comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]},localDriveWorkspace:null,renderComparisonLocation(){},renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},
       commanderComparisonSpec:()=>({workspace:false,repositoryPath:'/repo'}),comparisonRepository:()=>state.repository,comparisonBranches:()=>[],revisionDisplay:String,iconFor:()=>'',
       renderSubmoduleCompareOptions(){},renderSubmoduleCompareCommitList(){},logComparisonAuthorDisplay(){},bindComparisonEvidence(){},
       renderComparisonScopedFilter:()=>({model,scopeRows:leaves}),commanderSide:e=>e?.relative_path||'',compareStatusText:String,

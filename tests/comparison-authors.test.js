@@ -178,7 +178,7 @@ test('display diagnostics distinguish failure from empty results without logging
 
 test('strict failure and pending analysis are not presented as a successful empty filter', () => {
   const model = {selected:'email:a@test',directOnly:true};
-  assert.match(comparisonAuthorEmptyMessage(model), /Analyzing/);
+  assert.match(comparisonAuthorEmptyMessage(model), /Checking surviving contributions/);
   model.strictResult = {error:'budget exceeded'};
   assert.match(comparisonAuthorEmptyMessage(model), /could not finish/);
   assert.doesNotMatch(comparisonAuthorEmptyMessage(model), /No changed files match/);

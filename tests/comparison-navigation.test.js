@@ -38,6 +38,7 @@ function harness() {
       return { rows: [], left_revision: 'left-exact', right_revision: 'right-exact', remote_revision: 'remote-exact', local_revision: 'sub-head' };
     },
     workspaceComparisonAuthorContext: () => null,
+    comparisonFolderFilter: { hide() {}, render() {}, activeTerms: () => [] },
     esc: String,
   };
   vm.createContext(context);

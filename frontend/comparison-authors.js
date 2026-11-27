@@ -122,8 +122,9 @@ async function loadComparisonLeafScope(scope, load, retry = false) {
 }
 // Filter leaves first, then project them onto the current directory. Never
 // union unrelated children's authors to call a folder a "Shared file".
-function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query = '', filter = 'all'} = {}) {
-  const visible = row => (filter === 'all' || row.status === filter) && (!query ||
+function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query = '', filter = 'all', folderTerms = []} = {}) {
+  const keywords = flat ? folderTerms.map(term => term.trim().replace(/\\/g, '/').toLowerCase()).filter(Boolean) : [];
+  const visible = row => (filter === 'all' || row.status === filter) && (!keywords.length || comparisonFolderMatches(row, keywords)) && (!query ||
     [row.name, ...comparisonRowPaths(row)].filter(Boolean).join(' ').toLowerCase().includes(query));
   const candidates = (leafRows || []).filter(visible);
   const matching = candidates.filter(row => comparisonAuthorMatches(row, model));
@@ -143,6 +144,17 @@ function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query
     : directoryRows.filter(row => comparisonRowPaths(row).some(path => exact.has(path) ||
       ((row.local?.kind === 'folder' || row.remote?.kind === 'folder' || row.local?.kind === 'submodule' || row.remote?.kind === 'submodule') && descendants.has(path))));
   return {rows, candidates, matching, descendants};
+}
+// Match folders on either endpoint, including a submodule's own directory.
+// A filename containing a keyword does not make its parent folder qualify.
+function comparisonFolderMatches(row, keywords) {
+  const sides = [row.local, row.remote].filter(Boolean);
+  const entries = [{relative_path:row.relative_path, kind:sides.some(side => ['folder','submodule'].includes(side.kind)) ? 'folder' : 'file'}, ...sides];
+  return entries.some(entry => {
+    const path = (entry.relative_path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const folder = ['folder','submodule'].includes(entry.kind) ? path : path.slice(0, Math.max(0, path.lastIndexOf('/')));
+    return keywords.some(term => folder.includes(term));
+  });
 }
 function comparisonAuthorMode(model) {
   return model?.mode || (model?.selected ? 'touched' : 'all');
@@ -174,7 +186,7 @@ function comparisonContributorEvidence(row, model) {
 function comparisonStructuralIndex(authors) {
   const index = new Map();
   for (const author of authors) for (const [path, touches] of Object.entries(author.evidence || {})) {
-    const structural = touches.filter(touch => touch.kind === 'folder-submodule-conversion' && touch.witness_path !== path)
+    const structural = touches.filter(touch => ['folder-submodule-conversion','unproven-structural-change'].includes(touch.kind) && touch.witness_path !== path)
       .map(touch => ({...touch, path:touch.witness_path, authorKey:author.key, authorName:author.name, authorEmail:author.email}));
     if (structural.length) index.set(path, [...(index.get(path) || []), ...structural]);
   }
@@ -236,17 +248,17 @@ function comparisonAuthorEmptyMessage(model) {
   if (comparisonAuthorMode(model) === 'introduced') {
     if (model.introductionError) return 'Introduction history is incomplete or unavailable. No filtered results were applied; retry above.';
     if (!model.introductions) return 'Loading introduction history…';
-    if (!model.selected) return 'Choose an author under Introduced by author.';
-    return 'No compared items match this introducer and the current search/change-type filters.';
+    if (!model.selected) return 'Choose an author under Integrated by author.';
+    return 'No compared items match this introducer and the current filters.';
   }
   if (model?.error && comparisonAuthorMode(model) !== 'all') return 'Contributor history is unavailable. No filtered results were applied; retry above.';
   if (model?.authors === null && comparisonAuthorMode(model) !== 'all') return 'Loading contributor history…';
   if (comparisonAuthorMode(model) === 'shared') {
-    return 'No compared items match Shared files and the current search/change-type filters.';
+    return 'No compared items match Shared files and the current filters.';
   }
   if (comparisonAuthorStrict(model)) {
-    if (model.strictResult?.error) return 'Strict analysis could not finish. No results were applied; see the error above.';
-    if (!model.strictResult?.result || model.strictResult?.pending) return 'Analyzing actual contributions…';
+    if (model.strictResult?.error) return 'Surviving-contribution analysis could not finish. No results were applied; see the error above.';
+    if (!model.strictResult?.result || model.strictResult?.pending) return 'Checking surviving contributions…';
   }
   return 'No changed files match this filter';
 }
@@ -267,7 +279,7 @@ function comparisonAuthorEvidence(row, model) {
   const seen = new Set();
   return [row.relative_path, row.local?.relative_path, row.remote?.relative_path].filter(Boolean)
     .flatMap(path => ((comparisonAuthorStrict(model) ? model.strictResult?.result?.evidence : author.evidence)?.[path] || [])
-      .filter(touch => comparisonAuthorMode(model) === 'introduced' || comparisonAuthorStrict(model) || touch.kind !== 'folder-submodule-conversion' || touch.witness_path === path)
+      .filter(touch => comparisonAuthorMode(model) === 'introduced' || comparisonAuthorStrict(model) || !['folder-submodule-conversion','unproven-structural-change'].includes(touch.kind) || touch.witness_path === path)
       .map(touch => ({...touch, path:touch.witness_path || path})))
     .filter(touch => {
       const key = `${touch.parent_repository || ''}:${touch.path}:${touch.commit}:${touch.kind || ''}`;

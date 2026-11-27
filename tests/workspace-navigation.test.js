@@ -178,7 +178,8 @@ test('comparison renderer retains loading instead of painting a previous context
   const element=()=>({classList:{toggle(){}},setAttribute(){},closest(){return this;},value:'',innerHTML:''});
   const refs=new Proxy({}, {get(o,k){return o[k] ||= element();}});
   const c={state:{repository:{path:'/repo'},compareMode:'git',gitCompareMode:'refs',compareFlatMode:true,commanderComparisonLoading:{},commanderRows:['old']},
-    refs,localDriveWorkspace:null,renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},$:element};
+    refs,localDriveWorkspace:null,renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},$:element,
+    comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]}};
   load(['renderCommander'],c);c.renderCommander();
   assert.match(refs.commanderRows.innerHTML,/Loading comparison/);
   assert.doesNotMatch(refs.commanderRows.innerHTML,/old/);

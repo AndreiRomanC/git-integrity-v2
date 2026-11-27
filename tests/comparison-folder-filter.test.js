@@ -1,0 +1,70 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {comparisonViewRows, createComparisonAuthorCache, scopedComparisonAuthorContext, comparisonAuthorPartition} = require('../frontend/comparison-authors.js');
+
+const entry = (path, kind = 'file') => ({relative_path:path, kind});
+const row = (path, kind = 'file', status = 'modified') => ({relative_path:path, name:path.split('/').at(-1), status, local:entry(path,kind), remote:entry(path,kind)});
+const paths = rows => rows.map(r => r.relative_path);
+const view = (rows, terms, extra = {}, model = null) => comparisonViewRows(rows, rows, model, {flat:true, folderTerms:terms, ...extra});
+
+test('folder keywords are optional, case-insensitive OR substrings, never filename matches', () => {
+  const rows = [row('work/DEM/i/a.c'), row('work/farm/sub/b.c'), row('work/diagcom/c.c'), row('src/dem.c'), row('farm.c'), row('work/dem_extra/readme')];
+  assert.deepEqual(view(rows, []).rows, rows);
+  assert.deepEqual(paths(view(rows, [' dem ', 'FARM']).rows), ['work/DEM/i/a.c','work/farm/sub/b.c','work/dem_extra/readme']);
+  assert.deepEqual(view(rows, ['missing']).rows, []);
+  assert.deepEqual(view(rows, ['dem'], {flat:false}).rows, rows, 'hidden filters never affect Drill-down');
+});
+
+test('one-sided files, Windows paths, and renamed paths match their actual folders', () => {
+  const added = {...row('work/dem/new.c'), local:null, status:'remote-only'};
+  const deleted = {...row('work/farm/old.c'), remote:null, status:'local-only'};
+  const renamed = {...row('work/other/new.c'), local:entry('work/diagcom/old.c')};
+  const win = row('work\\DEM\\src\\item.c');
+  const root = row('diagcom.c');
+  assert.deepEqual(view([added,deleted,renamed,win,root], ['dem','farm','diagcom']).rows, [added,deleted,renamed,win]);
+  const reversed = {...renamed,local:renamed.remote,remote:renamed.local};
+  assert.deepEqual(view([reversed], ['diagcom']).rows, [reversed]);
+});
+
+test('submodule directories qualify by their own name, including folder conversions', () => {
+  const pointer = row('work/errm_dem','submodule');
+  const conversion = {...row('work/farm','folder','type-changed'),remote:entry('work/farm','submodule')};
+  const file = row('work/dem');
+  assert.deepEqual(view([pointer,conversion,file], ['dem','farm']).rows, [pointer,conversion]);
+});
+
+test('folder, author, change-type and search filters intersect without altering original rows', async () => {
+  const rows = [row('work/dem/a.c'), row('work/dem/b.c','file','local-only'),row('work/farm/a.c'),row('src/other.c')];
+  const original = JSON.stringify(rows);
+  const cache = createComparisonAuthorCache(async () => [{key:'alice',paths:[rows[0].relative_path,rows[2].relative_path]}]);
+  const model = cache.get(scopedComparisonAuthorContext({repositoryPath:'/repo',leftRevision:'a',rightRevision:'b'}, rows));
+  await cache.load(model); cache.select(model,'alice');
+  const result = view(rows, ['dem'], {query:'.c',filter:'modified'}, model);
+  assert.deepEqual(result.rows, [rows[0]]);
+  assert.equal(result.rows[0], rows[0], 'diff opens the exact unmodified source record');
+  assert.equal(JSON.stringify(rows), original);
+});
+
+test('strict summary and excluded rows use the same folder-filtered population', () => {
+  const rows = [row('dem/a.c'),row('dem/b.c'),row('farm/c.c')];
+  const model = {mode:'touched',selected:'alice',directOnly:true,authors:[{key:'alice',paths:paths(rows)}],paths:new Set(['dem/a.c']),
+    strictResult:{result:{paths:['dem/a.c'],no_contribution_paths:['dem/b.c','farm/c.c']}}};
+  const result = view(rows,['dem'],{},model);
+  const counts = comparisonAuthorPartition(result.candidates,model);
+  assert.equal(counts.total,2); assert.equal(counts.shown,1); assert.equal(counts.excluded,1);
+  assert.deepEqual(counts.noContribution.map(item => item.row), [rows[1]]);
+});
+
+test('changing folder keywords reuses author scope/history and keeps complete diff records', async () => {
+  let calls = 0;
+  const rows = [row('dem/a.c'),row('farm/b.c')];
+  const cache = createComparisonAuthorCache(async () => { calls++; return [{key:'alice',paths:paths(rows)}]; });
+  const context = {repositoryPath:'/repo',leftRevision:'a',rightRevision:'b'};
+  const model = cache.get(scopedComparisonAuthorContext(context,rows)); await cache.load(model); cache.select(model,'alice');
+  for (const terms of [['dem'],['farm'],['dem','farm'],[]]) {
+    const current = cache.get(scopedComparisonAuthorContext(context,rows));
+    assert.equal(current,model); await cache.load(current);
+    for (const item of view(rows,terms,{},current).rows) assert.ok(rows.includes(item));
+  }
+  assert.equal(calls,1);
+});
