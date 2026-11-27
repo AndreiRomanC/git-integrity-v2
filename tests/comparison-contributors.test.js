@@ -11,10 +11,10 @@ const app = fs.readFileSync(path.join(__dirname, '../frontend/app.js'), 'utf8');
 const context = {repositoryPath:'/repo', leftRevision:'start', rightRevision:'end'};
 const row = relative_path => ({relative_path, local:{relative_path, kind:'file'}, remote:{relative_path, kind:'file'}});
 const rows = [row('src/shared'), row('src/solo'), row('src/other'), row('src/unattributed')];
-const witness = (commit, parent = 'base') => ({commit, parent, date:'2026-10-25', direct:true, change:'Modified'});
+const witness = (commit, parent = 'base') => ({commit, parent, date:'2026-10-25', direct:true, side:'left', change:'Modified'});
 const authors = [
-  {key:'email:a@test', name:'Alice', email:'a@test', paths:['src/shared','src/solo'], evidence:{'src/shared':[witness('alice')],'src/solo':[witness('solo')]}},
-  {key:'email:b@test', name:'Bob', email:'b@test', paths:['src/shared','src/other'], evidence:{'src/shared':[witness('bob')],'src/other':[witness('other')]}},
+  {key:'email:a@test', name:'Alice', email:'a@test', paths:['src/shared','src/solo'], direct_paths:['src/shared','src/solo'], evidence:{'src/shared':[witness('alice')],'src/solo':[witness('solo')]}},
+  {key:'email:b@test', name:'Bob', email:'b@test', paths:['src/shared','src/other'], direct_paths:['src/shared','src/other'], evidence:{'src/shared':[witness('bob')],'src/other':[witness('other')]}},
 ];
 const matching = model => rows.filter(r => comparisonAuthorMatches(r, model)).map(r => r.relative_path);
 const esc = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
@@ -170,33 +170,26 @@ test('all/shared evidence is limited to row contributors and keeps exact witness
   }
 });
 
-test('existing selector includes introduction history; surviving checkbox is visible beside the author, outside Details', async () => {
-  const cache=createComparisonAuthorCache(async()=>authors);
-  const ui=renderer(cache), model=ui.render(); await cache.load(model);
-  ui.render();
+test('selector separates direct commits and commits plus merges, removes survival controls and clears a retained strict state', async () => {
+  const calls=[];const cache=createComparisonAuthorCache(async command=>{calls.push(command);return authors;});
+  const ui=renderer(cache), model=ui.render(); await cache.load(model);ui.render();
   assert.equal((ui.element.innerHTML.match(/<select /g)||[]).length,1);
-  assert.match(ui.element.innerHTML,/>All differences<.*Files touched by multiple authors.*optgroup label="Changes in non-merge commits"/);
-  assert.match(ui.element.innerHTML,/optgroup label="Integrated by author"/);
-  assert.doesNotMatch(ui.element.innerHTML,/Only files modified/);
-  assert.doesNotMatch(ui.element.innerHTML,/<details[^>]*>[\s\S]*data-author-direct[\s\S]*<\/details>/);
-  assert.match(ui.element.innerHTML,/data-author-direct[^>]*> Surviving only<\/label><details/);
-  assert.match(ui.element.innerHTML,/data-author-direct\s+disabled/);
+  assert.match(ui.element.innerHTML,/>All differences<.*Files touched by multiple authors.*optgroup label="Left branch \(no merged history\)"/);
+  assert.match(ui.element.innerHTML,/optgroup label="Commits \+ merges"/);
+  assert.doesNotMatch(ui.element.innerHTML,/data-author-direct|Surviving only|surviving contribution required/);
   const select=ui.element.querySelector('[data-author-select]'); select.value=authors[0].key; select.fire('change');
-  assert.equal(model.mode,'touched'); assert.equal(ui.h.renders,1);
-  ui.render();
-  assert.equal(ui.element.querySelector('[data-author-select]').value,authors[0].key);
-  assert.match(ui.element.innerHTML,/2 items shown · changed in this author’s non-merge commits/);
+  assert.equal(model.mode,'direct'); assert.equal(ui.h.renders,1);
   model.strict.set(authors[0].key,{result:{paths:['src/solo'],no_contribution_paths:['src/shared']}});
-  ui.element.querySelector('.comparison-author-help').open=true;
-  ui.element.querySelector('[data-author-direct]').fire('change',{checked:true}); ui.render();
+  cache.select(model,authors[0].key,'touched');cache.setDirectOnly(model,true);assert.deepEqual(matching(model),['src/solo']);
+  ui.element.querySelector('.comparison-author-help').open=true;ui.render();
+  assert.equal(model.directOnly,false,'removing the checkbox must also clear its hidden effect');
+  assert.deepEqual(matching(model),['src/shared','src/solo']);
   assert.match(ui.element.innerHTML,/<details class="comparison-author-help" open/);
-  assert.match(ui.element.innerHTML,/comparison-author-direct active[^]*data-author-direct checked/);
-  assert.match(ui.element.innerHTML,/1 of 2 items shown · 1 excluded · surviving contribution required/);
-  assert.equal(ui.h.renders,2);
+  assert.match(ui.element.innerHTML,/2 items shown · non-merge author commits unique to the LEFT version; right branch and merged history excluded/);
   const shared=ui.element.querySelector('[data-author-select]'); shared.value='@shared'; shared.fire('change'); ui.render();
-  assert.equal(model.mode,'shared'); assert.equal(model.directOnly,false);
-  assert.match(ui.element.innerHTML,/1 items shown · touched by 2\+ recorded authors/);
-  assert.doesNotMatch(ui.element.innerHTML,/Details · surviving required|data-author-direct checked/);
+  assert.equal(model.mode,'shared');assert.match(ui.element.innerHTML,/1 items shown · touched by 2\+ recorded authors/);
+  assert.doesNotMatch(ui.element.innerHTML,/data-author-direct|Surviving only/);
+  assert.deepEqual(calls,['comparison_authors'],'rendering and switching modes never request survival analysis');
 });
 
 test('one author in both categories has explicit selected labels but still counts as one contributor', async () => {
@@ -204,7 +197,7 @@ test('one author in both categories has explicit selected labels but still count
   const calls=[];
   const cache=createComparisonAuthorCache(async command=>{calls.push(command);return [author];});
   const ui=renderer(cache),model=ui.render();await cache.load(model);await cache.loadIntroductions(model);
-  for(const [mode,value,prefix] of [['touched',author.key,'Changed by:'],['introduced',`introduced:${author.key}`,'Integrated by:']]) {
+  for(const [mode,value,prefix] of [['direct',author.key,'Branch commits by:'],['introduced',`introduced:${author.key}`,'Commits + merges by:']]) {
     cache.select(model,author.key,mode);ui.render();
     assert.equal(ui.element.querySelector('[data-author-select]').value,value);
     assert.ok(ui.element.innerHTML.includes(`<option value="${value}">${prefix} &lt;Alice&gt; &lt;a@test&gt;</option>`));
@@ -221,7 +214,7 @@ test('one author in both categories has explicit selected labels but still count
 test('retained selections with no matching author keep the category prefix', async () => {
   const cache=createComparisonAuthorCache(async()=>[]);
   const ui=renderer(cache),model=ui.render();await cache.load(model);await cache.loadIntroductions(model);
-  for(const [mode,prefix] of [['touched','Changed by:'],['introduced','Integrated by:']]) {
+  for(const [mode,prefix] of [['direct','Branch commits by:'],['introduced','Commits + merges by:']]) {
     cache.select(model,'email:missing@test',mode);ui.render();
     assert.ok(ui.element.innerHTML.includes(`>${prefix} missing@test — no matching items here</option>`));
   }
@@ -393,11 +386,11 @@ test('introduction failures are incomplete, never empty ownership; explicit retr
 test('the same dropdown loads integration authors and only then offers their scoped selection', async () => {
   const cache=createComparisonAuthorCache(async command=>command==='comparison_authors' ? authors : introduced);
   const ui=renderer(cache), model=ui.render(); await cache.load(model); ui.render();
-  assert.match(ui.element.innerHTML,/Load introduction history/);
+  assert.match(ui.element.innerHTML,/Load commits \+ merges/);
   const select=ui.element.querySelector('[data-author-select]'); select.value='@introduced'; select.fire('change'); ui.render();
-  assert.match(ui.element.innerHTML,/Reading introduction history/);
+  assert.match(ui.element.innerHTML,/Reading commits \+ merges/);
   await model.introductionPending; ui.render();
-  assert.match(ui.element.innerHTML,/Choose an author under Integrated by author/);
+  assert.match(ui.element.innerHTML,/Choose an author under Commits \+ merges/);
   assert.match(ui.element.innerHTML,/introduced:email:integrator@test/);
   const choose=ui.element.querySelector('[data-author-select]'); choose.value='introduced:email:integrator@test'; choose.fire('change'); ui.render();
   assert.equal(model.mode,'introduced'); assert.equal(model.selected,introduced[0].key);
@@ -412,7 +405,7 @@ test('integration evidence names original contributors and preserves the first-p
   const evidence=helpers.comparisonAuthorEvidence(rows[0],model);
   assert.equal(evidence[0].path,'src/shared'); assert.equal(evidence[0].parent,'first-parent');
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,evidence);
-  assert.match(html,/Integrated by Integrator/);
+  assert.match(html,/Commits \+ merges by Integrator/);
   assert.match(html,/File contributors in this comparison: Alice.*Bob/);
   assert.match(html,/merge \(result versus first parent\)/);
   assert.match(html,/data-evidence-diff="0"/);
@@ -522,7 +515,7 @@ test('Touched, Introduced, Shared and All explanations follow the current select
   assert.match(html,/This item differs between the selected versions/); assert.doesNotMatch(html,/Integrated by/);
   cache.select(model,introduced[0].key,'introduced');
   html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
-  assert.match(html,/Integrated by Integrator/);
+  assert.match(html,/Commits \+ merges by Integrator/);
   cache.select(model,authors[0].key);
   html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
   assert.match(html,/Changed in this author’s non-merge commit/); assert.doesNotMatch(html,/Integrated by/);
@@ -586,16 +579,16 @@ test('split-conversion evidence stays unproven in All and Integrated, never a fi
   assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model)),/across separate commits/);
 });
 
-test('visible surviving checkbox is opt-in and disabled for uncommitted workspace comparisons', async () => {
+test('committed and workspace views never load survival analysis even with retained legacy state', async () => {
   const calls=[];const cache=createComparisonAuthorCache(async command=>{calls.push(command);return authors;});
-  const ui=renderer(cache),model=ui.render();await cache.load(model);cache.select(model,authors[0].key);ui.render();
-  const control=ui.element.innerHTML.match(/<label class="comparison-author-direct[^]*?<\/label>/)[0];
-  assert.doesNotMatch(control,/hidden|checked|disabled/);
-  assert.match(control,/Surviving only/);
-  assert.match(control,/changing author, revisions or folder/);
-  ui.render(context,{workspace:true});
-  assert.match(ui.element.innerHTML,/data-author-direct\s+disabled/);
-  assert.deepEqual(calls,['comparison_authors']);
+  const ui=renderer(cache),model=ui.render();await cache.load(model);cache.select(model,authors[0].key);
+  for(const workspace of [false,true]) {
+    cache.setDirectOnly(model,true);ui.render(context,{workspace});
+    assert.equal(model.directOnly,false);
+    assert.deepEqual(matching(model),['src/shared','src/solo']);
+    assert.doesNotMatch(ui.element.innerHTML,/type="checkbox"|Surviving only|Checking surviving/);
+  }
+  await Promise.resolve();assert.deepEqual(calls,['comparison_authors']);
 });
 
 
@@ -619,4 +612,115 @@ test('split conversion evidence opens its structural root and witness pair, neve
   assert.equal(opened[0].evidence.touch.repository_path,'/repo');
   assert.equal(model.context.leftRevision,'start');
   assert.equal(model.context.rightRevision,'end');
+});
+
+
+test('evidence distinguishes a qualifying side-branch commit from the merge itself, without changing the diff', () => {
+  const cache=createComparisonAuthorCache(async()=>authors),ui=renderer(cache);
+  const model={context,mode:'touched',authors,selected:authors[0].key};
+  const event={...witness('original-commit'),kind:'file-change',direct:false,side:'right'};
+  const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,[event]);
+  assert.match(html,/From merged history/);
+  assert.match(html,/Right history/);
+  assert.match(html,/Modified in this author/);
+  assert.doesNotMatch(html,/Modified through merge/);
+  for(const direct of [true,undefined]) {
+    assert.doesNotMatch(ui.h.comparisonEvidenceContextHtml({...event,direct},model),/From merged history/);
+  }
+  const log=JSON.parse(helpers.comparisonEvidenceDiagnostic(rows[0],model,event).split(': ').slice(1).join(': '));
+  assert.equal(log.first_parent,false);assert.equal(log.commit,'original-commit');
+  assert.equal(helpers.comparisonAuthorEvidence(rows[0],{...model,authors:[{...authors[0],evidence:{'src/shared':[event]}}]})[0].commit,'original-commit');
+});
+
+test('direct mode excludes same-author merged history; the broader mode retains it and foreign merge imports', async () => {
+  const own = {...authors[0],paths:['src/solo','src/shared'],direct_paths:['src/solo'],evidence:{
+    'src/solo':[{...witness('mainline'),kind:'file-change',side:'left'}],
+    'src/shared':[{...witness('side-branch'),direct:false,kind:'file-change',side:'right'}],
+  }};
+  const foreign={...authors[1],direct_paths:[],paths:['src/other']};
+  const broad={...own,paths:['src/solo','src/shared','src/other'],evidence:{...own.evidence,'src/other':[{...witness('merge'),kind:'merge'}]}};
+  const calls=[];const cache=createComparisonAuthorCache(async(command,args)=>{calls.push([command,args]);return command==='comparison_authors' ? [own,foreign] : [broad];});
+  const ui=renderer(cache),model=ui.render();await cache.load(model);ui.render();
+  const select=ui.element.querySelector('[data-author-select]');select.value=own.key;select.fire('change');ui.render();
+  assert.equal(model.mode,'direct');assert.deepEqual(matching(model),['src/solo']);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(rows[0],model),[],'a merged-side witness cannot justify a direct result');
+  assert.equal(helpers.comparisonAuthorEvidence(rows[1],model)[0].commit,'mainline');
+  assert.match(ui.element.innerHTML,/Branch commits by: Alice/);
+  assert.doesNotMatch(ui.element.innerHTML,/Branch commits by: Bob/,'an author with only merged-side changes is absent from the direct category');
+  const original=rows[1];assert.equal(rows.filter(r=>comparisonAuthorMatches(r,model))[0],original,'opening uses the unchanged endpoint row');
+  await cache.loadIntroductions(model);
+  const choose=ui.element.querySelector('[data-author-select]');choose.value=`introduced:${own.key}`;choose.fire('change');ui.render();
+  assert.equal(model.mode,'introduced');assert.deepEqual(matching(model),['src/shared','src/solo','src/other']);
+  assert.match(ui.element.innerHTML,/Commits \+ merges by: Alice/);
+  assert.match(comparisonAuthorDiagnostic(model,4,3,false),/history_author_index=0 history_paths=2 direct_paths=1 integrated_paths=3 integration_missing_history_paths=0/);
+  assert.equal(calls.length,2);assert.deepEqual(calls[0][1],calls[1][1],'both requests have exactly the same revisions and path scope');
+  for(let i=0;i<20;i++){cache.select(model,own.key,'direct');ui.render();cache.select(model,own.key,'introduced');ui.render();}
+  assert.equal(calls.length,2,'switching cached modes adds no history reads or survival scans');
+});
+
+test('direct filtering keeps ancestor containers and uses the same leaf set in List and Drill-down', async () => {
+  const {comparisonViewRows}=helpers;
+  const leaf=[row('a/own'),row('b/merged'),row('a/other')];
+  const directories=['a','b'].map(path=>({relative_path:path,local:{relative_path:path,kind:'folder'},remote:{relative_path:path,kind:'folder'}}));
+  const author={key:'a',name:'A',paths:['a/own','b/merged'],direct_paths:['a/own'],evidence:{'a/own':[witness('own')]}};
+  const cache=createComparisonAuthorCache(async()=>[author]);const model=cache.get(context);await cache.load(model);cache.select(model,'a','direct');
+  assert.deepEqual(comparisonViewRows(directories,leaf,model).rows,[directories[0]]);
+  assert.deepEqual(comparisonViewRows(directories,leaf,model,{flat:true}).rows,[leaf[0]]);
+  assert.deepEqual(comparisonViewRows(directories,leaf,model,{flat:true,folderTerms:['b']}).rows,[]);
+});
+
+test('direct mode never guesses first-parent membership when metadata is absent', async () => {
+  const cache=createComparisonAuthorCache(async()=>[{key:'a',name:'A',paths:['src/solo'],evidence:{'src/solo':[witness('old')]}}]);
+  const model=cache.get(context);await cache.load(model);cache.select(model,'a','direct');
+  assert.deepEqual(matching(model),[]);
+  assert.match(comparisonAuthorEmptyMessage(model),/history is unavailable.*Reload/);
+});
+
+test('cross-mode diagnostic detects missing integration coverage without concealing it or logging identities', async () => {
+  const cache=createComparisonAuthorCache(async command=>command==='comparison_authors' ? authors : [{...authors[0],paths:['src/solo']}]);
+  const model=cache.get(context);await cache.load(model);cache.select(model,authors[0].key,'direct');
+  assert.match(comparisonAuthorDiagnostic(model,4,2,false),/integrated_paths=-1 integration_missing_history_paths=-1/);
+  await cache.loadIntroductions(model);cache.select(model,authors[0].key,'introduced');
+  const log=comparisonAuthorDiagnostic(model,4,1,false);
+  assert.match(log,/history_paths=2 direct_paths=2 integrated_paths=1 integration_missing_history_paths=1/);
+  assert.doesNotMatch(log,/Alice|a@test|src\/shared/);
+  assert.deepEqual(matching(model),['src/solo'],'diagnostics never silently union results to mask a mismatch');
+});
+
+test('branch mode excludes the same author on the reference branch and switches scope when endpoints are swapped', async () => {
+  const own=row('folder/own'), other=row('folder/reference'), shared=row('folder/both'), merged=row('folder/imported');
+  const leaves=[own,other,shared,merged];
+  const data={key:'a',name:'A',paths:leaves.map(r=>r.relative_path),direct_paths:leaves.slice(0,3).map(r=>r.relative_path),evidence:{
+    'folder/own':[{...witness('left-own'),side:'left'}],
+    'folder/reference':[{...witness('45fecca0'),side:'right'}],
+    'folder/both':[{...witness('left-both'),side:'left'},{...witness('right-both'),side:'right'}],
+    'folder/imported':[{...witness('old-side-branch'),side:'left',direct:false}],
+  }};
+  const calls=[];
+  const cache=createComparisonAuthorCache(async(command,args)=>{
+    calls.push([command,args]);
+    return [{...data,evidence:Object.fromEntries(Object.entries(data.evidence).map(([path,events])=>[path,events.map(event=>({...event,side:args.leftRevision==='end' ? event.side==='left' ? 'right' : 'left' : event.side}))]))}];
+  });
+  const forward=cache.get(scopedComparisonAuthorContext(context,leaves));await cache.load(forward);cache.select(forward,'a','direct');
+  assert.deepEqual(leaves.filter(r=>comparisonAuthorMatches(r,forward)),[own,shared]);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(other,forward),[]);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(shared,forward).map(e=>e.commit),['left-both']);
+  const reverse=cache.get(scopedComparisonAuthorContext({...context,leftRevision:'end',rightRevision:'start'},leaves));await cache.load(reverse);
+  assert.equal(reverse.mode,'direct');assert.deepEqual(leaves.filter(r=>comparisonAuthorMatches(r,reverse)),[other,shared]);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(other,reverse).map(e=>e.commit),['45fecca0']);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(shared,reverse).map(e=>e.commit),['right-both']);
+  assert.deepEqual(leaves.filter(r=>comparisonAuthorMatches(r,forward)),[own,shared],'reversed results cannot overwrite the original model');
+  assert.equal(calls.length,2);
+  assert.match(comparisonAuthorDiagnostic(reverse,4,2,false),/direct_side=left branch_paths=2/);
+});
+
+test('a left-side structural import never borrows a qualifying content edit from the right branch', async () => {
+  const item=row('unit/file');const data={key:'a',name:'A',paths:['unit/file'],direct_paths:['unit/file'],evidence:{'unit/file':[
+    {...witness('conversion'),side:'left',kind:'unproven-structural-change',witness_path:'unit'},
+    {...witness('reference-edit'),side:'right',kind:'file-change'},
+  ]}};
+  const cache=createComparisonAuthorCache(async()=>[data]);const model=cache.get(context);await cache.load(model);cache.select(model,'a','direct');
+  assert.equal(comparisonAuthorMatches(item,model),false);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(item,model),[]);
+  assert.match(comparisonAuthorEmptyMessage(model),/No matching author commits on the left branch/);
 });

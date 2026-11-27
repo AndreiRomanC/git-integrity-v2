@@ -147,7 +147,7 @@ test('compact rendering groups structure separately and escapes specific exclusi
   assert.doesNotMatch(html,/why:converted/);
   const filter = app.slice(app.indexOf('function renderComparisonAuthorFilter('),app.indexOf('function logComparisonAuthorDisplay('));
   assert.doesNotMatch(filter,/paths\.length.*files|slice\(0,20\)|paths with an identifiable/);
-  assert.match(filter,/comparisonAuthorPartition\(options.rows/);
+  assert.doesNotMatch(filter,/loadStrict|data-author-direct|comparisonAuthorPartition\(options.rows/);
 });
 
 test('Why included shows the witness commit date and handles older cached evidence honestly', () => {

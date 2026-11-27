@@ -1729,15 +1729,23 @@ dialog form { padding: 28px; text-align: center; }dialog h2 { margin: 0 0 10px; 
 .comparison-folder-chips { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 330px; overflow-x: auto; scrollbar-width: thin; }
 .comparison-folder-chip { display: inline-flex; flex: none; align-items: center; max-width: 180px; border: 1px solid #344654; border-radius: 5px; background: #15202a; }
 .compare-flat-controls .comparison-folder-filter button { height: 24px; min-width: 0; margin: 0; border: 0; border-radius: 4px; background: transparent; color: #92a3b2; padding: 0 7px; font-size: 11px; font-weight: 500; letter-spacing: 0; }
-.comparison-folder-toggle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-flat-controls .comparison-folder-toggle { display: inline-flex; flex-wrap: nowrap; flex: 1; min-width: 0; height: 24px; gap: 5px; margin: 0; padding: 0 6px; color: #92a3b2; cursor: pointer; }
+.comparison-folder-toggle > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comparison-folder-toggle input[type=checkbox] { flex: none; width: 12px; height: 12px; margin: 0; accent-color: #7eb6da; cursor: pointer; }
 .comparison-folder-chip.active { border-color: #527993; background: #1c3445; }
 .compare-flat-controls .comparison-folder-chip.active .comparison-folder-toggle { color: #d2e8f7; }
 .compare-flat-controls .comparison-folder-remove { flex: none; padding: 0 5px; opacity: .65; }
 .compare-flat-controls .comparison-folder-filter button:hover { color: var(--text); background: #ffffff0c; opacity: 1; }
-.compare-flat-controls .comparison-folder-filter button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.compare-flat-controls .comparison-folder-add { flex: none; border: 1px solid #344654; }
-.comparison-folder-editor { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-.comparison-folder-editor input { width: 118px; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid #527993; border-radius: 4px; background: var(--bg); color: var(--text); font-size: 11px; }
+.compare-flat-controls .comparison-folder-filter :is(button,input):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.compare-flat-controls .comparison-folder-filter .comparison-folder-add { flex: none; border: 1px solid #344654; }
+.comparison-folder-picker { position: relative; flex: none; }
+.comparison-folder-editor { position: absolute; z-index: 45; top: calc(100% + 8px); right: 0; display: flex; flex-direction: column; gap: 9px; width: min(278px, 80vw); padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #0008; }
+.comparison-folder-heading { font-size: 12px; font-weight: 600; color: var(--text); }
+.comparison-folder-hint { color: var(--muted); font-size: 10px; }
+.comparison-folder-suggestions { display: flex; flex-wrap: wrap; gap: 5px; max-height: 130px; overflow-y: auto; }
+.compare-flat-controls .comparison-folder-filter .comparison-folder-suggestion { border: 1px solid #344654; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #15202a; color: #c9d8e5; }
+.comparison-folder-custom { display: flex; align-items: center; gap: 6px; padding-top: 2px; }
+.comparison-folder-custom input { width: 0; flex: 1; min-width: 0; height: 28px; padding: 0 7px; border: 1px solid #344654; border-radius: 4px; background: var(--bg); color: var(--text); font-size: 11px; }
 .comparison-author-help { order: 2; position: relative; margin-left: auto; }
 .comparison-author-help > summary { cursor: pointer; white-space: nowrap; }
 .comparison-author-help > div { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: min(460px, 75vw); padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #0008; max-height: 45vh; overflow: auto; }
@@ -1755,11 +1763,6 @@ dialog form { padding: 28px; text-align: center; }dialog h2 { margin: 0 0 10px; 
 }
 .compare-inline-controls > label { flex-shrink: 0; }
 .compare-inline-controls .compare-layout-choice { order: 4; }
-.comparison-author-filter .comparison-author-direct { order: 0; flex: none; flex-wrap: nowrap; min-height: 26px; gap: 5px; margin: 0; padding: 0 6px; border: 1px solid var(--border-soft); border-radius: 5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.comparison-author-filter .comparison-author-direct[hidden] { display: none; }
-.comparison-author-filter .comparison-author-direct.active { border-color: #527993; background: #1c3445; color: #d2e8f7; }
-.comparison-author-direct:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
-.comparison-author-direct input { width: 13px; height: 13px; margin: 0; flex: 0 0 auto; accent-color: var(--blue); }
 .comparison-author-filter small, .comparison-author-filter details { font-size: 12px; color: var(--muted); }
 .comparison-author-filter p { max-width: 85ch; margin: 6px 0; }
 .comparison-file-evidence { grid-column: 1 / -1; color: var(--muted); font-size: 11px; padding: 2px 12px 5px; border-bottom: 1px solid var(--border-soft); }
