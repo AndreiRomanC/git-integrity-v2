@@ -13,6 +13,8 @@ checkout_commit
 combine_local_commits
 comparison_authors
 comparison_introductions
+comparison_merge_source
+export_comparison_csv
 submodule_comparison_details
 comparison_author_contributions
 checkout_remote_tracking_branch

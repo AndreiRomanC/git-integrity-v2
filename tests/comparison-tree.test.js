@@ -122,7 +122,8 @@ function scopeRenderer(invoke) {
       if(opts.loadHistory && !model.authors && !model.pending && !model.error)cache.load(model);
       return model;
     }};
-  vm.createContext(h);vm.runInContext(source('renderComparisonScopedFilter'),h);
+  h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
+    vm.createContext(h);vm.runInContext(source('renderComparisonScopedFilter'),h);
   const render=(snapshot,opts={},c=context)=>h.renderComparisonScopedFilter(container,c,snapshot,{flat:false,query:'',filter:'all',path:'src',sourceRows:directories,...opts});
   return {h,cache,element,render};
 }
@@ -211,6 +212,7 @@ test('real renderers use projected rows, keep parent navigation on empty results
       renderComparisonScopedFilter:()=>({model,scopeRows:leaves}),commanderSide:e=>e?.relative_path||'',compareStatusText:String,
       flatCompareRowHtml:(r,d)=>`<button ${d}="${r.relative_path}">${r.relative_path}</button>`,comparisonEvidenceRowHtml:()=>'',
       bindComparisonConversion:()=>false,SubmoduleCompareDetails:{bindRow(){}},openGitRevisionFileCompare:r=>opened.push(r.relative_path),openSubmoduleRevisionFileCompare:r=>opened.push(r.relative_path)};
+    h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('indexComparisonRows')+'\n'+source('comparisonExcludedRowsHtml')+'\n'+source(submodule?'renderSubmoduleCompare':'renderCommander'),h);
     h[submodule?'renderSubmoduleCompare':'renderCommander']();
     const rendered=submodule?refs.subCompareRows:refs.commanderRows;
@@ -251,6 +253,7 @@ test('immutable List leaf scope is reused when returning to tree, never across r
       commanderComparisonSpec:()=>({workspace:false,repositoryPath:'/repo',leftRef:'a',rightRef:'b'}),
       openCommanderDirectoryGuard:()=>()=>true,$:()=>null,renderCommander(){},render(){},status(){},commanderDownloadSnapshot:()=>null,
       invoke:async()=>({...result})};
+    h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('openCommanderDirectory'),h);await h.openCommanderDirectory('src');
     assert.equal(state.commanderComparisonResult.authorScope,change==='none'?scope:undefined);
   }
@@ -263,6 +266,7 @@ test('the direct-submodule scope is reused only for the same loaded folder and e
     const state={repository:{path:'/repo'},view:'commander',compareMode:'submodule',subCompareFlatMode:false,submoduleCompare:compare,commanderPath:'src'};
     const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,render(){},status(){},revisionDisplay:String,
       invoke:async()=>({repository_path:'/repo/unit',relative_path:'src',left_revision:'a',right_revision:'b',rows:directories})};
+    h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('openSubmoduleCompareDirectory'),h);await h.openSubmoduleCompareDirectory('src');
     assert.equal(compare.authorScope,change==='none'?scope:null);
   }
@@ -272,6 +276,7 @@ test('folder/gitlink and folder/file conversions stay navigable through the exis
   for(const submodule of [false,true]) for(const kind of ['submodule','file']) for(const reverse of [false,true]) {
     const calls=[],state={},h={state,SubmoduleCompareDetails:{bindRow(node,open){node.open=open;node.title='Submodule details';}},
       openCommanderDirectory:path=>calls.push(['git',path]),openSubmoduleCompareDirectory:path=>calls.push(['submodule',path])};
+    h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('bindComparisonConversion'),h);
     const conversion={...row('converted','folder','type-changed'),remote:entry('converted',kind)};
     if(reverse)[conversion.local,conversion.remote]=[conversion.remote,conversion.local];
@@ -290,7 +295,8 @@ test('failed submodule comparison cannot retain old snapshots for export or beco
   let fail=true,calls=0;
   const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,render(){},status(){},revisionDisplay:String,
     invoke:async()=>{calls++;if(fail)throw Error('Snapshot object unreadable');return {repository_path:'/repo/unit',relative_path:'src',left_revision:'a',right_revision:'b',rows:directories,scope_note:'folder to submodule'};}};
-  vm.createContext(h);vm.runInContext(source('openSubmoduleCompareDirectory'),h);
+  h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
+    vm.createContext(h);vm.runInContext(source('openSubmoduleCompareDirectory'),h);
   await h.openSubmoduleCompareDirectory('src');
   assert.equal(compare.error,'Error: Snapshot object unreadable');
   assert.equal(compare.loading,null);assert.equal(compare.leftRevision,'');assert.equal(compare.rightRevision,'');

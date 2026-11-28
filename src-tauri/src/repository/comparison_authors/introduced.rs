@@ -17,6 +17,8 @@ pub struct Introduction {
     date: String,
     parent: Option<String>,
     kind: String,
+    is_merge: bool,
+    direct: bool,
     change: String,
     #[serde(flatten)]
     context: EvidenceContext,
@@ -55,26 +57,26 @@ fn record(authors: &mut Authors, commit: &git2::Commit, path: &str, witness: Int
     let key = if email.is_empty() { format!("name:{name}") } else { format!("email:{email}") };
     let author = authors.entry(key.clone()).or_insert_with(|| Introducer { key, name, email, paths: vec![], evidence: BTreeMap::new() });
     let evidence = author.evidence.entry(path.to_owned()).or_default();
-    // One witness of each reason and side per item; history membership is not a list
+    // One witness per reason, side and mainline membership per item; history membership is not a list
     // of every intermediate commit, nor proof that a specific edit survived.
-    if !evidence.iter().any(|e| e.kind == witness.kind && e.parent_repository == witness.parent_repository && e.context.side == witness.context.side) {
+    if !evidence.iter().any(|e| e.kind == witness.kind && e.direct == witness.direct && e.is_merge == witness.is_merge && e.parent_repository == witness.parent_repository && e.context.side == witness.context.side) {
         budget.evidence += 1; budget.check()?;
         evidence.push(witness);
     }
     Ok(())
 }
 
-fn witness(commit: &git2::Commit, path: &str, kind: &str, change: git2::Delta, before: Option<Oid>, after: Option<Oid>, parent_repository: Option<&str>, context: &EvidenceContext) -> Result<Introduction, String> {
+fn witness(commit: &git2::Commit, path: &str, kind: &str, change: git2::Delta, before: Option<Oid>, after: Option<Oid>, parent_repository: Option<&str>, context: &EvidenceContext, direct: bool) -> Result<Introduction, String> {
     Ok(Introduction {
         commit: commit.id().to_string(), date: short_date(commit.time().seconds()),
         parent: if commit.parent_count() == 0 { None } else { Some(commit.parent_id(0).map_err(|e| e.to_string())?.to_string()) },
-        kind: kind.into(), change: format!("{change:?}"), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
+        kind: kind.into(), is_merge: commit.parent_count() > 1, direct, change: format!("{change:?}"), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
         after_revision: after.map(|id| id.to_string()), parent_repository: parent_repository.map(str::to_owned),
     })
 }
 
 fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
-    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &HashSet<String>, &EvidenceContext, &mut Budget) -> Result<(), String>) -> Result<(), String> {
+    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &HashSet<String>, &EvidenceContext, bool, &mut Budget) -> Result<(), String>) -> Result<(), String> {
     if repo.is_shallow() { return Err("Introduction history is incomplete: this repository is shallow. No partial results were applied.".into()); }
     let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
     let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
@@ -85,9 +87,17 @@ fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
         let mut walk = repo.revwalk().map_err(|e| e.to_string())?;
         walk.set_sorting(git2::Sort::TOPOLOGICAL).map_err(|e| e.to_string())?;
         walk.push(tip).map_err(|e| e.to_string())?; walk.hide(hide).map_err(|e| e.to_string())?;
+        // Follow the first-parent chain during this same topological walk.
+        // This labels provenance only; it does not change the broad filter.
+        let mut direct_next = Some(tip);
         for oid in walk {
             budget.commits += 1; budget.check()?;
             let commit = repo.find_commit(oid.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let direct = direct_next == Some(commit.id());
+            if direct {
+                direct_next = if commit.parent_count() == 0 { None }
+                    else { Some(commit.parent_id(0).map_err(|e| e.to_string())?) };
+            }
             let tree = commit.tree().map_err(|e| e.to_string())?;
             // The result versus FIRST parent measures what this commit brought
             // into its receiving branch. Other parents' existing work is not
@@ -96,7 +106,7 @@ fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
             let diff = repo.diff_tree_to_tree(parent.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
             let conversions = conversion_roots(&diff, parent.as_ref(), &tree)?;
             let gaps = gap_conversion_roots(parent.as_ref(), &tree, &snapshot_roots)?;
-            visit(&commit, &diff, &conversions, &gaps, &context, budget)?;
+            visit(&commit, &diff, &conversions, &gaps, &context, direct, budget)?;
         }
     }
     budget.check()
@@ -138,7 +148,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
     };
     let mut authors = Authors::new();
     if relevant.is_empty() { return Ok(vec![]); }
-    walk(repo, left, right, &mut budget, |commit, diff, conversions, gaps, context, budget| {
+    walk(repo, left, right, &mut budget, |commit, diff, conversions, gaps, context, direct, budget| {
         for delta in diff.deltas() {
             budget.check()?;
             let before = gitlink(delta.old_file()); let after = gitlink(delta.new_file());
@@ -152,7 +162,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
                     let kind = if gap.is_some() { "unproven-structural-change" } else if conversion.is_some() {
                         if commit.parent_count() > 1 { "merge-folder-submodule-conversion" } else { "folder-submodule-conversion" }
                     } else { kind };
-                    record(&mut authors, commit, &path, witness(commit, conversion.unwrap_or(&path), kind, delta.status(), before, after, None, context)?, budget)?;
+                    record(&mut authors, commit, &path, witness(commit, conversion.unwrap_or(&path), kind, delta.status(), before, after, None, context, direct)?, budget)?;
                 }
             }
         }
@@ -164,7 +174,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
         // Cache only this request's bounded set of pointer pairs; no repository
         // cache or polling. Repeated merges do not repeatedly diff child trees.
         let mut pairs: BTreeMap<(Option<Oid>, Option<Oid>), Vec<String>> = BTreeMap::new();
-        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, _, context, budget| {
+        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, _, context, direct, budget| {
             for delta in diff.deltas() {
                 budget.check()?;
                 if ![delta.old_file().path(), delta.new_file().path()].into_iter().flatten().any(|p| normalized(p) == parent_path) { continue; }
@@ -198,7 +208,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
                 }
                 for path in &pairs[&pair] {
                     let kind = if commit.parent_count() > 1 { "parent-merge-submodule" } else { "parent-submodule-update" };
-                    record(&mut authors, commit, path, witness(commit, &parent_path, kind, delta.status(), before, after, Some(&parent.repository_path), context)?, budget)?;
+                    record(&mut authors, commit, path, witness(commit, &parent_path, kind, delta.status(), before, after, Some(&parent.repository_path), context, direct)?, budget)?;
                 }
             }
             Ok(())
@@ -480,6 +490,94 @@ mod tests {
         let reopened=Repository::open(&sub.path).unwrap();
         assert!(collect_introductions(&reopened,base,end,None,None).err().unwrap().contains("shallow"));
     }
+    #[test]
+    fn broad_evidence_distinguishes_mainline_and_side_history_for_the_same_author_and_path() {
+        let f = Fixture::new();
+        let base = f.commit("base@test", &[("f", "base")], &[]);
+        let side = f.commit("alice@test", &[("f", "side")], &[base]);
+        let own = f.commit("alice@test", &[("f", "mainline")], &[base]);
+        let tip = f.commit("maria@test", &[("f", "combined")], &[own, side]);
+        for (left, right, history_side) in [(base, tip, "right"), (tip, base, "left")] {
+            let result = collect_introductions(&f.repo, left, right, None, None).unwrap();
+            let alice = result.iter().find(|a| a.email == "alice@test").unwrap();
+            let events = &alice.evidence["f"];
+            assert_eq!(events.len(), 2, "one reason must not hide its other mainline/side provenance");
+            for event in events {
+                assert!(!event.is_merge);
+                assert_eq!(event.context.side, history_side);
+                assert_eq!(event.direct, event.commit == own.to_string());
+            }
+            let merger = result.iter().find(|a| a.email == "maria@test").unwrap();
+            assert!(merger.evidence["f"][0].is_merge);
+            assert!(merger.evidence["f"][0].direct);
+            assert!(events.iter().all(|event| event.commit != tip.to_string()), "Maria's merge is never Alice's integration");
+        }
+    }
+
+    #[test]
+    fn broad_filter_covers_narrow_changes_for_every_pair_and_exact_folder_scope() {
+        let f = Fixture::new();
+        let base = f.commit("base@test", &[("dem/file", "base"), ("farm/file", "base")], &[]);
+        let own = f.commit("alice@test", &[("dem/file", "own"), ("farm/file", "base")], &[base]);
+        let side = f.commit("alice@test", &[("dem/file", "base"), ("farm/file", "old own")], &[base]);
+        let foreign = f.commit("bob@test", &[("dem/file", "incoming"), ("farm/file", "old own")], &[side]);
+        let merged = f.commit("alice@test", &[("dem/file", "combined"), ("farm/file", "old own")], &[own, foreign]);
+        let overwritten = f.commit("bob@test", &[("dem/file", "overwritten"), ("farm/file", "old own")], &[merged]);
+        let reverted = f.commit("maria@test", &[("dem/file", "base"), ("farm/file", "old own")], &[overwritten]);
+        let tips = [base, own, side, foreign, merged, overwritten, reverted];
+        for left in tips { for right in tips { for folder in ["", "dem/", "farm/", "missing/"] {
+            let lt = f.repo.find_commit(left).unwrap().tree().unwrap();
+            let rt = f.repo.find_commit(right).unwrap().tree().unwrap();
+            let diff = f.repo.diff_tree_to_tree(Some(&lt), Some(&rt), None).unwrap();
+            let scope: Vec<_> = diff.deltas().flat_map(|d| [d.old_file().path().map(normalized), d.new_file().path().map(normalized)])
+                .flatten().filter(|p| p.starts_with(folder)).collect::<HashSet<_>>().into_iter().collect();
+            let authors = collect_for_paths(&f.repo, left, right, Some(scope.clone())).unwrap();
+            let broad = collect_introductions(&f.repo, left, right, Some(scope.clone()), None).unwrap();
+            for author in &authors {
+                let integrated: HashSet<_> = paths(&broad, &author.email).into_iter().collect();
+                assert!(author.paths.iter().all(|p| integrated.contains(p.as_str())), "broad cannot drop this author's non-merge touches");
+                assert!(author.direct_paths.iter().all(|p| integrated.contains(p.as_str())), "broad must contain the narrow filter");
+                assert!(author.paths.iter().all(|p| scope.contains(p)), "no unrelated folder or identical endpoint item");
+            }
+            assert!(broad.iter().all(|a| a.paths.iter().all(|p| scope.contains(p))));
+        } } }
+    }
+
+    #[test]
+    fn real_git_merge_and_fast_forward_credit_only_recorded_integrators() {
+        fn git(f: &Fixture, args: &[&str]) {
+            let output = std::process::Command::new("git").arg("-C").arg(&f.path)
+                .args(["-c", "user.name=Alice", "-c", "user.email=alice@test", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+        let f = Fixture::new();
+        let base = f.commit("base@test", &[("file", "base")], &[]);
+        let own = f.commit("alice@test", &[("file", "base"), ("mine", "a")], &[base]);
+        let incoming = f.commit("bob@test", &[("file", "imported")], &[base]);
+        f.repo.reference("refs/heads/current", own, true, "fixture").unwrap();
+        f.repo.reference("refs/heads/incoming", incoming, true, "fixture").unwrap();
+        git(&f, &["checkout", "--force", "current"]);
+        git(&f, &["merge", "--no-ff", "incoming", "-m", "Import Bob's change"]);
+        let merged = f.repo.head().unwrap().target().unwrap();
+        for (left,right) in [(own,merged),(merged,own)] {
+            let result = collect_introductions(&f.repo,left,right,None,None).unwrap();
+            assert_eq!(paths(&result,"alice@test"), ["file"]);
+            let event = &result.iter().find(|a| a.email == "alice@test").unwrap().evidence["file"][0];
+            assert!(event.is_merge); assert_eq!(event.parent.as_deref(), Some(own.to_string().as_str()));
+        }
+        // Imported file is identical to incoming: no endpoint difference to retain.
+        assert_eq!(paths(&collect_introductions(&f.repo,merged,incoming,None,None).unwrap(),"alice@test"),["mine"]);
+        // A merge by another person is not credited to Alice.
+        let other = f.commit("maria@test", &[("file", "imported"), ("mine", "a")], &[own,incoming]);
+        assert!(paths(&collect_introductions(&f.repo,own,other,None,None).unwrap(),"alice@test").is_empty());
+        // Fast-forward by Alice records no integration commit under her name.
+        f.repo.reference("refs/heads/ff",base,true,"fixture").unwrap();
+        git(&f, &["checkout","--force","ff"]);git(&f, &["merge","--ff-only","incoming"]);
+        assert_eq!(f.repo.head().unwrap().target(),Some(incoming));
+        assert!(paths(&collect_introductions(&f.repo,base,incoming,None,None).unwrap(),"alice@test").is_empty());
+    }
+
 }
 
 #[cfg(test)]
@@ -501,4 +599,5 @@ mod gap_conversion_tests {
         assert_eq!(event.change, "Added");
         assert_eq!(event.witness_path, "unit");
     }
+
 }

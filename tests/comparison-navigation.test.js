@@ -39,6 +39,7 @@ function harness() {
     },
     workspaceComparisonAuthorContext: () => null,
     comparisonFolderFilter: { hide() {}, render() {}, activeTerms: () => [] },
+    comparisonCsvExports: { git: { set() {} }, submodule: { set() {} } },
     esc: String,
   };
   vm.createContext(context);

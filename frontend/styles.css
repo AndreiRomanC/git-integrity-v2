@@ -1770,6 +1770,8 @@ dialog form { padding: 28px; text-align: center; }dialog h2 { margin: 0 0 10px; 
 .comparison-file-evidence p { margin: 6px 0; overflow-wrap: anywhere; }
 .comparison-touch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; }
 .comparison-touch span { min-width: 0; overflow-wrap: anywhere; }
+.comparison-merge-source { margin: 6px 0 10px; padding: 4px 10px; border-left: 2px solid var(--border); }
+.comparison-merge-parent + .comparison-merge-parent { margin-top: 10px; }
 .comparison-evidence-context { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .comparison-touch button { flex-shrink: 0; font-size: 11px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--blue); cursor: pointer; }
 .comparison-touch button:hover:not(:disabled) { border-color: var(--blue); }
@@ -1928,3 +1930,11 @@ dialog form { padding: 28px; text-align: center; }dialog h2 { margin: 0 0 10px; 
 .navigation-refresh-notice.refresh-failed { color: #e5b874; }
 .navigation-refresh-notice.refresh-failed > i { background: currentColor; }
 .navigation-refresh-notice button { padding: 2px 6px; background: transparent; border: 1px solid #456078; border-radius: 4px; color: inherit; font-size: 10px; cursor: pointer; }
+
+/* Report export lives in the existing List footer, outside the comparison header. */
+.commander-legend .comparison-csv-export { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; min-height: 22px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: #91a8bb; font: inherit; white-space: nowrap; cursor: pointer; }
+.commander-legend .comparison-csv-export .ui-icon { width: 13px; height: 13px; }
+.commander-legend .comparison-csv-export:hover:not(:disabled) { color: #c5dcef; border-color: #344654; background: #172633; }
+.commander-legend .comparison-csv-export:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.commander-legend .comparison-csv-export:disabled { opacity: .45; cursor: default; }
+.commander-legend .comparison-csv-export[hidden] { display: none; }

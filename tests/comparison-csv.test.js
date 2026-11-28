@@ -1,0 +1,131 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Csv = require('../frontend/comparison-csv.js');
+const H = require('../frontend/comparison-authors.js');
+function parse(text) {
+  assert.ok(text.startsWith('\ufeffsep=,\r\n'));
+  const records=[];let record=[],field='',quoted=false;
+  for(let i=8;i<text.length;i++) {
+    const c=text[i];
+    if(c==='"') {
+      if(quoted && text[i+1]==='"'){field+='"';i++;}else quoted=!quoted;
+    } else if(c===',' && !quoted){record.push(field);field='';}
+    else if(c==='\r' && text[i+1]==='\n' && !quoted){record.push(field);records.push(record);record=[];field='';i++;}
+    else field+=c;
+  }
+  assert.equal(quoted,false);assert.equal(field,'');
+  const [header,...rows]=records;assert.ok(rows.every(row=>row.length===header.length));
+  return rows.map(row=>Object.fromEntries(header.map((key,i)=>[key,row[i]])));
+}
+const row = (path,status='modified',kind='file') => ({relative_path:path,name:path.split('/').pop(),status,local:{relative_path:path,kind},remote:{relative_path:path,kind}});
+const report = rows => ({rows,repository:'/repo',path:'work',left:'a'.repeat(40),right:'b'.repeat(40),changeFilter:'all',folderTerms:[],query:'',exportedAt:'2026-11-28T10:00:00.000Z'});
+
+test('CSV exports exactly the displayed intersection of folder, author, change-type and text filters, in order', async()=>{
+  const rows=[row('work/dem/a.c'),row('work/farm/a.c'),row('work/dem/b.h'),row('work/dem/deleted.c','local-only'),row('work/diagcom/c.c')];
+  const author={key:'a',name:'Andrei',email:'a@test',paths:rows.slice(0,4).map(r=>r.relative_path),direct_paths:rows.slice(0,4).map(r=>r.relative_path),evidence:{}};
+  for(const path of author.paths)author.evidence[path]=[{commit:'proof',parent:'base',kind:'file-change',direct:true,side:'right'}];
+  const cache=H.createComparisonAuthorCache(async()=>[author]);const model=cache.get({repositoryPath:'/repo',leftRevision:'a',rightRevision:'b'});await cache.load(model);cache.select(model,'a','direct');
+  const options={flat:true,folderTerms:['dem'],query:'.c',filter:'modified'};
+  const shown=H.comparisonViewRows(rows,rows,model,options).rows;
+  const data=parse(Csv.build({...report(shown),model,folderTerms:options.folderTerms,query:options.query,changeFilter:options.filter}));
+  assert.deepEqual(data.map(r=>r.Path),shown.map(r=>r.relative_path));assert.deepEqual(data.map(r=>r.Path),['work/dem/a.c']);
+  assert.equal(data[0]['Author filter'],'Author changes: Andrei <a@test>');assert.equal(data[0]['Folder keywords (any match)'],'dem');
+  assert.equal(data[0]['Text filter'],'.c');assert.equal(data[0]['Change type filter'],'Modified');assert.match(data[0]['Evidence commits'],/proof/);
+});
+
+test('quotes, commas, semicolons, line breaks and diacritics survive as single cells',()=>{
+  const path='dem/șir, "test";\nline.c';const data=parse(Csv.build({...report([row(path)]),repository:'D:\\proiect\\șir'}));
+  assert.equal(data.length,1);assert.equal(data[0].Path,path);assert.equal(data[0].Repository,'D:\\proiect\\șir');
+  assert.equal(data[0]['Exported at (UTC)'],'2026-11-28T10:00:00.000Z');
+});
+
+test('spreadsheet expressions and numeric-looking IDs are exported as literal text',()=>{
+  for(const value of ['=HYPERLINK("x")',' +cmd','-cmd','@SUM(1,2)','\t=1','\n=1','\u0000=1','1234567890123456789012345678901234567890','1e40']) {
+    const data=parse(Csv.build({...report([row(value)]),left:value}))[0];
+    assert.equal(data.Path,"'"+value);assert.equal(data['Left snapshot'],"'"+value);
+  }
+});
+
+test('one-sided items, aliases, submodule SHAs and working-tree labels retain endpoint meaning',()=>{
+  const added={...row('new','remote-only'),local:null};const removed={...row('old','local-only'),remote:null};
+  const renamed=row('new-name');renamed.local.relative_path='old-name';
+  const unit=row('modules/unit','modified','submodule');unit.local.revision='c'.repeat(40);unit.remote.revision='d'.repeat(40);
+  const data=parse(Csv.build({...report([added,removed,renamed,unit]),left:'Working tree (HEAD at comparison: abc)'}));
+  assert.equal(data[0].Change,'Right only');assert.equal(data[0]['Left path'],'');assert.equal(data[0]['Left type'],'Absent');
+  assert.equal(data[1].Change,'Left only');assert.equal(data[1]['Right path'],'');
+  assert.equal(data[2]['Left path'],'old-name');assert.equal(data[2]['Right path'],'new-name');
+  assert.equal(data[3]['Left submodule commit'],unit.local.revision);assert.equal(data[3]['Right submodule commit'],unit.remote.revision);
+  assert.match(data[0]['Left snapshot'],/^Working tree/);
+});
+
+test('merge reports distinguish the selected integrator from file contributors and do not load more history',()=>{
+  const model={mode:'introduced',selected:'integrator',authors:[{key:'writer',name:'Maria',paths:['f']}],introductions:[{key:'integrator',name:'Andrei',paths:['f'],evidence:{f:[{commit:'merge-id',parent:'first-parent',kind:'merge',repository_path:'/repo'}]}}]};
+  const data=parse(Csv.build({...report([row('f')]),model}))[0];
+  assert.equal(data['Author filter'],'Author changes + merges: Andrei');assert.equal(data['Contributors in comparison history'],'Maria');
+  assert.equal(data['Match reason'],'Own merge: result versus first parent');assert.match(data['Evidence commits'],/merge-id/);
+  assert.equal(data['History metadata'],'Loaded');
+  const incomplete=parse(Csv.build({...report([row('f')]),model:{...model,authors:null}}))[0];
+  assert.equal(incomplete['History metadata'],'Merge history: Loaded; file contributor history: Not loaded');
+  const unloaded=parse(Csv.build(report([row('f')])))[0];assert.equal(unloaded['History metadata'],'Not loaded');assert.equal(unloaded['Contributors in comparison history'],'');
+});
+
+function button(){return{disabled:true,hidden:true,title:'',attrs:{},addEventListener(_,fn){this.click=fn;},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}};}
+test('export freezes the displayed CSV before the save dialog, ignores double clicks and restores the current state',async()=>{
+  const b=button();const saved=[],finished=[];let finish;
+  const control=Csv.controller(b,{save:csv=>{saved.push(csv);return new Promise(resolve=>{finish=resolve;});},success:(...args)=>finished.push(args),cancel:()=>assert.fail(),failure:error=>assert.fail(error)});
+  control.set(report([row('first')]),true);assert.equal(b.disabled,false);
+  const pending=b.click();assert.equal(b.disabled,true);await Promise.resolve();assert.equal(saved.length,1);await b.click();assert.equal(saved.length,1);
+  control.set({...report([row('second')]),left:'different'},true);assert.equal(b.disabled,true);
+  finish('/out.csv');await pending;assert.equal(b.disabled,false);assert.deepEqual(finished,[['/out.csv',1]]);
+  assert.deepEqual(parse(saved[0]).map(r=>r.Path),['first']);assert.equal(parse(saved[0])[0]['Left snapshot'],'a'.repeat(40));
+});
+
+test('empty, hidden, failed or pending filtered results cannot export partial or stale rows',async()=>{
+  const b=button();let calls=0;const control=Csv.controller(b,{save:async()=>{calls++;return null;},success:()=>assert.fail(),cancel(){},failure:()=>assert.fail()});
+  control.set(report([]),true);assert.equal(b.disabled,true);
+  for(const model of [{mode:'direct',selected:'a',authors:null},{mode:'direct',selected:'a',authors:[],error:'unavailable'},
+    {mode:'introduced',selected:'a',introductions:[],introductionPending:Promise.resolve()}, {mode:'introduced',selected:'',introductions:[]}]) {
+    control.set({...report([row('f')]),model},true);assert.equal(b.disabled,true);await b.click();
+  }
+  control.set(report([row('f')]),false);assert.equal(b.hidden,true);assert.equal(b.disabled,true);await b.click();assert.equal(calls,0);
+  control.set(null,true);assert.equal(b.disabled,true);
+});
+
+test('cancel and save errors leave the comparison available for another export',async()=>{
+  for(const fail of [false,true]) {
+    const b=button();let cancelled=0,errors=0;
+    const control=Csv.controller(b,{save:async()=>{if(fail)throw new Error('disk full');return null;},success:()=>assert.fail(),cancel:()=>cancelled++,failure:()=>errors++});
+    control.set(report([row('f')]),true);await b.click();assert.equal(b.disabled,false);assert.equal(b.attrs['aria-busy'],undefined);
+    assert.equal(cancelled,fail?0:1);assert.equal(errors,fail?1:0);
+  }
+});
+
+
+test('large reports yield to the UI and preserve the same CSV bytes',async()=>{
+  const data=report(Array.from({length:1600},(_,i)=>row(`folder/file-${i}`)));
+  let yields=0;const csv=await Csv.buildAsync(data,async()=>{yields++;});
+  assert.equal(yields,3);assert.equal(csv,Csv.build(data));assert.equal(parse(csv).length,1600);
+});
+
+
+test('a pending search is applied before capturing CSV; no matches never export stale rows',async()=>{
+  for(const empty of [false,true]) {
+    const b=button(),saved=[];let control;
+    control=Csv.controller(b,{prepare:()=>control.set({...report(empty?[]:[row('filtered')]),query:'filtered'},true),
+      save:async csv=>{saved.push(csv);return 'out.csv';},success(){},cancel:()=>assert.fail(),failure:()=>assert.fail()});
+    control.set(report([row('stale')]),true);await b.click();
+    assert.equal(saved.length,empty?0:1);
+    if(!empty){const rows=parse(saved[0]);assert.equal(rows[0].Path,'filtered');assert.equal(rows[0]['Text filter'],'filtered');}
+  }
+});
+
+
+test('CSV distinguishes mainline edits, own side-history edits and own merge imports',()=>{
+  const rows=['mainline','side','merge'].map(p=>row('dem/'+p));
+  const evidence=Object.fromEntries(rows.map((r,i)=>[r.relative_path,[{commit:'proof-'+i,parent:'base',kind:i===2?'merge':'commit',direct:i!==1,is_merge:i===2}]]));
+  const model={mode:'introduced',selected:'a',introductions:[{key:'a',name:'Andrei',paths:rows.map(r=>r.relative_path),evidence}],authors:[]};
+  const data=parse(Csv.build({...report(rows),model}));
+  assert.match(data[0]['Match reason'], /compared mainline/);
+  assert.match(data[1]['Match reason'], /merged side history/);
+  assert.match(data[2]['Match reason'], /Own merge: result versus first parent/);
+});

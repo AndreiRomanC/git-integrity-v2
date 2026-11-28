@@ -2109,6 +2109,25 @@ function flatCompareRowHtml(row, datasetName) {
 
 const comparisonAuthorCache = createComparisonAuthorCache((command, args) => invoke(command, args));
 const comparisonFolderFilter = createComparisonFolderFilter(() => renderCommander());
+async function saveComparisonCsv(csv) {
+  if (invoke) return invoke('export_comparison_csv', {csv});
+  // Browser demo uses the same bytes; desktop uses the native Save dialog.
+  const url = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  const link = document.createElement('a'); link.href = url; link.download = 'GitDrillDown-comparison.csv';
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return link.download;
+}
+const comparisonCsvExports = Object.fromEntries([['git','gitCompareCsv'],['submodule','subCompareCsv']].map(([mode,id]) => [mode,
+  ComparisonCsv.controller($('#'+id), {
+    save:saveComparisonCsv,
+    // Search is debounced. Flush only when its field is ahead of the rendered List.
+    prepare:report => { if (report && report.query !== refs.search.value.trim().toLowerCase()) renderCommander(); },
+    success:(path,count) => status(`CSV exported: ${count} displayed items · ${path}`),
+    cancel:() => status('CSV export cancelled.'),
+    failure:error => handleError(error),
+  })]));
+
 function bindComparisonConversion(node, row, submodule = false) {
   const kinds = [row?.local?.kind, row?.remote?.kind].filter(Boolean);
   if (!kinds.includes('folder') || !kinds.some(kind => kind !== 'folder')) return false;
@@ -2174,7 +2193,7 @@ function comparisonEvidenceContextHtml(touch, model) {
     'folder-submodule-conversion':'Folder/submodule conversion', 'merge-folder-submodule-conversion':'Folder/submodule conversion in merge',
     'unproven-structural-change':'Folder/submodule transition · individual file edits unproven'};
   const side = touch.side === 'left' ? 'Left history' : touch.side === 'right' ? 'Right history' : 'Side unavailable';
-  const arrival = touch.direct === false ? ' · <span title="The qualifying non-merge commit is on a merged side branch. It keeps its original recorded author.">From merged history</span>' : '';
+  const arrival = touch.direct === false && !comparisonIsMergeWitness(touch) ? ' · <span title="The qualifying non-merge commit is on a merged side branch. It keeps its original recorded author.">From merged history</span>' : '';
   const repository = touch.repository_path || touch.parent_repository
     || (context.submodulePath ? `${context.repositoryPath}/${context.submodulePath}` : context.repositoryPath) || '';
   const name = context.owner && !touch.repository_path && !touch.parent_repository
@@ -2218,18 +2237,49 @@ function comparisonEvidenceBodyHtml(row, model, touches) {
       'merge-folder-submodule-conversion':'This merge brought in a folder/submodule conversion, not proof of individual file edits.',
       'unproven-structural-change':'Folder/submodule transition across separate commits. Individual file edits are unproven.',
     };
-    return `<p>Commits + merges by ${selected ? label(selected) : 'selected author'}. Includes recorded commits and integrations; content can come from others.</p><p>${pointer ? 'Pointer contributors' : 'File contributors in this comparison'}: ${contributors.map(label).join(', ') || 'No non-merge touches identified'}.</p>`
-      + touches.map((touch,index) => `<div class="comparison-introduction"><p>${esc(reasons[touch.kind] || 'Recorded in this author’s commit.')}</p><div class="comparison-touch"><span>${comparisonEvidenceCommitHtml(touch)}${comparisonEvidenceContextHtml(touch, model)}</span>${touch.parent ? `<button type="button" data-evidence-diff="${index}">View change</button>` : ''}</div>${touch.before_revision || touch.after_revision ? `<p>Submodule: <code>${esc(touch.witness_path)}</code> · <code>${esc(touch.before_revision || 'absent')}</code> → <code>${esc(touch.after_revision || 'absent')}</code></p>` : ''}${touch.parent_repository ? `<p>Parent repository: ${esc(touch.parent_repository)}</p>` : ''}</div>`).join('')
+    return `<p>Author changes + merges: ${selected ? label(selected) : 'selected author'}. Includes their commits and changes brought in through their own merges; content can come from others.</p><p>${pointer ? 'Pointer contributors' : 'File contributors in this comparison'}: ${contributors.map(label).join(', ') || 'No non-merge touches identified'}.</p>`
+      + touches.map((touch,index) => `<div class="comparison-introduction"><p>${esc(reasons[touch.kind] || 'Recorded in this author’s commit.')}</p><div class="comparison-touch"><span>${comparisonEvidenceCommitHtml(touch)}${comparisonEvidenceContextHtml(touch, model)}</span>${touch.parent ? `<button type="button" data-evidence-diff="${index}">View change</button>` : ''}</div>${touch.before_revision || touch.after_revision ? `<p>Submodule: <code>${esc(touch.witness_path)}</code> · <code>${esc(touch.before_revision || 'absent')}</code> → <code>${esc(touch.after_revision || 'absent')}</code></p>` : ''}${touch.parent_repository ? `<p>Parent repository: ${esc(touch.parent_repository)}</p>` : ''}${comparisonIsMergeWitness(touch) ? `<div class="comparison-merge-source" data-merge-source="${index}"><p>Merge recorded by ${selected ? label(selected) : 'selected author'}.</p><p role="status">Checking local merge source…</p></div>` : ''}</div>`).join('')
       + `<p>Full comparison shown.${pointer ? ' Internal file authors require a direct submodule comparison.' : ''}</p>`;
   }
   const reason = comparisonAuthorStrict(model) ? 'A contribution from this author remains in the comparison.'
     : mode === 'shared' ? 'At least two recorded authors touched this item in the comparison history.'
-    : mode === 'direct' ? 'Changed in this author’s non-merge commit on the LEFT branch. Right-branch commits and merged history are excluded.'
+    : mode === 'direct' ? 'Changed in this author’s non-merge commit on a compared mainline. Commits reached only through merged side branches are excluded.'
     : mode === 'touched' ? 'Changed in this author’s non-merge commit within the comparison history.'
     : 'This item differs between the selected versions.';
   return `<p>${reason}</p><p>${pointer ? 'Contributors to this submodule pointer' : mode === 'direct' ? 'Authors in the full comparison (both sides)' : 'Contributors in this comparison'}: ${contributors.map(label).join(', ') || 'No separate non-merge touches identified'}.</p><p>${pointer ? 'Internal file authors are not analyzed here. Open the submodule comparison to inspect its contents.' : comparisonAuthorStrict(model) ? 'Full file comparison shown, including changes by other authors. At least one change by the selected author survives.' : 'Full file comparison shown. Recorded edits may have been overwritten later.'}</p>`
     + (touches.length ? touches.map((touch, index) => `<div class="comparison-touch"><span>${['folder-submodule-conversion','unproven-structural-change'].includes(touch.kind) ? 'Reconfiguration · individual file edits not established. ' : ''}${touch.authorKey ? `${label({name:touch.authorName,email:touch.authorEmail,key:touch.authorKey})} · ` : ''}${comparisonEvidenceCommitHtml(touch)}${comparisonEvidenceContextHtml(touch, model)}</span><button type="button" data-evidence-diff="${index}" title="Compare this commit with its parent; the main comparison stays unchanged" ${touch.parent ? '' : 'disabled'}>View change</button></div>`).join('')
       : '<p>Commit evidence is unavailable in this cached result.</p>');
+}
+function comparisonMergeSourceHtml(data) {
+  const revision = id => `<code title="${esc(id)}">${esc(id.slice(0,8))}</code>`;
+  const author = value => esc(value.name || value.email || 'Unknown author') + (value.email ? ` &lt;${esc(value.email)}&gt;` : '');
+  const unresolved = {
+    ambiguous:'Multiple source parents contain this version; a unique origin was not established.',
+    limit:'Source history limit reached; origin remains incomplete.',
+    unavailable:'Required source history is unavailable locally; origin remains incomplete.',
+    'absent-at-root':'This path was already absent at the start of the source history.',
+  };
+  return `<p><strong>Merge recorded by ${author(data.merge)}</strong> · ${revision(data.merge.revision)}</p>`
+    + `<p>View change compares the receiving branch before merge ${revision(data.first_parent)} with the merge result ${revision(data.merge.revision)}.</p>`
+    + (!data.changes_current ? '<p>This path is unchanged against the first parent; this merge alone does not qualify it.</p>' : '')
+    + data.sources.map(source => `<div class="comparison-merge-parent"><p>Incoming parent ${revision(source.revision)}${source.subject ? ` · ${esc(source.subject)}` : ''}</p><p>${source.matches_result ? source.present ? 'The merge result matches this source version.' : 'The merge result matches this source deletion or absence.' : 'The merge result differs from this source; it may combine changes or resolve a conflict.'}</p>`
+      + (source.history.change ? `<p>${source.history.change.is_merge ? 'Last changed in a source merge' : 'Last recorded path change on this source'}: ${author(source.history.change)} · ${revision(source.history.change.revision)} · ${esc(source.history.change.date)}.</p>`
+        : `<p>${esc(unresolved[source.history.status] || 'Source attribution is incomplete.')}</p>`) + '</div>').join('')
+    + (data.omitted_parents ? `<p>${data.omitted_parents} additional incoming parents were not inspected.</p>` : '')
+    + '<small>Source commits are fixed; historical branch names are not inferred. A recorded path change does not identify every author of the file.</small>';
+}
+function bindComparisonMergeSources(body, model, touches) {
+  if (typeof invoke !== 'function') return;
+  body.querySelectorAll('[data-merge-source]').forEach(target => {
+    const touch = touches[Number(target.dataset.mergeSource)];
+    if (!touch) return;
+    loadComparisonMergeSource(model, touch, invoke).then(data => {
+      // A folder/filter/revision change can detach this exact evidence body.
+      if (target.isConnected && data) target.innerHTML = comparisonMergeSourceHtml(data);
+    }).catch(error => {
+      if (target.isConnected) target.innerHTML = `<p>Merge source could not be established: ${esc(String(error))}</p>`;
+    });
+  });
 }
 function bindComparisonEvidence(container, rows, model) {
   if (!model?.authors && !model?.introductions) return;
@@ -2243,6 +2293,7 @@ function bindComparisonEvidence(container, rows, model) {
         : [...comparisonContributorEvidence(row, model), ...(comparisonAuthorMode(model) === 'all' ? comparisonStructuralEvidence(row, model) : [])];
       const body = details.querySelector('[data-evidence-body]');
       body.innerHTML = comparisonEvidenceBodyHtml(row, model, touches);
+      bindComparisonMergeSources(body, model, touches);
       touches.forEach(touch => jsPerfLog(comparisonEvidenceDiagnostic(row, model, touch), 0));
       body.querySelectorAll('[data-evidence-diff]').forEach(button => button.addEventListener('click', event => {
         event.preventDefault(); event.stopPropagation();
@@ -2274,15 +2325,15 @@ function renderComparisonAuthorFilter(container, context, options = {}) {
   const mode = comparisonAuthorMode(model), filtered = mode !== 'all';
   const touchedAuthors = (model.authors || []).filter(author => comparisonBranchAuthorPaths(author).length);
   const helpOpen = element.querySelector('.comparison-author-help')?.open || false;
-  const introductionOptions = `<optgroup label="Commits + merges"><option value="@introduced">${model.introductions ? 'Choose author…' : 'Load commits + merges…'}</option>${(model.introductions || []).map(author => `<option value="introduced:${esc(author.key)}">Commits + merges by: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ''}</option>`).join('')}${mode === 'introduced' && model.selected && !model.introductions?.some(author => author.key === model.selected) ? `<option value="introduced:${esc(model.selected)}">Commits + merges by: ${esc(model.selected.replace(/^(email|name):/, ''))}${model.introductions ? ' — no matching items here' : ''}</option>` : ''}</optgroup>`;
+  const introductionOptions = `<optgroup label="Author changes + merges"><option value="@introduced">${model.introductions ? 'Choose author…' : 'Load author changes + merges…'}</option>${(model.introductions || []).map(author => `<option value="introduced:${esc(author.key)}">Author changes + merges: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ''}</option>`).join('')}${mode === 'introduced' && model.selected && !model.introductions?.some(author => author.key === model.selected) ? `<option value="introduced:${esc(model.selected)}">Author changes + merges: ${esc(model.selected.replace(/^(email|name):/, ''))}${model.introductions ? ' — no matching items here' : ''}</option>` : ''}</optgroup>`;
   element.innerHTML = model.authors
-    ? `<label class="comparison-author-select">Show <select data-author-select aria-label="Contributor filter"><option value="">All differences</option><option value="@shared">Files touched by multiple authors</option><optgroup label="Left branch (no merged history)">${touchedAuthors.map(author => `<option value="${esc(author.key)}">Branch commits by: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ' (no email)'}</option>`).join('')}${mode === 'direct' && !touchedAuthors.some(author => author.key === model.selected) ? `<option value="${esc(model.selected)}">Branch commits by: ${esc(model.selected.replace(/^(email|name):/, ''))} — no matching items here</option>` : ''}</optgroup>${introductionOptions}</select></label><details class="comparison-author-help" ${helpOpen ? 'open' : ''}><summary>Details</summary><div><p><strong>Branch commits by</strong> · recorded additions, edits and deletions in this author's non-merge commits unique to the LEFT version, on its mainline. The right branch and commits reached only through merged branches are excluded. Swap versions to inspect the other branch.</p><p><strong>Commits + merges by</strong> · also includes earlier author commits from merged branches, merges by this author and submodule integrations. Content can come from other authors.</p><p>Both filters use the selected comparison history. Older commits can qualify when they are in that history; neither filter means “recent only”. Opening an item always shows its complete comparison.</p><p>Git records commit authorship, not who typed each change. A normal commit that copies or restores someone else's content can still qualify. View change shows exactly what the recorded commit changed. Submodule pointer changes are separate from internal file edits.</p></div></details>`
+    ? `<label class="comparison-author-select">Show <select data-author-select aria-label="Contributor filter"><option value="">All differences</option><option value="@shared">Files touched by multiple authors</option><optgroup label="Author changes">${touchedAuthors.map(author => `<option value="${esc(author.key)}">Author changes: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ' (no email)'}</option>`).join('')}${mode === 'direct' && !touchedAuthors.some(author => author.key === model.selected) ? `<option value="${esc(model.selected)}">Author changes: ${esc(model.selected.replace(/^(email|name):/, ''))} — no matching items here</option>` : ''}</optgroup>${introductionOptions}</select></label><details class="comparison-author-help" ${helpOpen ? 'open' : ''}><summary>Details</summary><div><p><strong>Author changes</strong> · recorded additions, edits and deletions in this author’s non-merge commits on the compared mainlines. Commits reached only through merged side branches are excluded.</p><p><strong>Author changes + merges</strong> · also includes this author’s commits in merged history, changes brought in through their own merges and their submodule revision updates. A merge by someone else is not credited to the selected author.</p><p>Both filters use the same interval: between ancestor/descendant versions, or the unique history on both sides of divergent branches. Swapping versions keeps the matching items. Opening an item shows its complete comparison.</p><p>Git records commit authorship, not who typed each change. A normal commit that copies or restores someone else's content can still qualify. View change shows exactly what the recorded commit changed. Submodule pointer changes are separate from internal file edits.</p></div></details>`
     : `<button type="button" data-load-authors ${model.pending ? 'disabled' : ''}>${model.pending ? 'Loading contributor history…' : 'Contributor filters…'}</button>${model.error ? `<small role="alert">${esc(model.error)} ${filtered ? 'No filtered results were applied.' : 'Complete comparison remains visible.'} Retry to load history.</small>` : ''}`;
   if (model.authors) {
     const select = element.querySelector('[data-author-select]');
     select.value = mode === 'introduced' ? model.selected ? `introduced:${model.selected}` : '@introduced' : mode === 'shared' ? '@shared' : mode === 'direct' ? model.selected : '';
     const selectedAuthor = (mode === 'introduced' ? model.introductions : model.authors)?.find(author => author.key === model.selected);
-    select.title = mode === 'introduced' ? `Commits + merges by ${selectedAuthor?.name || 'selected author'} · may include work by others` : mode === 'direct' ? `Branch commits by ${selectedAuthor?.name || 'selected author'} · LEFT branch only; right branch and merged history excluded` : mode === 'shared' ? 'Files touched by at least two recorded authors' : 'All differences';
+    select.title = mode === 'introduced' ? `Author changes + merges: ${selectedAuthor?.name || 'selected author'} · may include work by others` : mode === 'direct' ? `Author changes ${selectedAuthor?.name || 'selected author'} · non-merge mainline commits; merged side-branch history excluded` : mode === 'shared' ? 'Files touched by at least two recorded authors' : 'All differences';
     if (mode === 'introduced') {
       if (!model.introductions && !model.introductionError && !model.introductionPending) comparisonAuthorCache.loadIntroductions(model).then(() => { if (state.view === 'commander') renderCommander(); });
       if (model.introductionError) {
@@ -2291,18 +2342,18 @@ function renderComparisonAuthorFilter(container, context, options = {}) {
           const request = comparisonAuthorCache.loadIntroductions(model,true); renderCommander();
           request.then(() => { if (state.view === 'commander') renderCommander(); });
         });
-      } else if (!model.introductions) element.insertAdjacentHTML('beforeend', '<small role="status">Reading commits + merges… No partial results shown.</small>');
+      } else if (!model.introductions) element.insertAdjacentHTML('beforeend', '<small role="status">Reading author changes + merges… No partial results shown.</small>');
       else {
         const count = (options.rows || []).filter(row => comparisonAuthorMatches(row,model)).length;
-        element.insertAdjacentHTML('beforeend', `<small class="comparison-author-summary" role="status" title="${model.selected ? `${count} items shown · integrated by this author · may include work by others` : 'Choose an author under Commits + merges.'}${model.context.parentComparison ? ' · parent pointer history included' : ''}">${model.selected ? `${count} items · incl. merges` : 'Choose an author'}</small>`);
+        element.insertAdjacentHTML('beforeend', `<small class="comparison-author-summary" role="status" title="${model.selected ? `${count} items shown · integrated by this author · may include work by others` : 'Choose an author under Author changes + merges.'}${model.context.parentComparison ? ' · parent pointer history included' : ''}">${model.selected ? `${count} items · incl. merges` : 'Choose an author'}</small>`);
       }
     } else if (filtered) {
       const count = (options.rows || []).filter(row => comparisonAuthorMatches(row, model)).length;
-      element.insertAdjacentHTML('beforeend', `<small class="comparison-author-summary" role="status" title="${count} items shown · ${mode === 'shared' ? 'touched by 2+ recorded authors' : 'non-merge author commits unique to the LEFT version; right branch and merged history excluded'} · complete item diffs">${count} items · ${mode === 'shared' ? 'shared' : 'left branch'}</small>`);
+      element.insertAdjacentHTML('beforeend', `<small class="comparison-author-summary" role="status" title="${count} items shown · ${mode === 'shared' ? 'touched by 2+ recorded authors' : 'non-merge author commits on the compared mainlines; merged side-branch history excluded'} · complete item diffs">${count} items · ${mode === 'shared' ? 'shared' : 'author changes'}</small>`);
     }
   }
   if (options.workspace) element.querySelector('.comparison-author-help > div')?.insertAdjacentHTML('beforeend', '<p>Uncommitted changes have no Git author. These are recorded history touches, not attribution of local edits.</p>');
-  if (model.authors && touchedAuthors.length === 0 && mode === 'direct') element.insertAdjacentHTML('beforeend', `<small>No direct author commits on the left branch for these compared items. ${filtered ? 'No matching items.' : 'All differences remain visible.'}</small>`);
+  if (model.authors && touchedAuthors.length === 0 && mode === 'direct') element.insertAdjacentHTML('beforeend', `<small>No non-merge author commits on the compared mainlines for these items. ${filtered ? 'No matching items.' : 'All differences remain visible.'}</small>`);
   element.querySelector('[data-author-select]')?.addEventListener('change', event => {
     if (event.target.value === '@shared') comparisonAuthorCache.setMode(model, 'shared');
     else if (event.target.value === '@introduced') comparisonAuthorCache.setMode(model, 'introduced');
@@ -2351,6 +2402,8 @@ function indexComparisonRows(sourceRows, scopeRows) {
 }
 
 function renderCommander() {
+  comparisonCsvExports.git.set(null, state.compareFlatMode);
+  comparisonCsvExports.submodule.set(null, state.subCompareFlatMode);
   comparisonFolderFilter.hide();
   if (!state.repository) return;
   renderComparisonLocation();
@@ -2430,6 +2483,14 @@ function renderCommander() {
   comparisonFolderFilter.render(refs.gitCompareFlatControls, flatMode && branchCompareMode);
   const view = comparisonViewRows(state.commanderRows, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
+  comparisonCsvExports.git.set(!scopeMessage && resolved ? {
+    rows, model:authorModel, repository:resolved.repository_path || spec.repositoryPath,
+    path:resolved.relative_path ?? state.commanderPath,
+    left:branchCompareMode ? resolved.left_revision : `Working tree (HEAD at comparison: ${resolved.local_revision || 'unavailable'})`,
+    right:resolved.right_revision || resolved.remote_revision,
+    folderTerms, query, changeFilter:state.compareFlatFilter,
+  } : null, flatMode);
+
   const remoteBranches = (comparisonBranches() || []).filter(branch => branch.remote);
   refs.remoteRef.innerHTML = remoteBranches.map(branch => `<option value="${esc(branch.name)}" ${branch.name === state.remoteRef ? 'selected' : ''}>${esc(branch.name)}</option>`).join('') || '<option value="">No remote refs</option>';
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.compareFlatFilter !== 'all' || folderTerms.length > 0);
@@ -2570,6 +2631,7 @@ function renderSubmoduleCompareCommitList(compare) {
   refs.subCompareCommits.innerHTML = '';
 }
 function renderSubmoduleCompare() {
+  comparisonCsvExports.submodule.set(null, state.subCompareFlatMode);
   comparisonFolderFilter.hide();
   const compare = state.submoduleCompare;
   refs.subCompareSubmodule.value = compare?.submodulePath || compare?.externalFullName || '';
@@ -2618,6 +2680,12 @@ function renderSubmoduleCompare() {
   comparisonFolderFilter.render(refs.subCompareFlatControls, state.subCompareFlatMode);
   const view = comparisonViewRows(rowsSource, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
+  comparisonCsvExports.submodule.set(!scopeMessage && compare?.leftRevision && compare?.rightRevision ? {
+    rows, model:authorModel, repository:compare.repositoryPath || compare.externalFullName || compare.submodulePath,
+    path:compare.relativePath ?? state.commanderPath, left:compare.leftRevision, right:compare.rightRevision,
+    folderTerms, query, changeFilter:state.subCompareFlatFilter,
+  } : null, state.subCompareFlatMode);
+
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.subCompareFlatFilter !== 'all' || folderTerms.length > 0);
   const upRow = state.commanderPath && !state.subCompareFlatMode ? `<button class="commander-row commander-grid up-row" data-commander-up="1">
     <span class="commander-side local">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span><span class="compare-state"><i></i></span><span class="commander-side remote">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span>
@@ -2714,6 +2782,7 @@ async function openCommanderDirectory(path) {
 
 const openSubmoduleCompareDirectoryGuard = createRequestGuard();
 async function openSubmoduleCompareDirectory(path = state.commanderPath || '') {
+  comparisonCsvExports.submodule.set(null, state.subCompareFlatMode);
   const compare = state.submoduleCompare;
   const previous = compare ? {path:compare.relativePath, left:compare.leftRevision, right:compare.rightRevision, scope:compare.authorScope} : null;
   const external = Boolean(compare?.externalOwner && compare?.externalRepositoryName);

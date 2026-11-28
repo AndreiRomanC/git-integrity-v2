@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 pub mod strict;
 pub mod introduced;
+pub mod merge_source;
 
 #[derive(Debug, Serialize)]
 pub struct ComparisonAuthor {

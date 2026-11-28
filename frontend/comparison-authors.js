@@ -159,13 +159,34 @@ function comparisonFolderMatches(row, keywords) {
 function comparisonAuthorMode(model) {
   return model?.mode || (model?.selected ? 'touched' : 'all');
 }
-// A branch comparison is directional: the left snapshot is the branch under
-// review. First-parent membership alone is insufficient because the backend
-// also returns direct commits unique to the right-hand reference.
+// Use both endpoint mainlines in the same symmetric comparison interval.
+// First-parent membership excludes side branches; swapping endpoints must not
+// hide ordinary commits in a linear older-to-newer comparison.
 function comparisonBranchAuthorPaths(author) {
   return (author?.direct_paths || []).filter(path => (author.evidence?.[path] || []).some(touch =>
-    touch.direct === true && touch.side === 'left' &&
+    touch.direct === true &&
     (!['folder-submodule-conversion','unproven-structural-change'].includes(touch.kind) || touch.witness_path === path)));
+}
+// Source details are requested only for explicitly expanded merge witnesses.
+// Reuse at most 64 results inside the existing immutable comparison model.
+function comparisonIsMergeWitness(touch) {
+  return touch.is_merge === true || ['merge','merge-submodule','parent-merge-submodule','merge-folder-submodule-conversion'].includes(touch.kind);
+}
+async function loadComparisonMergeSource(model, touch, invoke) {
+  if (!comparisonIsMergeWitness(touch)) return null;
+  const repositoryPath = touch.parent_repository || touch.repository_path;
+  const relativePath = touch.witness_path || touch.path;
+  if (!repositoryPath || !relativePath) throw new Error('The merge witness repository or path is unavailable. Reload this comparison.');
+  const request = {repositoryPath, revision:touch.commit, relativePath};
+  const key = JSON.stringify(request);
+  const sources = model.mergeSources ||= new Map();
+  if (!sources.has(key)) {
+    const pending = Promise.resolve().then(() => invoke('comparison_merge_source',request));
+    sources.set(key, pending);
+    if (sources.size > 64) sources.delete(sources.keys().next().value);
+    pending.catch(() => { if (sources.get(key) === pending) sources.delete(key); });
+  }
+  return sources.get(key);
 }
 function comparisonAuthorStrict(model) {
   return comparisonAuthorMode(model) === 'touched' && Boolean(model?.selected && model.directOnly);
@@ -256,7 +277,7 @@ function comparisonAuthorEmptyMessage(model) {
   if (comparisonAuthorMode(model) === 'introduced') {
     if (model.introductionError) return 'Introduction history is incomplete or unavailable. No filtered results were applied; retry above.';
     if (!model.introductions) return 'Loading introduction history…';
-    if (!model.selected) return 'Choose an author under Commits + merges.';
+    if (!model.selected) return 'Choose an author under Author changes + merges.';
     return 'No compared items match this author’s commits or merges and the current filters.';
   }
   if (model?.error && comparisonAuthorMode(model) !== 'all') return 'Contributor history is unavailable. No filtered results were applied; retry above.';
@@ -267,7 +288,7 @@ function comparisonAuthorEmptyMessage(model) {
   if (comparisonAuthorMode(model) === 'direct' && model?.authors?.some(author => author.key === model.selected && (!Array.isArray(author.direct_paths) || !author.evidence))) {
     return 'Direct-commit history is unavailable in this result. Reload the comparison with the updated application.';
   }
-  if (comparisonAuthorMode(model) === 'direct') return 'No matching author commits on the left branch. Merged history and the right branch are excluded; swap versions to inspect the other side.';
+  if (comparisonAuthorMode(model) === 'direct') return 'No matching non-merge author changes on the compared mainlines. Commits reached only through merged side branches are excluded.';
   if (comparisonAuthorStrict(model)) {
     if (model.strictResult?.error) return 'Surviving-contribution analysis could not finish. No results were applied; see the error above.';
     if (!model.strictResult?.result || model.strictResult?.pending) return 'Checking surviving contributions…';
@@ -290,7 +311,7 @@ function comparisonAuthorDiagnostic(model, totalRows, shownRows, otherFilterActi
   const integrationPaths = model.introductions ? new Set(integrationAuthor?.paths || []) : null;
   const missing = model.authors && integrationPaths ? (historyAuthor?.paths || []).filter(path => !integrationPaths.has(path)).length : -1;
   // Counts and immutable revisions only; never log names, emails or search text.
-  return `comparison_author_display: mode=${strict ? 'strict' : ['shared','introduced','direct'].includes(mode) ? mode : 'normal'} phase=${phase} left=${model.context.leftRevision} right=${model.context.rightRevision} author_index=${mode === 'shared' ? -1 : (mode === 'introduced' ? model.introductions : model.authors)?.findIndex(author => author.key === model.selected) ?? -1} total_rows=${totalRows} matched_paths=${model.paths?.size ?? 0} shown_rows=${shownRows} inconclusive=${strict ? Object.keys(result?.result?.ambiguous_paths || {}).length : 0} other_filter=${Boolean(otherFilterActive)} scope_paths=${model.context.scopePaths?.length ?? -1} history_author_index=${historyIndex} history_paths=${historyAuthor?.paths?.length ?? -1} direct_paths=${historyAuthor?.direct_paths?.length ?? -1} integrated_paths=${integrationPaths?.size ?? -1} integration_missing_history_paths=${missing} direct_side=left branch_paths=${historyAuthor ? comparisonBranchAuthorPaths(historyAuthor).length : -1}`;
+  return `comparison_author_display: mode=${strict ? 'strict' : ['shared','introduced','direct'].includes(mode) ? mode : 'normal'} phase=${phase} left=${model.context.leftRevision} right=${model.context.rightRevision} author_index=${mode === 'shared' ? -1 : (mode === 'introduced' ? model.introductions : model.authors)?.findIndex(author => author.key === model.selected) ?? -1} total_rows=${totalRows} matched_paths=${model.paths?.size ?? 0} shown_rows=${shownRows} inconclusive=${strict ? Object.keys(result?.result?.ambiguous_paths || {}).length : 0} other_filter=${Boolean(otherFilterActive)} scope_paths=${model.context.scopePaths?.length ?? -1} history_author_index=${historyIndex} history_paths=${historyAuthor?.paths?.length ?? -1} direct_paths=${historyAuthor?.direct_paths?.length ?? -1} integrated_paths=${integrationPaths?.size ?? -1} integration_missing_history_paths=${missing} direct_side=both branch_paths=${historyAuthor ? comparisonBranchAuthorPaths(historyAuthor).length : -1}`;
 }
 function comparisonAuthorEvidence(row, model) {
   const author = (comparisonAuthorMode(model) === 'introduced' ? model?.introductions : model?.authors)?.find(item => item.key === model.selected);
@@ -298,7 +319,7 @@ function comparisonAuthorEvidence(row, model) {
   const seen = new Set();
   return [row.relative_path, row.local?.relative_path, row.remote?.relative_path].filter(Boolean)
     .flatMap(path => ((comparisonAuthorStrict(model) ? model.strictResult?.result?.evidence : author.evidence)?.[path] || [])
-      .filter(touch => comparisonAuthorMode(model) !== 'direct' || (touch.direct === true && touch.side === 'left'))
+      .filter(touch => comparisonAuthorMode(model) !== 'direct' || (touch.direct === true))
       .filter(touch => comparisonAuthorMode(model) === 'introduced' || comparisonAuthorStrict(model) || !['folder-submodule-conversion','unproven-structural-change'].includes(touch.kind) || touch.witness_path === path)
       .map(touch => ({...touch, path:touch.witness_path || path})))
     .filter(touch => {
@@ -326,4 +347,4 @@ function workspaceComparisonAuthorContext(result) {
       [row.relative_path, row.local?.relative_path, row.remote?.relative_path].filter(Boolean)))].sort(),
   };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { comparisonBranchAuthorPaths, createComparisonAuthorCache, loadComparisonLeafScope, comparisonViewRows, comparisonAuthorMatches, comparisonAuthorPartition, comparisonRowPaths, scopedComparisonAuthorContext, comparisonAuthorMode, comparisonAuthorStrict, comparisonAuthorContributors, comparisonContributorEvidence, comparisonStructuralEvidence, comparisonEvidenceDiagnostic, comparisonAuthorEmptyMessage, comparisonAuthorDiagnostic, comparisonAuthorEvidence, comparisonParentContext, workspaceComparisonAuthorContext };
+if (typeof module !== 'undefined' && module.exports) module.exports = { comparisonIsMergeWitness, loadComparisonMergeSource, comparisonBranchAuthorPaths, createComparisonAuthorCache, loadComparisonLeafScope, comparisonViewRows, comparisonAuthorMatches, comparisonAuthorPartition, comparisonRowPaths, scopedComparisonAuthorContext, comparisonAuthorMode, comparisonAuthorStrict, comparisonAuthorContributors, comparisonContributorEvidence, comparisonStructuralEvidence, comparisonEvidenceDiagnostic, comparisonAuthorEmptyMessage, comparisonAuthorDiagnostic, comparisonAuthorEvidence, comparisonParentContext, workspaceComparisonAuthorContext };

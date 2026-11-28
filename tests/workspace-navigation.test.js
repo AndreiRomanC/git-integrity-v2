@@ -140,6 +140,7 @@ test('late comparison response cannot install a list after switching tab or layo
         refs: { commanderRows: {}, subCompareRows: {} }, ensureBranchCompareRefs() {},
         openCommanderDirectoryGuard: () => () => true, openSubmoduleCompareDirectoryGuard: () => () => true,
         invoke: () => new Promise(resolve => { finish = resolve; }), render: () => { c.rendered = true; }, status() {}, revisionDisplay: String,
+        comparisonCsvExports: { git: { set() {} }, submodule: { set() {} } },
       };
       load([submodule ? 'openSubmoduleCompareDirectory' : 'openCommanderDirectory'], c);
       const pending = submodule ? c.openSubmoduleCompareDirectory('') : c.openCommanderDirectory('');
@@ -163,6 +164,7 @@ test('pending comparison clears old rows and exposes loading state across rerend
       refs:{commanderRows:{},subCompareRows:{}}, ensureBranchCompareRefs(){},
       openCommanderDirectoryGuard:()=>()=>true,openSubmoduleCompareDirectoryGuard:()=>()=>true,
       invoke:()=>new Promise(resolve=>{finish=resolve;}),render(){},status(){},revisionDisplay:String,
+      comparisonCsvExports: { git: { set() {} }, submodule: { set() {} } },
     };
     load([submodule?'openSubmoduleCompareDirectory':'openCommanderDirectory'],c);
     const pending = submodule?c.openSubmoduleCompareDirectory(''):c.openCommanderDirectory('');
@@ -179,7 +181,8 @@ test('comparison renderer retains loading instead of painting a previous context
   const refs=new Proxy({}, {get(o,k){return o[k] ||= element();}});
   const c={state:{repository:{path:'/repo'},compareMode:'git',gitCompareMode:'refs',compareFlatMode:true,commanderComparisonLoading:{},commanderRows:['old']},
     refs,localDriveWorkspace:null,renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},$:element,
-    comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]}};
+    comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]},
+    comparisonCsvExports:{git:{set(){}},submodule:{set(){}}}};
   load(['renderCommander'],c);c.renderCommander();
   assert.match(refs.commanderRows.innerHTML,/Loading comparison/);
   assert.doesNotMatch(refs.commanderRows.innerHTML,/old/);

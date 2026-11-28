@@ -10,6 +10,7 @@ pub mod polarion;
 pub mod command_console;
 pub mod remotes;
 pub mod snapshot_export;
+pub mod comparison_csv;
 mod file_preview;
 pub mod navigation;
 pub mod comparison;
