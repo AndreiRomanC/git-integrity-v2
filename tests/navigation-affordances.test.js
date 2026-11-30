@@ -63,19 +63,29 @@ test('Ctrl/Cmd selects two graph rows without comparing; either selected context
   }
 });
 
-test('normal click replaces selection, Ctrl toggles, and three selections do not offer a pair comparison', () => {
-  const h = graphHarness();
-  h.rows[0].handlers.click({});
-  h.rows[1].handlers.click({ ctrlKey: true });
-  h.rows[2].handlers.click({ ctrlKey: true });
-  h.rows[0].handlers.contextmenu({});
-  assert.ok(!h.context.menu.some(item => item.id === 'compare-selected-commits'));
-  h.rows[2].handlers.click({ ctrlKey: true });
-  assert.deepEqual(h.selected(), ['A', 'B']);
-  h.rows[2].handlers.click({});
-  assert.deepEqual(h.selected(), ['C']);
-  h.rows[2].handlers.click({ metaKey: true });
-  assert.deepEqual(h.selected(), []);
+test('normal click replaces selection; a third Ctrl/Cmd pick starts a fresh pair and existing picks toggle off', () => {
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    const h = graphHarness();
+    h.rows[0].handlers.click({});
+    h.rows[1].handlers.click({ [modifier]: true });
+    assert.deepEqual(h.selected(), ['A', 'B']);
+    h.rows[2].handlers.click({ [modifier]: true });
+    assert.deepEqual(h.selected(), ['C']);
+    assert.deepEqual(h.rows.map(row => row.selected), [false, false, true]);
+    h.rows[2].handlers.contextmenu({});
+    assert.ok(!h.context.menu.some(item => item.id === 'compare-selected-commits'));
+    h.rows[0].handlers.click({ [modifier]: true });
+    assert.deepEqual(h.selected(), ['C', 'A']);
+    h.rows[0].handlers.contextmenu({});
+    h.context.menu.find(item => item.id === 'compare-selected-commits').run();
+    assert.deepEqual(h.calls.pop(), ['C', 'A']);
+    h.rows[0].handlers.click({ [modifier]: true });
+    assert.deepEqual(h.selected(), ['C']);
+    h.rows[1].handlers.click({});
+    assert.deepEqual(h.selected(), ['B']);
+    h.rows[1].handlers.click({ [modifier]: true });
+    assert.deepEqual(h.selected(), []);
+  }
 });
 
 test('right-clicking an unselected commit resets the pair; a stale context menu cannot compare', () => {

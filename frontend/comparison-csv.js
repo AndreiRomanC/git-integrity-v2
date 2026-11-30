@@ -2,9 +2,9 @@
 (function (root) {
   const authors = typeof module !== 'undefined' && module.exports ? require('./comparison-authors.js') : root;
   const headers = ['Path', 'Change', 'Left path', 'Right path', 'Left type', 'Right type',
-    'Left submodule commit', 'Right submodule commit', 'Contributors in comparison history',
-    'Match reason', 'Evidence commits', 'Repository', 'Compared folder', 'Left snapshot', 'Right snapshot',
-    'Author filter', 'Folder keywords (any match)', 'Text filter', 'Change type filter', 'History metadata', 'Exported at (UTC)'];
+    'Left submodule commit', 'Right submodule commit', 'Contributors',
+    'Included because', 'Evidence commits', 'Repository', 'Folder scope', 'Left commit', 'Right commit',
+    'Author filter', 'Folder filters', 'Search', 'Change filter', 'Exported at (UTC)'];
   const modeName = mode => ({all:'All differences',direct:'Author changes',touched:'Author changes',introduced:'Author changes + merges',shared:'Shared files'})[mode] || 'All differences';
   const label = author => author ? `${author.name || author.email || author.key || ''}${author.name && author.email ? ` <${author.email}>` : ''}` : '';
   const statusName = status => ({'local-only':'Left only','remote-only':'Right only','modified':'Modified','type-changed':'Type changed','same':'Same'})[status] || status || '';
@@ -27,14 +27,13 @@
     if (mode === 'all') return true;
     return historyStatus(report.model) === 'Loaded' && (mode === 'shared' || !!report.model?.selected);
   }
+  const submoduleCommit = entry => !entry ? 'Absent' : entry.kind !== 'submodule' ? 'N/A' : entry.revision || 'Unknown';
   function* records(report) {
     const model = report.model, mode = authors.comparisonAuthorMode(model);
     const selected = (mode === 'introduced' ? model?.introductions : model?.authors)?.find(a => a.key === model.selected);
     const authorFilter = modeName(mode) + (selected ? `: ${label(selected)}` : '');
     const exportedAt = report.exportedAt || new Date().toISOString();
     const contributorState = historyStatus(model ? {...model, mode:'all'} : null);
-    const metadata = mode === 'introduced' && contributorState !== 'Loaded'
-      ? `Merge history: ${historyStatus(model)}; file contributor history: ${contributorState}` : historyStatus(model);
     yield '\ufeffsep=,'; yield headers.map(cell).join(',');
     for (const row of report.rows) {
       const contributors = authors.comparisonAuthorContributors(row, model);
@@ -49,15 +48,15 @@
           'folder-submodule-conversion':'Folder/submodule conversion; individual edits unproven',
           'merge-folder-submodule-conversion':'Merge brought in folder/submodule conversion',
           'unproven-structural-change':'Structural transition; individual edits unproven',
-        })[e.kind] || 'Recorded history change'))].join('; ') : 'Item in the displayed comparison';
+        })[e.kind] || 'Recorded history change'))].join('; ') : 'Compared versions differ';
       const values = [row.relative_path || row.name, statusName(row.status), row.local?.relative_path || (row.local ? row.relative_path : ''),
         row.remote?.relative_path || (row.remote ? row.relative_path : ''), row.local?.kind || 'Absent', row.remote?.kind || 'Absent',
-        row.local?.kind === 'submodule' ? row.local.revision : '', row.remote?.kind === 'submodule' ? row.remote.revision : '',
-        contributors.map(label).join('; '), reason,
-        [...new Set(evidence.map(e => `${e.parent_repository || e.repository_path || report.repository} | ${e.commit} | ${e.kind || e.change || 'change'}`))].join('; '),
+        submoduleCommit(row.local), submoduleCommit(row.remote),
+        contributors.map(label).join('; ') || (contributorState === 'Loaded' ? 'Not identified' : contributorState), reason,
+        [...new Set(evidence.map(e => { const repository = e.parent_repository || e.repository_path; return e.commit + (repository && repository !== report.repository ? ` (${repository})` : ''); }))].join('; '),
         report.repository, report.path || '/', report.left, report.right, authorFilter,
-        (report.folderTerms || []).join(' | '), report.query || '', report.changeFilter === 'all' ? 'Any change type' : statusName(report.changeFilter),
-        metadata, exportedAt];
+        (report.folderTerms || []).join(' OR '), report.query || '', report.changeFilter === 'all' ? 'Any change type' : statusName(report.changeFilter),
+        exportedAt];
       yield values.map(cell).join(',');
     }
   }

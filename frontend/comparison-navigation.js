@@ -137,6 +137,8 @@
         model = { context, repositoryPath: context.repositoryPath, path, left: WORKTREE, right: 'HEAD', commits: [], selected: [], offset: 0, head: null, more: false, loading: false, error: '' };
         search.value = ''; render(); load();
       },
+      snapshot() { return model ? {...model, search:search.value, left:left?.value || model.left, right:right?.value || model.right} : null; },
+      restore(saved) { if (!saved) return; model = {...saved, loading:false}; search.value = saved.search || ''; if (left) left.value = saved.left; if (right) right.value = saved.right; render(); },
       selection() { return model ? { left: model.left, right: model.right } : { left: WORKTREE, right: 'HEAD' }; },
       deactivate() { model = null; },
       // Kept available to explicit refresh actions and focused unit tests.

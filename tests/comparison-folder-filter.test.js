@@ -68,3 +68,45 @@ test('changing folder keywords reuses author scope/history and keeps complete di
   }
   assert.equal(calls,1);
 });
+
+test('suggestion deletion is persistent, never activates a filter, and deleted defaults can be added again', () => {
+  const {createComparisonFolderFilter}=require('../frontend/comparison-folder-filter.js');
+  const original=global.document;
+  const doc={activeElement:null,addEventListener(){}};
+  class Element {
+    constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.listeners={};this.classList={toggle(){}};}
+    setAttribute(k,v){this.attrs[k]=v;}
+    addEventListener(k,fn){this.listeners[k]=fn;}
+    append(...children){for(const child of children){child.parentNode=this;this.children.push(child);}}
+    insertBefore(child){this.append(child);}
+    replaceChildren(){this.children.forEach(c=>c.parentNode=null);this.children=[];}
+    querySelector(){return null;}
+    contains(node){return node===this||this.children.some(c=>c.contains(node));}
+    focus(){doc.activeElement=this;}
+    fire(name){this.listeners[name]?.({target:this,stopPropagation(){},preventDefault(){}});}
+  }
+  doc.createElement=tag=>new Element(tag);global.document=doc;
+  const saved=new Map(),storage={getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v)};
+  const all=root=>[root,...root.children.flatMap(all)];
+  const find=(root,label)=>all(root).find(n=>n.attrs['aria-label']===label);
+  let changes=0;
+  const mount=()=>{const root=new Element('div'),control=createComparisonFolderFilter(()=>changes++,storage);control.render(root,true);return{root,control};};
+  try {
+    let {root,control}=mount();
+    assert.ok(find(root,'Add folder filter “dem”'));
+    for(const term of ['dem','farm','diagcom'])find(root,`Delete suggestion “${term}”`).fire('click');
+    assert.equal(changes,0);assert.deepEqual(control.activeTerms(),[]);
+    assert.deepEqual(JSON.parse(saved.get('comparisonFolderKeywords')),[]);
+    ({root,control}=mount());assert.equal(find(root,'Add folder filter “dem”'),undefined,'saved empty suggestions must not restore defaults');
+    const input=find(root,'New folder keyword');input.value='DEM';find(root,'Add and activate folder filter').fire('click');
+    assert.deepEqual(control.activeTerms(),['dem']);assert.equal(changes,1);
+    const snapshot=control.snapshot();control.restore({selected:['farm','dem'],active:['farm','not-selected']});
+    assert.deepEqual(control.activeTerms(),['farm']);assert.equal(changes,1,'restoring a session does not start another comparison');
+    control.restore(snapshot);assert.deepEqual(control.activeTerms(),['dem']);
+    find(root,'Remove folder filter “dem”').fire('click');assert.deepEqual(control.activeTerms(),[]);assert.equal(changes,2);
+    assert.ok(find(root,'Add folder filter “dem”'),'removing an active tag still leaves its suggestion');
+    ({root,control}=mount());assert.deepEqual(control.activeTerms(),[],'suggestions never start as active filters');assert.ok(find(root,'Delete suggestion “dem”'));
+    find(root,'Delete suggestion “dem”').fire('click');assert.equal(changes,2);
+    ({root}=mount());assert.equal(find(root,'Add folder filter “dem”'),undefined);
+  } finally {global.document=original;}
+});

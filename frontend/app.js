@@ -327,7 +327,7 @@ const state = { repository: null, branches: [], commits: [], allCommits: [], cha
   // the fields above, never this — see activeGraphData(), openSubmoduleGraph
   // and leaveSubmoduleGraph.
   submoduleGraph: null, repositoryOrigin: null,
-  consoleMode: 'console', consoleTranscript: [], consoleCmdHistory: [], consoleDrafts: { commands: '', console: '', saved: '' }, consoleScopeOverride: null, graphPrimaryBranch: null, graphOnlySearchMatches: false, graphBranchCompareAnchor: null, branchCompareSelection: null, graphCommitCompareAnchor: null, publishUpto: null, branchStartMarker: null, savedActions: loadSavedActions(), folderRestore: null,
+  consoleMode: 'console', consoleTranscript: [], consoleCmdHistory: [], consoleDrafts: { commands: '', console: '', saved: '' }, consoleScopeOverride: null, graphPrimaryBranch: null, graphOnlySearchMatches: false, graphOnlyRefMatches: false, graphBranchCompareAnchor: null, branchCompareSelection: null, graphCommitCompareAnchor: null, publishUpto: null, branchStartMarker: null, savedActions: loadSavedActions(), folderRestore: null,
   // False only right after openRepositoryFast, until its background
   // refresh_status completes — mutations (stage/unstage, delete, commit,
   // switching branch) are refused while this is false, since they'd act on
@@ -1368,6 +1368,7 @@ async function openGithubModuleCompareFromBrowser(anchorRef = null, inspectedPai
   const leftRef = inspectedPair ? left.revision : browserRefCompareValue(left);
   const rightRef = inspectedPair ? right.revision : browserRefCompareValue(right);
   if (!leftRef || !rightRef) return status('Could not resolve the selected revisions.', 'error');
+  rememberComparisonSession();
   state.compareMode = 'submodule';
   state.subCompareFlatMode = false;
   state.comparisonContext = null; // This browser comparison has no local checkout scope.
@@ -1445,6 +1446,7 @@ async function confirmAddSubmodule() {
 let repoOpenGeneration = 0;
 
 async function loadRepository(path, options = {}) {
+  rememberComparisonSession();
   let generation;
   // Everything here, including the flush below, is inside this try —
   // flushPendingTogglesNow used to be called *before* this try started, so
@@ -1637,6 +1639,7 @@ async function refreshRepository(button = null) {
 // loadRepository above; post-Fetch refresh reuses only the fast backend
 // read, not this initial-open function or its UI resets.
 async function openRepositoryFast(path, options = {}) {
+  rememberComparisonSession();
   // Real "Open Repository" — always a genuine backend call, never served
   // from directoryCache (that cache only ever holds *folder listings* inside
   // an already-open repository, keyed by relative path within it; opening a
@@ -1723,7 +1726,7 @@ async function rememberParentReturn(target) {
   if (!stamp) { jsPerfLog('repositoryReturn snapshot unavailable: cache is cold/expired or parent has an active Git operation', 0); return; }
   const keys = ['repository','repositoryOrigin','branches','commits','allCommits','selectedCommit','commits_truncated','changes','stashes','submodule_paths',
     'currentPath','entries','selectedEntry','remoteRef','remotes','graphPrimaryBranch','branchStartMarker','graphCommitCompareAnchor',
-    'graphBranchCompareAnchor','graphOnlySearchMatches','graphSearchCurrentId','graphSearchQuery','drillDownNotes','drillDownNotesRepositoryPath','drillDownNotesError','changesScope'];
+    'graphBranchCompareAnchor','graphRefFilter','graphOnlyRefMatches','graphOnlySearchMatches','graphSearchCurrentId','graphSearchQuery','drillDownNotes','drillDownNotesRepositoryPath','drillDownNotesError','changesScope'];
   const data = {}; keys.forEach(key => { data[key] = state[key]; });
   const snapshot = { stamp, parentPath: target.parent_path, submodulePath: target.submodule_path, data: structuredClone(data),
     directories: structuredClone([...directoryCache]), message: refs.commitMessage.value, search: refs.search.value,
@@ -2076,11 +2079,11 @@ function renderBranchCompareSelectors() {
   ensureBranchCompareRefs();
   const options = branchCompareRefOptions();
   const kindLabel = option => option.kind === 'remote' ? ' (remote)' : option.kind === 'current' ? ' (current)' : option.kind === 'revision' ? ' (revision)' : '';
-  const html = (selected) => options
-    .map(option => `<option value="${esc(option.value)}" ${option.value === selected ? 'selected' : ''}>${esc(option.label)}${kindLabel(option)}</option>`)
-    .join('');
-  refs.branchCompareLeftRef.innerHTML = html(state.branchCompareLeftRef);
-  refs.branchCompareRightRef.innerHTML = html(state.branchCompareRightRef);
+  $('#branchCompareRefOptions').innerHTML = options.map(option => `<option value="${esc(option.value)}" label="${esc(option.value + kindLabel(option))}"></option>`).join('');
+  const draft = comparisonDraft();
+  refs.branchCompareLeftRef.value = draft.left;
+  refs.branchCompareRightRef.value = draft.right;
+  syncComparisonRevisionTools();
 }
 
 function commanderSide(entry, side, matchingInside = 0) {
@@ -2109,6 +2112,91 @@ function flatCompareRowHtml(row, datasetName) {
 
 const comparisonAuthorCache = createComparisonAuthorCache((command, args) => invoke(command, args));
 const comparisonFolderFilter = createComparisonFolderFilter(() => renderCommander());
+const comparisonSessions = ComparisonSession.createStore();
+const comparisonSessionFields = ['comparisonContext','compareMode','gitCompareMode','commanderPath','commanderRows','commanderFocus',
+  'commanderComparisonResult','commanderComparisonError','commanderExportSnapshot','workspaceCompareAuthorContext',
+  'branchCompareLeftRef','branchCompareRightRef','branchCompareLeftRevision','branchCompareRightRevision','branchCompareDraft','remoteRef',
+  'compareFlatMode','compareFlatFilter','subCompareFlatMode','subCompareFlatFilter','submoduleCompare','submoduleCompareDraft'];
+function comparisonDraft(submodule = false) {
+  const compare = state.submoduleCompare;
+  const key = submodule ? 'submoduleCompareDraft' : 'branchCompareDraft';
+  state[key] = ComparisonSession.draft(state[key], submodule ? compare : state.comparisonContext,
+    submodule ? compare?.leftRef : state.branchCompareLeftRef, submodule ? compare?.rightRef : state.branchCompareRightRef);
+  return state[key];
+}
+function syncComparisonRevisionTools(submodule = false) {
+  const draft = comparisonDraft(submodule), compare = state.submoduleCompare;
+  const result = submodule ? compare : state.commanderComparisonResult;
+  const loading = submodule ? compare?.loading : state.commanderComparisonLoading;
+  for (const side of ['left','right']) {
+    const name = side === 'left' ? 'Left' : 'Right';
+    const revision = ComparisonSession.copyRevision(result, side, draft[side], draft['applied' + name], loading);
+    const button = $(`#${submodule ? 'subCompare' : 'branchCompare'}Copy${name}`);
+    if (button) { button.disabled = !revision; button.dataset.revision = revision;
+      button.title = revision ? `Copy compared ${side} commit: ${revision}` : 'Compare this revision first to copy its full commit SHA'; }
+    if (!submodule) {
+      const pending = $(`#branchCompare${name}Pending`);
+      if (pending) pending.hidden = draft[side].trim() === draft['applied' + name];
+    }
+  }
+  const dirty = draft.left.trim() !== draft.appliedLeft || draft.right.trim() !== draft.appliedRight;
+  (submodule ? refs.subCompareRefresh : refs.branchCompareRefresh)?.classList.toggle('pending-revisions', dirty);
+}
+function rememberComparisonSession() {
+  if (state.view !== 'commander' || !state.repository?.path) return;
+  const compare = state.submoduleCompare;
+  const repositoryPath = state.compareMode === 'submodule'
+    ? compare?.repositoryPath || (compare?.submodulePath ? `${state.repository.path}/${compare.submodulePath}` : compare?.externalFullName)
+    : comparisonRepository()?.path;
+  if (!repositoryPath) return;
+  comparisonSessions.save(state.repository.path, repositoryPath, {
+    data:Object.fromEntries(comparisonSessionFields.map(key => [key, state[key]])),
+    search:refs.search.value, folders:comparisonFolderFilter.snapshot(),
+    history:state.compareMode === 'history' ? folderHistoryComparison.snapshot() : null,
+    scroll:state.compareMode === 'submodule' ? refs.subCompareRows.scrollTop : refs.commanderRows.scrollTop,
+    pending:Boolean(state.commanderComparisonLoading || (state.compareMode === 'submodule' && compare?.loading)),
+  });
+}
+function resumeComparisonSession(repositoryPath = '') {
+  const saved = comparisonSessions.get(state.repository?.path, repositoryPath);
+  if (!saved) return false;
+  closeSubmoduleGraph(); resetFooterForContextChange();
+  state.comparisonSession = (state.comparisonSession || 0) + 1;
+  Object.assign(state, saved.data); state.view = 'commander'; state.commanderComparisonLoading = null;
+  if (state.submoduleCompare) state.submoduleCompare.loading = null;
+  comparisonFolderFilter.restore(saved.folders);
+  if (saved.history) folderHistoryComparison.restore(saved.history);
+  refs.search.value = saved.search;
+  render();
+  const session = state.comparisonSession;
+  const restoreScroll = () => requestAnimationFrame(() => {
+    if (state.view !== 'commander' || state.comparisonSession !== session) return;
+    (state.compareMode === 'submodule' ? refs.subCompareRows : refs.commanderRows).scrollTop = saved.scroll || 0;
+  });
+  const mutable = state.compareMode === 'git' && state.gitCompareMode !== 'refs'
+    || state.compareMode === 'history' && folderHistoryComparison.selection().left === ComparisonNavigation.WORKTREE;
+  // A completed commit-to-commit comparison is immutable. Working files and
+  // interrupted loads go through the existing guarded request once on return.
+  if (saved.pending || mutable) {
+    const request = state.compareMode === 'submodule' ? openSubmoduleCompareDirectory(state.commanderPath)
+      : openCommanderDirectory(state.commanderPath, {refreshRefs:mutable});
+    Promise.resolve(request).then(restoreScroll).catch(handleError);
+  } else restoreScroll();
+  if (state.compareMode === 'local-drive') localDriveWorkspace?.setFilter(saved.search);
+  return true;
+}
+function applyGitComparisonInputs() {
+  const draft = comparisonDraft();
+  draft.left = refs.branchCompareLeftRef.value.trim(); draft.right = refs.branchCompareRightRef.value.trim();
+  for (const side of ['left','right']) {
+    const input = side === 'left' ? refs.branchCompareLeftRef : refs.branchCompareRightRef;
+    input.setCustomValidity(draft[side] ? '' : 'Enter a branch, tag or commit SHA.');
+    if (!draft[side]) { input.reportValidity(); return; }
+  }
+  state.branchCompareLeftRef = draft.left; state.branchCompareRightRef = draft.right;
+  return openCommanderDirectory(state.commanderPath, {refreshRefs:true});
+}
+
 async function saveComparisonCsv(csv) {
   if (invoke) return invoke('export_comparison_csv', {csv});
   // Browser demo uses the same bytes; desktop uses the native Save dialog.
@@ -2636,8 +2724,10 @@ function renderSubmoduleCompare() {
   const compare = state.submoduleCompare;
   refs.subCompareSubmodule.value = compare?.submodulePath || compare?.externalFullName || '';
   refs.subCompareSubmodule.title = compare ? `${compare.name} · ${compare.submodulePath || compare.externalFullName || ''}` : 'Type a submodule name or path';
-  refs.subCompareLeftRef.value = compare?.leftRef || '';
-  refs.subCompareRightRef.value = compare?.rightRef || '';
+  const draft = comparisonDraft(true);
+  refs.subCompareLeftRef.value = draft.left;
+  refs.subCompareRightRef.value = draft.right;
+  syncComparisonRevisionTools(true);
   renderSubmoduleCompareOptions();
   renderCommanderBreadcrumbs();
   refs.subCompareExact.textContent = compare?.loading ? 'Loading the selected comparison…' : compare?.leftRevision && compare?.rightRevision
@@ -2721,12 +2811,15 @@ function renderSubmoduleCompare() {
 }
 
 const openCommanderDirectoryGuard = createRequestGuard();
-async function openCommanderDirectory(path) {
+async function openCommanderDirectory(path, options = {}) {
   if (state.compareMode === 'history') folderHistoryComparison.activate(state.comparisonContext, path);
   else if (state.gitCompareMode === 'refs') ensureBranchCompareRefs();
   const previous = state.commanderComparisonResult;
   const spec = commanderComparisonSpec();
   const branchCompareMode = !spec.workspace;
+  const pinned = branchCompareMode && !options.refreshRefs && previous?.repository_path === spec.repositoryPath
+    && previous.requestedLeftRef === spec.leftRef && previous.requestedRightRef === spec.rightRef ? previous : null;
+  const readLeft = pinned?.left_revision || spec.leftRef, readRight = pinned?.right_revision || spec.rightRef;
   const mode = state.compareMode, context = state.comparisonContext, session = state.comparisonSession;
   // Invalidate even a previous valid request when the new selection is invalid.
   state.commanderPath = path;
@@ -2760,7 +2853,7 @@ async function openCommanderDirectory(path) {
   if (!invoke) { state.commanderComparisonLoading = null; state.commanderRows = previewCommanderRows(); render(); return; }
   try {
     const result = branchCompareMode
-      ? await invoke(flatMode ? 'compare_git_revisions_file_list' : 'compare_git_revisions_directory', { repositoryPath: spec.repositoryPath, relativePath: path, leftRef: spec.leftRef, rightRef: spec.rightRef })
+      ? await invoke(flatMode ? 'compare_git_revisions_file_list' : 'compare_git_revisions_directory', { repositoryPath: spec.repositoryPath, relativePath: path, leftRef: readLeft, rightRef: readRight })
       : await invoke('compare_workspace_revision', { repositoryPath: spec.repositoryPath, relativePath: path, revision: spec.rightRef, flat: flatMode });
     if (!stillCurrent()) return;
     if (!flatMode && branchCompareMode && previous?.relative_path === result.relative_path
@@ -2769,6 +2862,7 @@ async function openCommanderDirectory(path) {
     }
     state.commanderComparisonLoading = null;
     state.commanderRows = result.rows;
+    result.requestedLeftRef = spec.leftRef; result.requestedRightRef = spec.rightRef;
     state.commanderComparisonResult = result;
     state.commanderExportSnapshot = commanderDownloadSnapshot(result, spec.repositoryPath, branchCompareMode);
     if (branchCompareMode) {
@@ -2781,7 +2875,7 @@ async function openCommanderDirectory(path) {
 }
 
 const openSubmoduleCompareDirectoryGuard = createRequestGuard();
-async function openSubmoduleCompareDirectory(path = state.commanderPath || '') {
+async function openSubmoduleCompareDirectory(path = state.commanderPath || '', options = {}) {
   comparisonCsvExports.submodule.set(null, state.subCompareFlatMode);
   const compare = state.submoduleCompare;
   const previous = compare ? {path:compare.relativePath, left:compare.leftRevision, right:compare.rightRevision, scope:compare.authorScope} : null;
@@ -2798,11 +2892,16 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '') {
   compare.leftOnlyCommits = []; compare.rightOnlyCommits = [];
   compare.authorScope = null;
   refs.subCompareRows.innerHTML = '<div class="loading-row"><i class="spinner"></i>Comparing submodule revisions…</div>';
+  syncComparisonRevisionTools(true);
   const sameRequest = openSubmoduleCompareDirectoryGuard();
+  const session = state.comparisonSession;
   const flatMode = state.subCompareFlatMode;
   const leftRef = compare.leftRef, rightRef = compare.rightRef;
+  const pinned = !options.refreshRefs && compare.resolvedLeftRef === leftRef && compare.resolvedRightRef === rightRef;
+  const readLeft = pinned && previous?.left || leftRef, readRight = pinned && previous?.right || rightRef;
   const stillCurrent = () => sameRequest() && state.view === 'commander' && state.compareMode === 'submodule'
     && state.submoduleCompare === compare && state.subCompareFlatMode === flatMode
+    && state.comparisonSession === session
     && compare.leftRef === leftRef && compare.rightRef === rightRef;
   if (!invoke) {
     compare.loading = null;
@@ -2819,19 +2918,20 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '') {
         owner: compare.externalOwner,
         repositoryName: compare.externalRepositoryName,
         relativePath: path,
-        leftRef: compare.leftRef,
-        rightRef: compare.rightRef,
+        leftRef: readLeft,
+        rightRef: readRight,
       })
       : await invoke(state.subCompareFlatMode ? 'compare_submodule_revisions_file_list' : 'compare_submodule_revisions_directory', {
         repositoryPath: state.repository.path,
         submodulePath: compare.submodulePath,
         relativePath: path,
-        leftRef: compare.leftRef,
-        rightRef: compare.rightRef,
+        leftRef: readLeft,
+        rightRef: readRight,
       });
     if (!stillCurrent()) return;
     compare.loading = null;
     Object.assign(compare, {
+      resolvedLeftRef:leftRef, resolvedRightRef:rightRef,
       repositoryPath: result.repository_path,
       relativePath: result.relative_path || path,
       rows: result.rows || [],
@@ -2896,6 +2996,7 @@ async function exportSubmoduleCompareSnapshots() {
 
 async function openSubmoduleCompareFromEntry(entry, overrides = {}) {
   if (!entry || entry.kind !== 'submodule') return;
+  rememberComparisonSession();
   const { innerPath = '', presetCurrentRight = false, versionsData = null, ...revisionOverrides } = overrides;
   const hasExplicitLeftRef = Object.prototype.hasOwnProperty.call(revisionOverrides, 'leftRef');
   const hasExplicitRightRef = Object.prototype.hasOwnProperty.call(revisionOverrides, 'rightRef');
@@ -2905,7 +3006,8 @@ async function openSubmoduleCompareFromEntry(entry, overrides = {}) {
   state.view = 'commander';
   refs.search.value = '';
   state.commanderPath = normalizeRepositoryRelativePath(innerPath);
-  const existing = state.submoduleCompare?.submodulePath === entry.relative_path ? state.submoduleCompare : null;
+  const existing = state.submoduleCompare?.ownerRepositoryPath === state.repository.path
+    && state.submoduleCompare?.submodulePath === entry.relative_path ? state.submoduleCompare : null;
   state.submoduleCompare = existing || {
     name: entry.name,
     submodulePath: entry.relative_path,
@@ -2918,7 +3020,7 @@ async function openSubmoduleCompareFromEntry(entry, overrides = {}) {
     leftOnlyCommits: [],
     rightOnlyCommits: [],
   };
-  Object.assign(state.submoduleCompare, { name: entry.name, submodulePath: entry.relative_path }, revisionOverrides);
+  Object.assign(state.submoduleCompare, { name: entry.name, submodulePath: entry.relative_path, ownerRepositoryPath: state.repository.path }, revisionOverrides);
   const comparison = state.submoduleCompare;
   const owner = state.repository.path;
   const request = (comparison.versionRequest || 0) + 1;
@@ -4595,11 +4697,12 @@ async function showSelectedHistory() {
   const submoduleRoot = submoduleBoundaryFor(scope.path);
   if (submoduleRoot) { return openSubmoduleGraph({ relative_path: submoduleRoot, name: submoduleRoot.split('/').pop() }); }
   const stillCurrent = showSelectedHistoryGuard();
-  if (!invoke) { state.historyScope = scope.name; state.historyKind = 'path'; state.view = 'graph'; render(); return; }
+  if (!invoke) { rememberComparisonSession(); state.historyScope = scope.name; state.historyKind = 'path'; state.view = 'graph'; render(); return; }
   try {
     status(`Loading history for ${scope.name}…`, 'busy');
     const commits = await invoke('path_history', { repositoryPath: state.repository.path, relativePath: scope.path });
     if (!stillCurrent()) return; // repository/folder/branch changed, or a newer history request superseded this one
+    rememberComparisonSession();
     state.commits = commits; state.historyScope = scope.name; state.historyKind = 'path'; state.view = 'graph'; refs.search.value = ''; render(); status(`${state.commits.length} commits for ${scope.name}`);
   } catch (error) { if (stillCurrent()) handleError(error); }
 }
@@ -4621,11 +4724,12 @@ async function showSubmoduleReferenceChanges(entry) {
   const parentRepositoryPath = state.repository?.path;
   const relativePath = entry.relative_path;
   const name = entry.name;
-  if (!invoke) { state.historyScope = name; state.historyKind = 'submodule-refs'; state.view = 'graph'; render(); return; }
+  if (!invoke) { rememberComparisonSession(); state.historyScope = name; state.historyKind = 'submodule-refs'; state.view = 'graph'; render(); return; }
   try {
     status(`Loading parent-repository reference changes for ${name}…`, 'busy');
     const commits = await invoke('path_history', { repositoryPath: parentRepositoryPath, relativePath });
     if (!stillCurrent()) return;
+    rememberComparisonSession();
     state.commits = commits; state.historyScope = name; state.historyKind = 'submodule-refs'; state.view = 'graph'; refs.search.value = ''; render();
     status(`${state.commits.length} parent-repository commit${state.commits.length === 1 ? '' : 's'} changed ${name}'s recorded version`);
   } catch (error) { if (stillCurrent()) handleError(error); }
@@ -6541,6 +6645,7 @@ async function saveEditorContent(session = editorSession) {
 let submoduleGraphGeneration = 0;
 
 async function openSubmoduleGraph(entry, options = {}) {
+  rememberComparisonSession();
   const refreshingGraph = options.refresh && state.submoduleGraph?.relativePath === entry.relative_path ? state.submoduleGraph : null;
   if (!refreshingGraph) clearDetails('Select a submodule commit');
   // Captured immutably, synchronously, before any await — entry (and
@@ -6863,6 +6968,7 @@ function renderRemotes() {
 
 const loadRemotesGuard = createRequestGuard();
 async function loadRemotes(options = {}) {
+  rememberComparisonSession();
   if (state.view !== 'remotes') resetFooterForContextChange();
   state.view = 'remotes'; refs.search.value = ''; clearDetails('Remote configuration');
   const stillCurrent = loadRemotesGuard();
@@ -7167,11 +7273,11 @@ const GRAPH_LEGEND_HTML = `<details class="graph-legend">
     <span><i class="legend-glyph">◎</i>HEAD — The commit currently checked out</span>
     <span><i class="legend-glyph">⑂</i>Branch point — A common ancestor or lane transition</span>
     <span><i class="legend-glyph legend-tag">◆</i>TAG — A named release or version</span>
-    <span><i class="legend-swatch kind-local_branch"></i>Local branch — Cyan rectangular label and solid tip ring</span>
-    <span><i class="legend-swatch kind-remote_branch"></i>Remote branch — Rounded slate label and dashed tip ring</span>
+    <span><i class="legend-swatch kind-local_branch"></i>Local branch — Cyan label</span>
+    <span><i class="legend-swatch kind-remote_branch"></i>Remote branch — Slate label</span>
     <span><i class="legend-swatch primary-remote"></i>origin/main — Red primary-remote marker</span>
     <span><i class="legend-line"></i>Line — A real parent relationship between commits</span>
-    <span><i class="legend-swatch legend-merge"></i>MERGE — A commit with multiple parents</span>
+    <span><i class="legend-swatch legend-merge"></i>MERGE — Hollow node; a commit with multiple parents</span>
     <span><i class="legend-glyph">…</i>Older history is available but not loaded</span>
   </div>
   <p class="graph-legend-note">Lane colors are visual guides only; they do not permanently identify a branch.</p>
@@ -7193,7 +7299,8 @@ function refsBadges(refList, isHead, currentBranchName) {
   const branchCompareAnchor = graphBranchCompareAnchorMatches(activeRepositoryContext()) ? state.graphBranchCompareAnchor : null;
   // Native hover text is not clipped by the graph's ellipsis/overflow containers.
   // Keep the full ref first, followed by the existing click/compare guidance.
-  const badgeHtml = badges.map(badge => {
+  // HEAD already has a dedicated marker beside the commit subject.
+  const badgeHtml = badges.filter(badge => badge.kind !== 'head').map(badge => {
     if (badge.kind === 'tag') return `<b class="ref-pill kind-tag" data-tag-name="${esc(badge.name)}" title="${esc(badge.name)}\nClick for tag details">${REF_BADGE_ICON.tag}${esc(badge.name)}</b>`;
     const compareSelected = branchCompareAnchor?.branch === badge.name ? ' compare-start' : '';
     const compareTip = compareSelected
@@ -7202,12 +7309,12 @@ function refsBadges(refList, isHead, currentBranchName) {
         ? `Click to compare ${branchCompareAnchor.branch} with this branch`
         : 'Click to select as compare start; right-click for actions';
     if (badge.kind === 'local_branch') return `<b class="ref-pill kind-local_branch branch-ref-pill${compareSelected}" data-graph-ref-kind="local_branch" data-graph-ref-name="${esc(badge.name)}" title="${esc(badge.name)}\n${esc(compareTip)}"><i>LOCAL</i>${esc(badge.name)}</b>`;
-    if (badge.kind === 'remote_branch') return `<b class="ref-pill kind-remote_branch branch-ref-pill ${badge.name === 'origin/main' ? 'primary-remote' : ''}${compareSelected}" data-graph-ref-kind="remote_branch" data-graph-ref-name="${esc(badge.name)}" title="${esc(badge.name)}\n${esc(compareTip)}"><i>${badge.name === 'origin/main' ? 'ORIGIN MAIN' : 'REMOTE'}</i>${esc(badge.name)}</b>`;
+    if (badge.kind === 'remote_branch') return `<b class="ref-pill kind-remote_branch branch-ref-pill ${badge.name === 'origin/main' ? 'primary-remote' : ''}${compareSelected}" data-graph-ref-kind="remote_branch" data-graph-ref-name="${esc(badge.name)}" title="${esc(badge.name)}\n${esc(compareTip)}"><i>REMOTE</i>${esc(badge.name)}</b>`;
     return `<b class="ref-pill kind-${badge.kind}">${esc(badge.name)}</b>`;
   }).join('');
   const tagOverflow = overflowTags.length ? `<b class="ref-pill kind-tag ref-pill-more" title="${esc(overflowTags.map(t => t.name).join('\n'))}">+${overflowTags.length} tags</b>` : '';
   const branchOverflow = overflowBranches.length ? `<b class="ref-pill ref-pill-more" title="${esc(overflowBranches.map(b => b.name).join('\n'))}">+${overflowBranches.length}</b>` : '';
-  return `<span class="ref-pills">${badgeHtml}${tagOverflow}${branchOverflow}</span>`;
+  return badgeHtml || tagOverflow || branchOverflow ? `<span class="ref-pills">${badgeHtml}${tagOverflow}${branchOverflow}</span>` : '';
 }
 
 // The graph view renders one of two entirely separate repositories: the
@@ -7275,13 +7382,46 @@ function activeBranchStoryView() {
   return branchStoryViews.get(context);
 }
 
-// The subtle All/Branches/Releases filter — same per-context isolation as
-// the primary-branch picker above, and the same "dim, never remove" rule
-// search already uses: filtering must never make buildGraphModel see a
-// different (smaller) commit list, only change which rows *look* faded, so
-// a filtered-out commit's edges stay exactly as real and unbroken as before.
+// Ref kinds dim context by default. Explicit "Only these" uses the same
+// disconnected result-list presentation as search, never a shortened DAG.
 function activeGraphRefFilter() { return (state.submoduleGraph ? state.submoduleGraph.refFilter : state.graphRefFilter) || 'all'; }
 function setActiveGraphRefFilter(value) { if (state.submoduleGraph) state.submoduleGraph.refFilter = value; else state.graphRefFilter = value; }
+function activeGraphOnlyRefMatches() {
+  const view = activeBranchStoryView();
+  return !!(view?.mode === 'story' ? view.onlyRefMatches : state.submoduleGraph ? state.submoduleGraph.onlyRefMatches : state.graphOnlyRefMatches);
+}
+function setActiveGraphOnlyRefMatches(value) {
+  const view = activeBranchStoryView();
+  if (view?.mode === 'story') view.onlyRefMatches = !!value;
+  else if (state.submoduleGraph) state.submoduleGraph.onlyRefMatches = !!value;
+  else state.graphOnlyRefMatches = !!value;
+}
+function changeGraphRefFilter(value) {
+  const view = activeBranchStoryView(), mode = view?.mode;
+  const previous = mode === 'story' ? view.refFilter : activeGraphRefFilter();
+  const selection = state.graphCommitSelection, selected = selectedGraphCommitIds();
+  const focused = selected.includes(state.selectedCommit?.id) ? state.selectedCommit.id : selected.at(-1);
+  // Only follow an existing visible selection when expanding back to All.
+  // Keep multi-selection and the open details intact; this is just scrolling.
+  const anchor = value === 'all' && previous !== 'all' && focused && graphCommitRow(focused) ? focused : null;
+  if (mode === 'story') view.refFilter = value;
+  else setActiveGraphRefFilter(value);
+  if (value === 'all') setActiveGraphOnlyRefMatches(false);
+  renderGraph();
+  if (!anchor) return;
+  requestAnimationFrame(() => {
+    if (state.view !== 'graph' || state.graphCommitSelection !== selection
+      || activeBranchStoryView() !== view || view?.mode !== mode
+      || !selectedGraphCommitIds().includes(anchor)) return;
+    const current = mode === 'story' ? view.refFilter : activeGraphRefFilter();
+    if (current === 'all') graphCommitRow(anchor)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+  });
+}
+
+function graphCommitMatchesRef(commit, filter) {
+  return filter === 'all' || (commit.refs || []).some(ref => filter === 'branches'
+    ? ref.kind === 'local_branch' || ref.kind === 'remote_branch' : ref.kind === 'tag');
+}
 
 // The one place that decodes activeGraphPrimaryBranch()'s stored value
 // ("detached" / "branch:<name>" / "remote:<name>", or nothing yet — see the
@@ -7489,6 +7629,8 @@ function buildCommitRowHtml(commit, index, ctx) {
     <div class="stash-file-list" data-stash-file-list="${stash.index}"></div>
   </div>`).join('');
   const ahead = ctx.aheadAnnotations.get(index);
+  const aheadCount = ahead?.match(/^(?:↳ )?(\d+) commits? ahead of /)?.[1];
+  const aheadLabel = aheadCount ? `↑ ${aheadCount} ahead` : ahead;
   const isBranchPoint = ctx.branchPointRows.has(index);
   const isCommonAncestorWithMain = ctx.commonAncestorRows?.has(index);
   const commonAncestorBaseRef = ctx.headMainBase?.base_ref || 'origin/main';
@@ -7499,9 +7641,9 @@ function buildCommitRowHtml(commit, index, ctx) {
   const isMatch = ctx.query && ctx.matchesQuery(commit);
   const isSearchCurrent = isMatch && state.graphSearchCurrentId === commit.id;
   const isSearchDimmed = ctx.query && !isMatch;
-  // The All/Branches/Releases filter dims exactly the same way search
-  // does — never removes a commit or its edges, only fades rows that
-  // don't carry the kind of ref currently asked for. "Releases" means
+  // Without "Only these", ref filtering fades context like search.
+  // With it, renderGraph has already selected a disconnected result list.
+  // "Releases" means
   // "has a tag"; a merge or branch point is never dimmed regardless of
   // its own refs, since it's structural context for whatever nearby row
   // *does* match, the same reasoning search already applies.
@@ -7511,7 +7653,7 @@ function buildCommitRowHtml(commit, index, ctx) {
   const hasPrimaryRemoteRef = (node.refs || []).some(ref => ref.kind === 'remote_branch' && ref.name === 'origin/main');
   const isCommandBranchStart = state.branchStartMarker?.repositoryPath === activeGraphData().path && state.branchStartMarker?.id === commit.id;
   const isCommitCompareStart = graphCommitCompareAnchorMatches(activeRepositoryContext()) && state.graphCommitCompareAnchor?.commitId === commit.id;
-  const matchesFilter = ctx.refFilter === 'all' || isBranchPoint || (ctx.refFilter === 'branches' ? (refKinds.has('local_branch') || refKinds.has('remote_branch')) : refKinds.has('tag'));
+  const matchesFilter = isBranchPoint || graphCommitMatchesRef(commit, ctx.refFilter);
   const isFilterDimmed = !matchesFilter;
   const mergePresentation = mergeCommitPresentation(commit, ctx);
   const commitTime = GitActivity.commitTime(commit);
@@ -7520,8 +7662,11 @@ function buildCommitRowHtml(commit, index, ctx) {
     const label = names ? `Current refs: ${names}` : 'Historical Path';
     return `<span class="story-merge-source"><span title="${esc(names || 'No current branch ref is loaded at this incoming commit; its original branch name is not established')}">Incoming · ${esc(label)}</span><button type="button" data-story-parent="${esc(parent.id)}" title="${esc(parent.id)}"><code>${esc(parent.id.slice(0, 8))}</code><span>${parent.loaded ? 'Show commit' : 'Load history'}</span><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 10h12m-5-5 5 5-5 5"/></svg></button>${parent.loaded ? '' : '<small>Not loaded yet</small>'}</span>`;
   }).join('') || '';
+  const mergeBadge = !mergePresentation ? '' : incomingHistory
+    ? `<details class="story-merge-details"><summary class="merge-badge" title="${esc(mergePresentation.tooltip)} Click for incoming history."><span>${esc(mergePresentation.label)}</span></summary><div class="story-merge-sources">${incomingHistory}</div></details>`
+    : `<b class="merge-badge" title="${esc(mergePresentation.tooltip)}">${esc(mergePresentation.label)}</b>`;
   const headLocationPill = node.isHead
-    ? `<b class="head-location-pill" data-tooltip="This is the commit currently checked out in ${esc(ctx.repositoryName || 'this repository')}">YOU ARE HERE · HEAD</b>`
+    ? `<b class="head-location-pill" data-tooltip="This is the commit currently checked out in ${esc(ctx.repositoryName || 'this repository')}">HEAD</b>`
     : '';
   const structuralBadges = [
     headLocationPill,
@@ -7538,9 +7683,9 @@ function buildCommitRowHtml(commit, index, ctx) {
   return `<article class="commit-row ${node.isHead ? 'is-head' : ''} ${hasPrimaryRemoteRef ? 'has-primary-remote-tip' : hasLocalBranchRef ? 'has-local-branch-tip' : hasRemoteBranchRef ? 'has-remote-branch-tip' : ''} ${isBranchPoint ? 'is-branch-point' : ''} ${isCommonAncestorWithMain ? 'is-common-ancestor-main' : ''} ${isMergeCommit ? 'is-merge-commit' : ''} ${isCommandBranchStart ? 'is-command-branch-start' : ''} ${isCommitCompareStart ? 'is-commit-compare-start' : ''} ${isMatch ? 'is-search-match' : ''} ${isSearchCurrent ? 'is-search-current' : ''} ${isSearchDimmed || isFilterDimmed ? 'is-search-dimmed' : ''}"${ctx.story ? ` data-story-path="${ctx.story.spine.has(commit.id) ? 'first-parent' : 'incoming'}"` : ''} data-id="${esc(commit.id)}" data-lane="${node.lane}">
     <div class="graph-cell"></div>
     <div class="commit-body">
-      <div class="commit-card"><div class="commit-main"><div class="commit-title-line">${structuralBadges}<span class="commit-title">${commitSubjectHtml(commit.subject)}</span></div><div class="commit-ref-line">${refsBadges(node.refs, node.isHead, ctx.currentBranch)}${stashPills}</div></div><span class="commit-id-wrap"><button type="button" class="commit-copy-sha" data-copy-commit-sha="${esc(commit.id)}" title="Copy full commit SHA">${esc(commit.id.slice(0, 8))} ⧉</button></span>
-      <span class="commit-date" title="${esc(commitTime.title)}"><span>${esc(commitTime.date)}</span>${commitTime.time ? `<time datetime="${esc(commitTime.iso)}">${esc(commitTime.time)}</time>` : ''}</span><span class="topology-badges">${mergePresentation ? `<b class="merge-badge" data-tooltip="${esc(mergePresentation.tooltip)}">${esc(mergePresentation.label)}</b>` : ''}</span><span class="commit-author">${esc(commit.author)}</span></div>
-      ${incomingHistory ? `<div class="story-merge-sources">${incomingHistory}</div>` : ''}${ahead ? `<div class="ahead-annotation">${esc(ahead)}</div>` : ''}${stashDetails}
+      <div class="commit-card"><div class="commit-main"><div class="commit-title-line">${structuralBadges}<span class="commit-title" title="${esc(commit.subject)}">${commitSubjectHtml(commit.subject)}</span></div><div class="commit-ref-line">${refsBadges(node.refs, node.isHead, ctx.currentBranch)}${stashPills}${ahead ? `<span class="ahead-annotation" title="${esc(ahead)}">${esc(aheadLabel)}</span>` : ''}</div></div><span class="commit-id-wrap"><button type="button" class="commit-copy-sha" data-copy-commit-sha="${esc(commit.id)}" title="Copy full commit SHA">${esc(commit.id.slice(0, 8))} ⧉</button></span>
+      <span class="commit-date" title="${esc(commitTime.title)}"><span>${esc(commitTime.date)}</span>${commitTime.time ? `<time datetime="${esc(commitTime.iso)}">${esc(commitTime.time)}</time>` : ''}</span><span class="topology-badges">${mergeBadge}</span><span class="commit-author" title="${esc(commit.author)}">${esc(commit.author)}</span></div>
+      ${stashDetails}
     </div>
   </article>`;
 }
@@ -7571,6 +7716,36 @@ function graphCommitRow(commitId) {
   return Array.from(refs.graph?.querySelectorAll('.commit-row[data-id]') || []).find(row => row.dataset.id === commitId) || null;
 }
 
+function graphOriginMainTarget(g = activeGraphData()) {
+  const commit = g.commits.find(commit => (commit.refs || []).some(ref => ref.kind === 'remote_branch' && ref.name === 'origin/main'));
+  return { id: commit?.id || null, reason: commit
+    ? 'Go to origin/main — local reference from the last Fetch. No checkout or Fetch.'
+    : 'origin/main is not in the loaded history. Load more history if this repository has that remote branch.' };
+}
+
+function jumpToGraphOriginMain() {
+  const target = graphOriginMainTarget();
+  if (!target.id) { status(target.reason, 'error'); return; }
+  // Reuse loaded commits; reveal the exact remote tip, never its merge base.
+  if (state.graphOnlySearchMatches || activeGraphOnlyRefMatches()) {
+    state.graphOnlySearchMatches = false;
+    setActiveGraphOnlyRefMatches(false);
+    renderGraph();
+  }
+  let row = graphCommitRow(target.id);
+  const view = activeBranchStoryView();
+  if (!row && view?.mode === 'story') {
+    view.mode = 'full';
+    setActiveGraphOnlyRefMatches(false);
+    renderGraph();
+    row = graphCommitRow(target.id);
+  }
+  if (row) {
+    selectCommit(target.id);
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  } else status('origin/main is not visible in this history view.', 'error');
+}
+
 function jumpToGraphBranchStart() { jumpToGraphNavigation('start'); }
 function jumpToGraphLastMerge() { jumpToGraphNavigation('merge'); }
 
@@ -7581,7 +7756,7 @@ function jumpToGraphNavigation(kind) {
     target: target.id, selected_tip: navigation.tip || null, reason: target.reason };
   traceGraphStart('jump_requested', g, facts);
   if (!target.id) { status(target.reason, 'error'); return; }
-  if (state.graphOnlySearchMatches) { state.graphOnlySearchMatches = false; renderGraph(); }
+  if (state.graphOnlySearchMatches || activeGraphOnlyRefMatches()) { state.graphOnlySearchMatches = false; setActiveGraphOnlyRefMatches(false); renderGraph(); }
   const row = graphCommitRow(target.id);
   if (row) { row.scrollIntoView({ block: 'center', behavior: 'smooth' }); selectCommit(target.id); }
   else status('This commit is not in the visible history. Load older history or refresh the graph.', 'error');
@@ -7853,6 +8028,7 @@ async function openGraphRevisionCompare(leftRef, rightRef = '') {
 }
 
 async function openRepositoryRevisionCompare(leftRef, rightRef, path = '', focus = '', comparisonContext = null) {
+  rememberComparisonSession();
   if (!state.repository?.path || !leftRef || !rightRef) return;
   if (comparisonContext) state.comparisonContext = comparisonContext;
   else setCompareOrigin(path);
@@ -7875,6 +8051,7 @@ async function openRepositoryRevisionCompare(leftRef, rightRef, path = '', focus
 }
 
 async function openGraphBranchCompare(branchName, rightRef = '') {
+  rememberComparisonSession();
   const context = activeRepositoryContext();
   if (!context.path || !branchName) return;
   if (context.isSubmodule) {
@@ -8137,12 +8314,35 @@ function showGraphCommitContextMenu(event, commitId) {
 // row per its own lifetime, avoids.
 function wireGraphRowInteractions(rowElements) {
   rowElements.forEach(row => {
-    row.title = 'Click to inspect · Ctrl/Cmd-click to select commits · right-click two selected commits to compare';
-    row.addEventListener('click', event => handleGraphCommitRowClick(event, row.dataset.id));
+    row.title = 'Ctrl/Cmd-click: select · Right-click: actions / compare';
+    row.addEventListener('click', event => {
+      refs.graph.querySelectorAll('.story-merge-details[open]').forEach(detail => { detail.open = false; });
+      handleGraphCommitRowClick(event, row.dataset.id);
+    });
   });
   rowElements.forEach(row => row.addEventListener('contextmenu', event => showGraphCommitContextMenu(event, row.dataset.id)));
+  rowElements.forEach(row => row.querySelectorAll('.story-merge-details').forEach(detail => {
+    const summary = detail.querySelector('summary');
+    summary.addEventListener('click', event => {
+      event.stopPropagation();
+      refs.graph.querySelectorAll('.story-merge-details[open]').forEach(other => { if (other !== detail) other.open = false; });
+    });
+    detail.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); detail.open = false; summary.focus(); }
+    });
+    detail.addEventListener('toggle', () => {
+      if (!detail.open) return;
+      const panel = detail.querySelector('.story-merge-sources'), card = detail.closest('.commit-card').getBoundingClientRect();
+      const viewport = refs.graphView.getBoundingClientRect(), header = refs.laneLegend.getBoundingClientRect();
+      const below = viewport.bottom - card.bottom - 8, above = card.top - Math.max(viewport.top, header.bottom) - 8;
+      const openAbove = below < Math.min(240, panel.scrollHeight) && above > below;
+      panel.classList.toggle('opens-above', openAbove);
+      panel.style.maxHeight = `${Math.max(40, Math.min(240, openAbove ? above : below))}px`;
+    });
+  }));
   rowElements.forEach(row => row.querySelectorAll('[data-story-parent]').forEach(button => button.addEventListener('click', event => {
     event.stopPropagation();
+    button.closest('.story-merge-details')?.removeAttribute('open');
     showStoryMergeParent(button.dataset.storyParent).catch(handleError);
   })));
   rowElements.forEach(row => row.querySelectorAll('[data-copy-commit-sha]').forEach(button => button.addEventListener('click', event => {
@@ -8188,18 +8388,20 @@ function renderGraph() {
   const allGraphCommits = g.commits || [];
   const storyView = activeBranchStoryView();
   const storyMode = storyView?.mode === 'story';
+  const refFilter = storyMode ? storyView.refFilter : activeGraphRefFilter();
+  const onlyRefMatches = refFilter !== 'all' && activeGraphOnlyRefMatches();
   // .refs is now Vec<{name, kind}> from the backend — search must still
   // find a tag (or branch) by name, exactly as it did with the old flat
   // string list, just reading the structured shape correctly now.
   const matchesQuery = c => !query || `${c.subject} ${c.author} ${c.id} ${(c.refs || []).map(r => r.name).join(' ')}`.toLowerCase().includes(query);
-  const matchCount = query ? allGraphCommits.filter(matchesQuery).length : 0;
   // Default search stays topology-safe: it highlights matches but keeps the
   // full loaded DAG as context. "Only matches" is deliberately opt-in and
   // renders a disconnected result list — no parent/child edges — because a
   // filtered subset would otherwise imply ancestry relationships that the
   // hidden commits may be needed to explain.
   const onlySearchMatches = !!(query && state.graphOnlySearchMatches && !storyMode);
-  let commits = onlySearchMatches ? allGraphCommits.filter(matchesQuery) : allGraphCommits;
+  const onlyFilteredCommits = onlySearchMatches || onlyRefMatches;
+  let commits = allGraphCommits;
   const currentBranch = g.currentBranch;
   // "Primary" drives which lane is lane 0 — defaults to whatever is
   // currently checked out (or, for a detached checkout, HEAD's exact
@@ -8223,6 +8425,7 @@ function renderGraph() {
   const hasRefNamed = (commit, name) => (commit.refs || []).some(r => (r.kind === 'local_branch' || r.kind === 'remote_branch') && r.name === name);
   const primaryTip = primaryKind === 'detached' ? commits.find(c => c.id === g.headOid) : primaryName ? commits.find(c => hasRefNamed(c, primaryName)) : null;
   const navigation = graphNavigationTargets(g, storyView);
+  const originMain = graphOriginMainTarget(g);
   const story = storyMode ? buildBranchStory(allGraphCommits, primaryTip?.id) : null;
   if (story && (storyView.diagnosticCommits !== g.commits || storyView.diagnosticTip !== story.tipId)) {
     storyView.diagnosticCommits = g.commits; storyView.diagnosticTip = story.tipId;
@@ -8235,8 +8438,10 @@ function renderGraph() {
   }
   if (story) story.start = navigation.start;
   if (story) commits = story.commits;
+  const matchCount = query ? commits.filter(commit => matchesQuery(commit) && (!onlyRefMatches || graphCommitMatchesRef(commit, refFilter))).length : 0;
+  if (onlyFilteredCommits) commits = commits.filter(commit => (!onlySearchMatches || matchesQuery(commit)) && (!onlyRefMatches || graphCommitMatchesRef(commit, refFilter)));
   const model = buildGraphModel(commits, primaryTip?.id);
-  if (onlySearchMatches) model.forEach(node => { node.lane = 0; node.before = []; node.after = []; node.parents = []; });
+  if (onlyFilteredCommits) model.forEach(node => { node.lane = 0; node.before = []; node.after = []; node.parents = []; });
   const nodeById = new Map(commits.map((commit, index) => [commit.id, model[index]]));
   const headEntry = g.headDetached ? commits.find(c => c.id === g.headOid) : currentBranch ? commits.find(commit => hasRefNamed(commit, currentBranch)) : null;
   if (headEntry) { nodeById.get(headEntry.id).isHead = true; }
@@ -8247,7 +8452,7 @@ function renderGraph() {
     : fullGraphPrimaryName
       ? allGraphCommits.find(commit => hasRefNamed(commit, fullGraphPrimaryName))
       : null;
-  const widthModel = storyMode || onlySearchMatches
+  const widthModel = storyMode || onlyFilteredCommits
     ? buildGraphModel(allGraphCommits, fullGraphPrimaryTip?.id)
     : model;
   const maxLanes = Math.max(1, ...widthModel.map(n => Math.max(n.before.length, n.after.length)));
@@ -8266,7 +8471,6 @@ function renderGraph() {
   // project's own path, even while a submodule's Branch Map is open, so it
   // alone can't answer "which repository am I actually looking at right
   // now" (point 4 of the rework).
-  const refFilter = storyMode ? storyView.refFilter : activeGraphRefFilter();
   const filterOptions = [['all', 'All'], ['branches', 'Branches'], ['releases', 'Releases']];
   const headMainBase = storyMode ? null : ensureHeadMainMergeBase(g);
   const startDiagnostic = {
@@ -8306,15 +8510,15 @@ function renderGraph() {
     </div>
     <div class="graph-toolbar-row graph-toolbar-controls">
       <div class="graph-toolbar-actions">
-        <div class="ref-filter-group" role="group" aria-label="Filter by ref kind">${filterOptions.map(([value, label]) => `<button type="button" class="ref-filter-btn ${refFilter === value ? 'active' : ''}" data-ref-filter="${value}">${label}</button>`).join('')}</div>
+        <div class="graph-ref-controls"><div class="ref-filter-group" role="group" aria-label="Filter by ref kind">${filterOptions.map(([value, label]) => `<button type="button" class="ref-filter-btn ${refFilter === value ? 'active' : ''}" data-ref-filter="${value}">${label}</button>`).join('')}</div><label class="graph-ref-only ${refFilter === 'all' ? 'is-disabled' : ''}" title="${refFilter === 'all' ? 'Select Branches or Releases to show only those commits.' : `Show only commits with ${refFilter === 'branches' ? 'a local or remote branch label' : 'a release tag'}. Graph connections are hidden in this filtered list.`}"><input type="checkbox" data-graph-only-refs ${refFilter !== 'all' && onlyRefMatches ? 'checked' : ''} ${refFilter === 'all' ? 'disabled' : ''}>Only these</label></div>
         <div class="graph-navigation" role="group" aria-label="History navigation">
-          <button type="button" class="graph-nav-button" data-jump-head ${headVisible ? '' : 'disabled'} title="${headVisible ? 'Select the currently checked-out commit' : 'Current HEAD is not visible in this history'}"><span aria-hidden="true">⌖</span> Go to HEAD</button>
-          <button type="button" class="graph-nav-button" data-jump-last-merge ${navigation.merge.id ? '' : 'disabled'} title="${esc(navigation.merge.reason)}"><span aria-hidden="true">⑂</span> Go to last merge</button>
-          <button type="button" class="graph-nav-button" data-jump-branch-start ${navigation.start.id ? '' : 'disabled'} title="${esc(navigation.start.reason)}"><span aria-hidden="true">↤</span> Go to start</button>
+          <button type="button" class="graph-nav-button" aria-label="Go to HEAD" data-jump-head ${headVisible ? '' : 'disabled'} title="${headVisible ? 'Select the currently checked-out commit' : 'Current HEAD is not visible in this history'}"><span aria-hidden="true">⌖</span> HEAD</button>
+          <button type="button" class="graph-nav-button" aria-label="Go to origin/main" data-jump-origin-main ${originMain.id ? '' : 'disabled'} title="${esc(originMain.reason)}">origin/main</button>
+          <button type="button" class="graph-nav-button" aria-label="Go to last merge" data-jump-last-merge ${navigation.merge.id ? '' : 'disabled'} title="${esc(navigation.merge.reason)}"><span aria-hidden="true">⑂</span> Last merge</button>
+          <button type="button" class="graph-nav-button" aria-label="Go to start" data-jump-branch-start ${navigation.start.id ? '' : 'disabled'} title="${esc(navigation.start.reason)}"><span aria-hidden="true">↤</span> Start</button>
         </div>
       </div>
-      ${pickerOptions.length > 1 || storyMode ? `<label class="primary-branch-picker"><span>${storyMode ? 'Story branch' : 'Primary'}</span><select id="graphPrimaryBranch">${pickerOptions.map(opt => `<option value="${esc(opt.value)}" ${opt.value === selectedPickerValue ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}</select></label>` : ''}
-      <span class="lane-header"><span>GRAPH</span><span>COMMIT</span></span>
+      ${pickerOptions.length > 1 || storyMode ? `<label class="primary-branch-picker"><span>${storyMode ? 'Story branch' : 'Graph focus'}</span><select id="graphPrimaryBranch">${pickerOptions.map(opt => `<option value="${esc(opt.value)}" ${opt.value === selectedPickerValue ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}</select></label>` : ''}
     </div>`;
   $('#graphPrimaryBranch')?.addEventListener('change', event => { if (storyMode) storyView.selection = event.target.value; else setActiveGraphPrimaryBranch(event.target.value); renderGraph(); });
   refs.laneLegend.querySelectorAll('[data-graph-visualization]').forEach(button => button.addEventListener('click', () => {
@@ -8323,9 +8527,11 @@ function renderGraph() {
     renderGraph();
   }));
   refs.laneLegend.querySelectorAll('[data-jump-head]').forEach(button => button.addEventListener('click', jumpToGraphHead));
+  refs.laneLegend.querySelectorAll('[data-jump-origin-main]').forEach(button => button.addEventListener('click', jumpToGraphOriginMain));
   refs.laneLegend.querySelectorAll('[data-jump-branch-start]').forEach(button => button.addEventListener('click', jumpToGraphBranchStart));
   refs.laneLegend.querySelectorAll('[data-jump-last-merge]').forEach(button => button.addEventListener('click', jumpToGraphLastMerge));
-  refs.laneLegend.querySelectorAll('[data-ref-filter]').forEach(button => button.addEventListener('click', () => { if (storyMode) storyView.refFilter = button.dataset.refFilter; else setActiveGraphRefFilter(button.dataset.refFilter); renderGraph(); }));
+  refs.laneLegend.querySelectorAll('[data-ref-filter]').forEach(button => button.addEventListener('click', () => changeGraphRefFilter(button.dataset.refFilter)));
+  refs.laneLegend.querySelector('[data-graph-only-refs]')?.addEventListener('change', event => { setActiveGraphOnlyRefMatches(event.target.checked); renderGraph(); });
   refs.laneLegend.querySelectorAll('[data-graph-only-matches]').forEach(button => button.addEventListener('click', () => { state.graphOnlySearchMatches = !state.graphOnlySearchMatches; renderGraph(); }));
 
   // Stash entries are informational pointers, not real DAG commits. Rendering
@@ -8349,7 +8555,7 @@ function renderGraph() {
   // supported by the backend — when a real local branch is primary; a
   // detached HEAD or a remote-tracking ref has no "ahead of X" to compute
   // against itself.
-  const divergence = !storyMode && !onlySearchMatches && primaryKind === 'branch' && primaryName ? ensureBranchDivergence(g.path, primaryName) : null;
+  const divergence = !storyMode && !onlyFilteredCommits && primaryKind === 'branch' && primaryName ? ensureBranchDivergence(g.path, primaryName) : null;
   const aheadAnnotations = new Map(); // row index -> short text
   const branchPointRows = new Set(); // row indices that are a shared-ancestor base
   const commonAncestorRows = new Set(); // row indices that are merge-base(HEAD, origin/main/origin/master)
@@ -8375,7 +8581,7 @@ function renderGraph() {
   // fork/merge line, not just a straight same-lane continuation), the commit
   // it lands on is a genuine branch/merge point — mark it the same way.
   const commitIdToRow = new Map(commits.map((c, i) => [c.id, i]));
-  if (!onlySearchMatches) {
+  if (!onlyFilteredCommits) {
     model.forEach(node => node.parents.forEach(parent => {
       if (parent.targetLane === node.lane) return;
       const targetRow = commitIdToRow.get(parent.commitId);
@@ -8387,25 +8593,25 @@ function renderGraph() {
   // recompute the exact same inputs for just the newly-arrived rows,
   // without a second, drifting copy of the actual row markup — both paths
   // call buildCommitRowHtml for the real template.
-  lastGraphRenderContext = { repositoryPath: g.path, sourceCommits: allGraphCommits, model, lanesWidth, stashesByBase, aheadAnnotations, branchPointRows, commonAncestorRows, headMainBase, commitById: new Map(commits.map(commit => [commit.id, commit])), query, matchesQuery, currentBranch, refFilter, repositoryName: g.name, onlySearchMatches, story, branchStart: navigation.start, navigationMerge: navigation.merge };
+  lastGraphRenderContext = { repositoryPath: g.path, sourceCommits: allGraphCommits, model, lanesWidth, stashesByBase, aheadAnnotations, branchPointRows, commonAncestorRows, headMainBase, commitById: new Map(commits.map(commit => [commit.id, commit])), query, matchesQuery, currentBranch, refFilter, repositoryName: g.name, onlySearchMatches, onlyRefMatches, onlyFilteredCommits, story, branchStart: navigation.start, navigationMerge: navigation.merge };
   const rowsStarted = performance.now();
-  const rows = commits.map((commit, index) => buildCommitRowHtml(commit, index, lastGraphRenderContext)).join('') || '<div class="empty-change">No commits in this history</div>';
+  const rows = commits.map((commit, index) => buildCommitRowHtml(commit, index, lastGraphRenderContext)).join('') || `<div class="empty-change">${onlyFilteredCommits ? 'No loaded commits match these filters.' : 'No commits in this history'}</div>`;
 
   // Real, backend-confirmed truncation (never "exactly 500 came back") —
   // never presented as if this were the whole history. Search filtering the
   // *visible* rows doesn't change this: the underlying loaded set is still
   // truncated at the same point regardless of what's currently matched.
-  const truncationStub = onlySearchMatches ? '' : graphTruncationStubHtml(g.commitsTruncated);
+  const truncationStub = graphTruncationStubHtml(g.commitsTruncated);
 
   const domStarted = performance.now();
   jsPerfLog(`renderGraph rows build (${commits.length} rows)`, domStarted - rowsStarted);
-  const storySummary = story ? `<div class="branch-story-summary"><strong>${esc(primaryName || 'Detached HEAD')}</strong><span>${story.tipId ? `${commits.length} loaded commits · first-parent development path and incoming merge ancestry` : 'Selected tip is not in loaded history. Use Load older or select another branch.'}</span><span>${story.baseId ? `Shared base with ${esc(story.baseRef)}: ${esc(story.baseId.slice(0, 8))}` : 'Divergence point not established from loaded history.'} Graph paths are not branch identities; current refs are shown on their exact commits.${story.incomplete ? ' Some parents are outside loaded history.' : ''}</span></div>` : '';
+  const storySummary = story ? `<div class="branch-story-summary"><strong>${esc(primaryName || 'Detached HEAD')}</strong><span>${story.tipId ? `${commits.length} ${onlyFilteredCommits ? 'matching commits · graph connections hidden' : 'loaded commits · first-parent development path and incoming merge ancestry'}` : 'Selected tip is not in loaded history. Use Load older or select another branch.'}</span><span>${story.baseId ? `Shared base with ${esc(story.baseRef)}: ${esc(story.baseId.slice(0, 8))}` : 'Divergence point not established from loaded history.'} Graph paths are not branch identities; current refs are shown on their exact commits.${story.incomplete ? ' Some parents are outside loaded history.' : ''}</span></div>` : '';
   const startSummary = story ? `<div class="branch-story-summary"><span>${storyView.creation?.pending ? 'Checking local branch creation record…' : esc(storyView.creation?.error || story.start.reason)}</span></div>` : '';
   refs.graph.innerHTML = storySummary + startSummary + `<svg class="graph-overlay"></svg>` + rows + truncationStub + GRAPH_LEGEND_HTML;
   jsPerfLog(`renderGraph DOM render (${commits.length} rows)`, performance.now() - domStarted);
   wireGraphRowInteractions(refs.graph.querySelectorAll('.commit-row[data-id]'));
   $('#loadOlderCommits')?.addEventListener('click', loadOlderGraphCommits);
-  lastGraphModel = model; lastGraphLanesWidth = lanesWidth; lastGraphOnlySearchMatches = onlySearchMatches;
+  lastGraphModel = model; lastGraphLanesWidth = lanesWidth; lastGraphDisconnected = onlyFilteredCommits;
   // Deferred to requestAnimationFrame: the overlay reads each row's real
   // offsetTop, which only reflects this render's *own* new rows once the
   // browser has actually laid them out — measuring synchronously, right
@@ -8416,7 +8622,7 @@ function renderGraph() {
   if (commits.length) requestAnimationFrame(() => {
     if (lastGraphModel !== model) return; // superseded by a newer render before this frame ran
     const overlayStarted = performance.now();
-    drawGraphOverlay(model, lanesWidth, { disconnected: onlySearchMatches, branchStory: !!story });
+    drawGraphOverlay(model, lanesWidth, { disconnected: onlyFilteredCommits, branchStory: !!story });
     jsPerfLog(`renderGraph SVG overlay (${commits.length} commits)`, performance.now() - overlayStarted);
   });
 }
@@ -8431,11 +8637,11 @@ let graphOverlayRedrawTimer = null;
 let lastGraphModel = null;
 let lastGraphLanesWidth = 0;
 let lastGraphRenderContext = null;
-let lastGraphOnlySearchMatches = false;
+let lastGraphDisconnected = false;
 function scheduleGraphOverlayRedraw() {
   clearTimeout(graphOverlayRedrawTimer);
   graphOverlayRedrawTimer = setTimeout(() => {
-    if (state.view === 'graph' && lastGraphModel && lastGraphModel.length) drawGraphOverlay(lastGraphModel, lastGraphLanesWidth, { disconnected: lastGraphOnlySearchMatches, branchStory: !!lastGraphRenderContext?.story });
+    if (state.view === 'graph' && lastGraphModel && lastGraphModel.length) drawGraphOverlay(lastGraphModel, lastGraphLanesWidth, { disconnected: lastGraphDisconnected, branchStory: !!lastGraphRenderContext?.story });
   }, 80);
 }
 
@@ -8524,7 +8730,7 @@ function appendOlderGraphRows(previousCommitCount) {
   $('#loadOlderCommits')?.addEventListener('click', loadOlderGraphCommits);
   wireGraphRowInteractions(Array.prototype.slice.call(refs.graph.querySelectorAll('.commit-row[data-id]'), rowsBefore));
 
-  lastGraphModel = model; lastGraphLanesWidth = lanesWidth; lastGraphRenderContext = ctx; lastGraphOnlySearchMatches = false;
+  lastGraphModel = model; lastGraphLanesWidth = lanesWidth; lastGraphRenderContext = ctx; lastGraphDisconnected = false;
   requestAnimationFrame(() => {
     if (lastGraphModel !== model) return; // superseded by a newer render before this frame ran
     const overlayStarted = performance.now();
@@ -8536,11 +8742,16 @@ function appendOlderGraphRows(previousCommitCount) {
 function drawGraphOverlay(model, lanesWidth, options = {}) {
   const container = options.container || refs.graph;
   const positions = new Map(); // commitId -> {x, y}
-  const branchPointIds = new Set();
+  const mergeCommitIds = new Set();
+  const containerTop = container.getBoundingClientRect?.().top ?? 0;
   container.querySelectorAll(options.rowSelector || '.commit-row[data-id]').forEach((row, index) => {
     const node = model[index];
-    positions.set(node.commitId, { x: laneX(node.lane), y: row.offsetTop + row.offsetHeight / 2 });
-    if (row.classList.contains('is-branch-point')) branchPointIds.add(node.commitId);
+    if (row.classList.contains('is-merge-commit')) mergeCommitIds.add(node.commitId);
+    const card = row.querySelector?.('.commit-card');
+    const rect = card?.getBoundingClientRect();
+    // Notes, merge-source links and expanded stashes belong below the node.
+    const y = rect ? rect.top - containerTop + rect.height / 2 : row.offsetTop + row.offsetHeight / 2;
+    positions.set(node.commitId, { x: laneX(node.lane), y });
   });
 
   const parts = [];
@@ -8560,16 +8771,16 @@ function drawGraphOverlay(model, lanesWidth, options = {}) {
         if (options.branchStory && parentIndex > 0) {
           const d = branchStoryIncomingPath(from, to, laneX(parent.targetLane), LANE_WIDTH, lanesWidth);
           const incomingColor = palette[parent.targetLane % palette.length];
-          parts.push(`<path class="graph-edge-underlay" d="${d}"/><path class="graph-edge graph-incoming-edge" d="${d}" stroke="${incomingColor}" stroke-width="3"/>`);
+          parts.push(`<path class="graph-edge-underlay" d="${d}"/><path class="graph-edge graph-incoming-edge" d="${d}" stroke="${incomingColor}" stroke-width="2"/>`);
           return;
         }
         const color = palette[node.lane % palette.length];
         if (from.x === to.x) {
           const attrs = `x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}"`;
-          parts.push(`<line class="graph-edge-underlay" ${attrs}/><line class="graph-edge" ${attrs} stroke="${color}" stroke-width="3"/>`);
+          parts.push(`<line class="graph-edge-underlay" ${attrs}/><line class="graph-edge" ${attrs} stroke="${color}" stroke-width="2"/>`);
         } else {
           const d = `M${from.x} ${from.y} C${from.x} ${(from.y + to.y) / 2} ${to.x} ${(from.y + to.y) / 2} ${to.x} ${to.y}`;
-          parts.push(`<path class="graph-edge-underlay" d="${d}"/><path class="graph-edge" d="${d}" stroke="${color}" stroke-width="3"/>`);
+          parts.push(`<path class="graph-edge-underlay" d="${d}"/><path class="graph-edge" d="${d}" stroke="${color}" stroke-width="2"/>`);
         }
       });
     });
@@ -8577,20 +8788,14 @@ function drawGraphOverlay(model, lanesWidth, options = {}) {
   model.forEach(node => {
     const pos = positions.get(node.commitId); if (!pos) return;
     const color = palette[node.lane % palette.length];
-    const refKinds = new Set((node.refs || []).map(ref => ref.kind));
-    const isPrimaryRemote = (node.refs || []).some(ref => ref.kind === 'remote_branch' && ref.name === 'origin/main');
-    const branchTipStroke = isPrimaryRemote ? '#ff626d' : refKinds.has('local_branch') ? '#4bd3dc' : refKinds.has('remote_branch') ? '#8298b8' : '';
+    const nodeAttrs = `data-commit-id="${esc(node.commitId)}" cx="${pos.x}" cy="${pos.y}"`;
     if (node.isHead) {
-      parts.push(`<circle cx="${pos.x}" cy="${pos.y}" r="14" fill="#7ed3ff" opacity="0.22"/><circle cx="${pos.x}" cy="${pos.y}" r="10" fill="none" stroke="#7ed3ff" stroke-width="2.2"/><circle cx="${pos.x}" cy="${pos.y}" r="6" fill="${color}" stroke="#0d1117" stroke-width="2.5"/><circle cx="${pos.x}" cy="${pos.y}" r="3" fill="#eaf7ff"/>`);
-    } else if (branchPointIds.has(node.commitId)) {
-      // The common ancestor two differently-labeled refs share — a distinct
-      // ring marks it as the split point, without bending the (real, single)
-      // lane into a decorative fork it doesn't topologically have yet.
-      parts.push(`<circle cx="${pos.x}" cy="${pos.y}" r="6" fill="${color}" stroke="#0d1117" stroke-width="2.5"/><circle cx="${pos.x}" cy="${pos.y}" r="10" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="2 2"/>`);
+      parts.push(`<circle class="graph-head-ring" cx="${pos.x}" cy="${pos.y}" r="8" fill="#0d131a" stroke="#9ed5ef" stroke-width="2"/><circle class="graph-node graph-node-head" ${nodeAttrs} r="4" fill="${color}"/>`);
+    } else if (mergeCommitIds.has(node.commitId) || node.parents.length > 1) {
+      parts.push(`<circle class="graph-node graph-node-merge" ${nodeAttrs} r="5" fill="#0d131a" stroke="${color}" stroke-width="2"/>`);
     } else {
-      parts.push(`<circle cx="${pos.x}" cy="${pos.y}" r="6" fill="${color}" stroke="#0d1117" stroke-width="2.5"/>`);
+      parts.push(`<circle class="graph-node" ${nodeAttrs} r="4.5" fill="${color}"/>`);
     }
-    if (branchTipStroke) parts.push(`<circle cx="${pos.x}" cy="${pos.y}" r="11" fill="none" stroke="${branchTipStroke}" stroke-width="${isPrimaryRemote ? 2.8 : 2}" ${refKinds.has('remote_branch') && !isPrimaryRemote ? 'stroke-dasharray="3 2"' : ''} opacity="0.95"/>`);
   });
 
   // Point 8 of the report: a lane still open (unresolved) at the very last
@@ -8609,7 +8814,7 @@ function drawGraphOverlay(model, lanesWidth, options = {}) {
         const color = palette[lane % palette.length];
         const x = laneX(lane);
         const attrs = `x1="${x}" y1="${lastPos.y + 12}" x2="${x}" y2="${lastPos.y + 26}"`;
-        parts.push(`<line class="graph-edge-underlay graph-continuation" ${attrs} stroke-dasharray="1 5"/><line class="graph-edge graph-continuation" ${attrs} stroke="${color}" stroke-width="3" stroke-dasharray="1 5"/>`);
+        parts.push(`<line class="graph-edge-underlay graph-continuation" ${attrs} stroke-dasharray="1 5"/><line class="graph-edge graph-continuation" ${attrs} stroke="${color}" stroke-width="2" stroke-dasharray="1 5"/>`);
       });
     }
   }
@@ -8625,7 +8830,8 @@ function selectCommit(id, options = {}) {
   const commit = activeGraphData().commits.find(commit => commit.id === id);
   if (!commit) return;
   const ids = options.toggle ? selectedGraphCommitIds() : [];
-  const selectedIds = options.toggle && ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+  // A completed pair is replaced when a third, different commit is picked.
+  const selectedIds = ids.includes(id) ? ids.filter(value => value !== id) : ids.length < 2 ? [...ids, id] : [id];
   state.graphCommitSelection = { ...activeRepositoryContext(), generation: repoOpenGeneration, ids: selectedIds };
   refs.details.closest?.('.main-layout')?.classList.remove('details-empty-state');
   // Must search whichever repository's history is actually on screen — while
@@ -9895,6 +10101,7 @@ refs.search.addEventListener('keydown', event => {
 });
 refs.commitMessage.addEventListener('input', updateCommitMessageControls);
 async function returnToProjectNavigator() {
+  rememberComparisonSession();
   closeSubmoduleGraph();
   if (state.view !== 'explorer') resetFooterForContextChange();
   const selectedPath = state.selectedEntry?.relative_path;
@@ -9964,19 +10171,31 @@ async function openFolderComparisonHistory(entry) {
   if (!$('#folderHistoryDialog').open) $('#folderHistoryDialog').showModal();
 }
 
-async function switchComparisonMode(mode) {
-  if (!state.repository || (mode === state.compareMode && !state.commanderComparisonError)) return;
-  if (state.compareMode === 'submodule' && state.submoduleCompare?.externalOwner) {
+async function switchComparisonMode(mode, { fromExplorer = false } = {}) {
+  rememberComparisonSession();
+  const followExplorer = mode === 'local-drive' && fromExplorer;
+  if (!state.repository || (!followExplorer && mode === state.compareMode && !state.commanderComparisonError)) return;
+  if (!followExplorer && state.compareMode === 'submodule' && state.submoduleCompare?.externalOwner) {
     status('This comparison uses a remote-only repository. Open a local repository to use the other comparison modes.', 'error'); return;
   }
-  if (!state.comparisonContext || state.comparisonContext.owner !== state.repository.path) setCompareOrigin(state.commanderPath || '');
+  // Returning to Compare restores its saved session. An explicit Folder Compare
+  // click instead follows the Explorer selection, even when this tab is active.
+  if (followExplorer) {
+    const selected = state.selectedEntry;
+    const path = selected?.kind === 'file' ? parentPathOf(selected.relative_path)
+      : ['folder', 'submodule'].includes(selected?.kind) ? selected.relative_path : state.currentPath || '';
+    const submodulePath = selected?.kind === 'submodule' ? selected.relative_path : submoduleBoundaryFor(path) || '';
+    const innerPath = submodulePath ? innerPathForSubmodule(submodulePath, path) : path;
+    setCompareOrigin(innerPath, submodulePath);
+    state.commanderPath = innerPath; state.commanderFocus = '';
+  } else if (!state.comparisonContext || state.comparisonContext.owner !== state.repository.path) setCompareOrigin(state.commanderPath || '');
   const context = state.comparisonContext;
   const session = state.comparisonSession = (state.comparisonSession || 0) + 1;
   state.compareMode = mode; state.compareFlatMode = false;
   state.commanderRows = []; state.commanderExportSnapshot = null; state.commanderComparisonResult = null;
   state.commanderComparisonError = ''; state.commanderComparisonLoading = null;
   refs.search.value = '';
-  if (mode === 'local-drive') { syncLocalDriveToCommanderPath(); render(); return; }
+  if (mode === 'local-drive') { syncLocalDriveToCommanderPath(); localDriveWorkspace?.setFilter?.(''); render(); return; }
   if (mode === 'submodule') {
     state.subCompareFlatMode = false;
     if (context.submodulePath) return openSubmoduleCompareFromEntry(submoduleEntryForPath(context.submodulePath), { innerPath: state.commanderPath });
@@ -10003,6 +10222,7 @@ async function switchComparisonMode(mode) {
 }
 $('#navCommander').addEventListener('click', () => {
   if (state.view === 'commander') return;
+  if (resumeComparisonSession(state.submoduleGraph?.repository?.path || '')) return;
   const submoduleContext = currentSubmoduleCompareContext();
   closeSubmoduleGraph();
   if (state.view !== 'commander') resetFooterForContextChange();
@@ -10024,14 +10244,14 @@ $('#navCommander').addEventListener('click', () => {
   render();
 });
 refs.compareModeGit.addEventListener('click', () => switchComparisonMode('git'));
-refs.compareModeDrive.addEventListener('click', () => switchComparisonMode('local-drive'));
+refs.compareModeDrive.addEventListener('click', () => switchComparisonMode('local-drive', { fromExplorer: true }));
 refs.compareModeSubmodule.addEventListener('click', () => switchComparisonMode('submodule'));
 $('#compareModeHistory').addEventListener('click', () => switchComparisonMode('history'));
 $('#branchCompareKindSelect').addEventListener('change', () => {
   state.gitCompareMode = $('#branchCompareKindSelect').value;
   openCommanderDirectory(state.commanderPath);
 });
-$('#navGraph').addEventListener('click', () => { closeSubmoduleGraph(); if (state.view !== 'graph') resetFooterForContextChange(); state.commits = state.allCommits.length ? state.allCommits : state.commits; state.historyScope = ''; state.historyKind = ''; state.selectedEntry = null; state.selectedCommit = null; state.view = 'graph'; refs.search.value = ''; clearDetails('Select a commit'); render(); });
+$('#navGraph').addEventListener('click', () => { rememberComparisonSession(); closeSubmoduleGraph(); if (state.view !== 'graph') resetFooterForContextChange(); state.commits = state.allCommits.length ? state.allCommits : state.commits; state.historyScope = ''; state.historyKind = ''; state.selectedEntry = null; state.selectedCommit = null; state.view = 'graph'; refs.search.value = ''; clearDetails('Select a commit'); render(); });
 $('#navRemotes').addEventListener('click', () => { closeSubmoduleGraph(); loadRemotes(); });
 refs.leaveSubmoduleGraph.addEventListener('click', leaveSubmoduleGraph);
 // Covers window/pane resizes (a narrower details panel, dragging the app
@@ -10168,8 +10388,8 @@ document.addEventListener('click', event => {
 refs.goUp.addEventListener('click', () => { const commander = state.view === 'commander'; const parts = (commander ? state.commanderPath : state.currentPath).split('/').filter(Boolean); parts.pop(); if (!commander) return openDirectory(parts.join('/')); return state.compareMode === 'submodule' ? openSubmoduleCompareDirectory(parts.join('/')) : openCommanderDirectory(parts.join('/')); });
 refs.reloadFolder.addEventListener('click', () => {
   if (state.view === 'commander' && state.compareMode === 'local-drive') return localDriveWorkspace?.reload();
-  if (state.view === 'commander' && state.compareMode === 'submodule') return openSubmoduleCompareDirectory(state.commanderPath);
-  if (state.view === 'commander') return openCommanderDirectory(state.commanderPath);
+  if (state.view === 'commander' && state.compareMode === 'submodule') return openSubmoduleCompareDirectory(state.commanderPath, {refreshRefs:true});
+  if (state.view === 'commander') return openCommanderDirectory(state.commanderPath, {refreshRefs:true});
   return openDirectory(state.currentPath, { force: true, invalidateGit: true });
 });
 refs.runCurrentUtrud.addEventListener('click', () => {
@@ -10192,15 +10412,22 @@ function handleWorkspaceEscape(event) {
 }
 document.addEventListener('keydown', handleWorkspaceEscape);
 refs.remoteRef.addEventListener('change', () => { state.remoteRef = refs.remoteRef.value; if (state.compareMode === 'git' && state.gitCompareMode !== 'refs') openCommanderDirectory(state.commanderPath); });
-refs.branchCompareLeftRef?.addEventListener('change', () => { state.branchCompareLeftRef = refs.branchCompareLeftRef.value; state.branchCompareLeftRevision = ''; if (state.compareMode === 'git' && state.gitCompareMode === 'refs') openCommanderDirectory(state.commanderPath); });
-refs.branchCompareRightRef?.addEventListener('change', () => { state.branchCompareRightRef = refs.branchCompareRightRef.value; state.branchCompareRightRevision = ''; if (state.compareMode === 'git' && state.gitCompareMode === 'refs') openCommanderDirectory(state.commanderPath); });
-refs.branchCompareSwap?.addEventListener('click', () => {
-  [state.branchCompareLeftRef, state.branchCompareRightRef] = [state.branchCompareRightRef, state.branchCompareLeftRef];
-  state.branchCompareLeftRevision = ''; state.branchCompareRightRevision = '';
-  render();
-  if (state.compareMode === 'git' && state.gitCompareMode === 'refs') openCommanderDirectory(state.commanderPath);
+[refs.branchCompareLeftRef, refs.branchCompareRightRef].forEach((input, index) => {
+  input?.addEventListener('input', () => { comparisonDraft()[index ? 'right' : 'left'] = input.value; input.setCustomValidity(''); syncComparisonRevisionTools(); });
+  input?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); applyGitComparisonInputs(); } });
 });
-refs.branchCompareRefresh?.addEventListener('click', () => openCommanderDirectory(state.commanderPath));
+refs.branchCompareSwap?.addEventListener('click', () => {
+  const draft = comparisonDraft(); [draft.left, draft.right] = [draft.right, draft.left];
+  refs.branchCompareLeftRef.value = draft.left; refs.branchCompareRightRef.value = draft.right;
+  applyGitComparisonInputs();
+});
+refs.branchCompareRefresh?.addEventListener('click', applyGitComparisonInputs);
+for (const prefix of ['branchCompare','subCompare']) for (const side of ['Left','Right']) {
+  $(`#${prefix}Copy${side}`)?.addEventListener('click', event => {
+    const button = event.currentTarget;
+    if (!button.disabled && button.dataset.revision) copyText(button.dataset.revision, 'Full compared commit SHA copied.');
+  });
+}
 function setComparisonListMode(submodule, enabled) {
   const key = submodule ? 'subCompareFlatMode' : 'compareFlatMode';
   if (state[key] === enabled) return;
@@ -10354,7 +10581,7 @@ refs.subRevisionSearch.addEventListener('keydown', event => {
 refs.subRevisionSearchAll.addEventListener('click', () => searchAllSubmoduleRevisions().catch(error => handleError(error)));
 refs.subCompareRefresh.addEventListener('click', () => {
   if (!applySubmoduleCompareRevisionInputs()) return status('Choose both submodule revisions first.', 'error');
-  openSubmoduleCompareDirectory(state.commanderPath || '');
+  openSubmoduleCompareDirectory(state.commanderPath || '', {refreshRefs:true});
 });
 refs.subCompareDownload.addEventListener('click', () => exportSubmoduleCompareSnapshots().catch(error => handleError(error)));
 refs.subCompareFlatToggle?.addEventListener('click', () => setComparisonListMode(true, true));
@@ -10368,14 +10595,14 @@ refs.subCompareSwap.addEventListener('click', () => {
   state.submoduleCompare.rightRef = left;
   refs.subCompareLeftRef.value = right;
   refs.subCompareRightRef.value = left;
-  openSubmoduleCompareDirectory(state.commanderPath || '');
+  openSubmoduleCompareDirectory(state.commanderPath || '', {refreshRefs:true});
 });
 [refs.subCompareLeftRef, refs.subCompareRightRef].forEach(input => {
-  input.addEventListener('change', () => { if (applySubmoduleCompareRevisionInputs()) openSubmoduleCompareDirectory(state.commanderPath || ''); });
+  input.addEventListener('input', () => { comparisonDraft(true)[input === refs.subCompareLeftRef ? 'left' : 'right'] = input.value; syncComparisonRevisionTools(true); });
   input.addEventListener('keydown', event => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (applySubmoduleCompareRevisionInputs()) openSubmoduleCompareDirectory(state.commanderPath || '');
+    if (applySubmoduleCompareRevisionInputs()) openSubmoduleCompareDirectory(state.commanderPath || '', {refreshRefs:true});
   });
 });
 $('#closeSubmoduleMenu').addEventListener('click', closeSubmoduleMenu);

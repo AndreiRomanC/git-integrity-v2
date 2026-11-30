@@ -97,7 +97,7 @@ test('visual polish keeps branch names, graph controls and empty details respons
 
 test('Full Graph and Branch Story keep one stable toolbar and lane gutter', () => {
   assert.match(app, /const fullGraphPrimary = resolvePrimarySelection\(g\)/);
-  assert.match(app, /const widthModel = storyMode \|\| onlySearchMatches/);
+  assert.match(app, /const widthModel = storyMode \|\| onlyFilteredCommits/);
   assert.match(app, /class="graph-toolbar-meta"/);
   assert.match(app, /class="graph-toolbar-head"/);
   assert.match(app, /class="graph-toolbar-actions"/);

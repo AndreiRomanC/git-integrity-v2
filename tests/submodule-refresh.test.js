@@ -24,6 +24,7 @@ function harness() {
     esc: String, resetFooterForContextChange() {}, openDirectory() {},
     loadRepository: () => { throw new Error('must not reload the superproject'); },
     fetchRemote: () => { throw new Error('must not fetch the superproject'); },
+    rememberComparisonSession() {},
     $: selector => ({ addEventListener: (event, callback) => { listeners[selector] = callback; } }),
   };
   vm.createContext(context);

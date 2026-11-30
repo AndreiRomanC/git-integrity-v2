@@ -482,3 +482,19 @@ test('immediate save includes the last edit, and typing during the write stays u
   finishWrite(); await again;
   assert.equal(nodes.saveLocalDriveCompareRight.disabled, true);
 });
+
+test('following new Explorer folders keeps the left pane and rejects a late older right-folder response', async () => {
+  const dom=fakeLocalDriveDom(),pending=[],calls=[];
+  const workspace=create({root:dom.root,document:{querySelector:()=>null,addEventListener(){}},invoke:async(command,args)=>{
+    calls.push({command,args});
+    if(args.path==='/repo/older'||args.path==='/repo/latest')return new Promise(resolve=>pending.push({path:args.path,resolve}));
+    return {path:args.path,parent:args.path==='/repo'?'/workspace':'/',entries:[]};
+  }});
+  await workspace.activate('/repo');calls.length=0;
+  const older=workspace.openRepositoryLocation('/repo','older'),latest=workspace.openRepositoryLocation('/repo','latest');
+  pending[1].resolve({path:pending[1].path,parent:'/repo',entries:[]});await latest;
+  pending[0].resolve({path:pending[0].path,parent:'/repo',entries:[]});await older;
+  assert.equal(dom.panes.right.querySelector('[data-drive-path]').textContent,'/repo/latest');
+  assert.equal(dom.panes.left.querySelector('[data-drive-path]').textContent,'/workspace');
+  assert.deepEqual(calls.map(c=>[c.command,c.args.path]),[['list_local_directory','/repo/older'],['list_local_directory','/repo/latest']]);
+});

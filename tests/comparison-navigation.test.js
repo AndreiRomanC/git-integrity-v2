@@ -27,7 +27,7 @@ function harness() {
   const context = {
     state, ComparisonNavigation, $,
     refs: { search: $('search'), commanderRows: $('rows'), gitCompareFlatControls: $('author') },
-    render() {}, renderCommander() {}, status() {}, renderComparisonAuthorFilter() {},
+    rememberComparisonSession() {}, render() {}, renderCommander() {}, status() {}, renderComparisonAuthorFilter() {},
     folderHistoryComparison: { activate() {}, selection: () => selection },
     localDriveWorkspace: { openRepositoryLocation: (...args) => calls.push(['drive', ...args]) },
     submoduleEntryForPath: path => ({ kind: 'submodule', relative_path: path, name: 'dep' }),
@@ -403,5 +403,35 @@ test('folder picker rejects repository/branch changes and supports explicit pagi
     h.get('compare-selected').handlers.click(); await tick();
     assert.equal(h.comparisons.length, 0); assert.equal(h.dialog.open, false);
     assert.equal(h.state.view, 'explorer');
+  }
+});
+
+test('explicit Folder Compare follows Explorer even after restoring a different comparison or when already active', async () => {
+  for (const oldMode of ['git', 'local-drive', 'submodule']) for (const owner of ['/parent', 'D:\\project']) {
+    for (const [current, selected, expectedRepo, expectedPath] of [
+      ['new/location', null, owner, 'new/location'],
+      ['new', {kind:'folder',relative_path:'new/selected'}, owner, 'new/selected'],
+      ['new', {kind:'file',relative_path:'new/source/a.c'}, owner, 'new/source'],
+      ['', null, owner, ''],
+      ['modules', {kind:'submodule',relative_path:'modules/dep'}, owner+'/modules/dep', ''],
+      ['modules/dep/src', null, owner+'/modules/dep', 'src'],
+      ['modules/dep', {kind:'folder',relative_path:'modules/dep/src'}, owner+'/modules/dep', 'src'],
+      ['modules/dep/src', {kind:'file',relative_path:'modules/dep/src/a.c'}, owner+'/modules/dep', 'src'],
+    ]) {
+      const h=harness();Object.assign(h.state,{repository:{path:owner,name:'parent'},compareMode:oldMode,currentPath:current,selectedEntry:selected,
+        submodule_paths:['modules/dep'],commanderPath:'old/compare/path',commanderFocus:'old/file',commanderRows:['old']});
+      // External inspect must not redirect this explicit local-folder action.
+      h.state.submoduleCompare={externalOwner:'someone',externalRepositoryName:'another'};
+      vm.runInContext(['normalizeRepositoryRelativePath','parentPathOf','knownSubmodulePaths','submoduleBoundaryFor','innerPathForSubmodule'].map(source).join('\n'),h.context);
+      let click,saved=0,filter='old filter';h.context.rememberComparisonSession=()=>saved++;
+      h.context.localDriveWorkspace.setFilter=value=>{filter=value;};
+      h.context.refs.compareModeDrive={addEventListener:(_,fn)=>{click=fn;}};
+      vm.runInContext(app.match(/^refs\.compareModeDrive\.addEventListener[^\n]+/m)[0],h.context);
+      await click();
+      assert.deepEqual(h.calls,[['drive',expectedRepo,expectedPath]],'only the local directory is opened; no Git query');
+      assert.equal(saved,1);assert.equal(h.state.compareMode,'local-drive');assert.equal(h.state.commanderPath,expectedPath);
+      assert.equal(h.state.comparisonContext.repositoryPath,expectedRepo);assert.equal(h.context.refs.search.value,'');assert.equal(filter,'');
+      assert.equal(h.state.commanderFocus,'');
+    }
   }
 });

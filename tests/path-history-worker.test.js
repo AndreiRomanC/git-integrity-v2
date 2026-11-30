@@ -11,6 +11,7 @@ function harness() {
   const calls = [], errors = [];
   const state = { repository: { path: 'repo', current_branch: 'main' }, currentPath: 'folder', view: 'explorer', commits: [] };
   const context = { state, refs: { search: { value: '' } }, render() {}, status() {},
+    rememberComparisonSession() {},
     selectedScope: () => ({ path: state.currentPath, name: state.currentPath }),
     submoduleBoundaryFor: () => null, handleError: error => errors.push(error),
     invoke: (command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })),

@@ -206,7 +206,7 @@ test('real renderers use projected rows, keep parent navigation on empty results
     const refs=new Proxy({}, {get(o,k){return o[k] ||= makeElement();}});
     const state={repository:{path:'/repo'},view:'commander',compareMode:submodule?'submodule':'git',gitCompareMode:'refs',commanderPath:'src',commanderRows:[row('src/deep','folder'),row('src/solo')],compareFlatMode:false,subCompareFlatMode:false,compareFlatFilter:'all',subCompareFlatFilter:'all',
       branchCompareLeftRevision:'a',branchCompareRightRevision:'b',submoduleCompare:{submodulePath:'module',rows:[row('src/deep','folder'),row('src/solo')],leftRevision:'a',rightRevision:'b'}};
-    const opened=[],h={...helpers,state,refs,$,esc:String,comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]},localDriveWorkspace:null,renderComparisonLocation(){},renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){},
+    const opened=[],h={...helpers,state,refs,$,esc:String,comparisonFolderFilter:{hide(){},render(){},activeTerms:()=>[]},localDriveWorkspace:null,renderComparisonLocation(){},renderCommanderBreadcrumbs(){},renderBranchCompareSelectors(){}, comparisonDraft:()=>({left:state.submoduleCompare?.leftRef || '',right:state.submoduleCompare?.rightRef || ''}), syncComparisonRevisionTools(){},
       commanderComparisonSpec:()=>({workspace:false,repositoryPath:'/repo'}),comparisonRepository:()=>state.repository,comparisonBranches:()=>[],revisionDisplay:String,iconFor:()=>'',
       renderSubmoduleCompareOptions(){},renderSubmoduleCompareCommitList(){},logComparisonAuthorDisplay(){},bindComparisonEvidence(){},
       renderComparisonScopedFilter:()=>({model,scopeRows:leaves}),commanderSide:e=>e?.relative_path||'',compareStatusText:String,
@@ -264,7 +264,7 @@ test('the direct-submodule scope is reused only for the same loaded folder and e
     const scope={rows:leaves};
     const compare={submodulePath:'unit',relativePath:change==='folder'?'other':'src',leftRef:'a',rightRef:'b',leftRevision:'a',rightRevision:change==='revision'?'old':'b',authorScope:scope};
     const state={repository:{path:'/repo'},view:'commander',compareMode:'submodule',subCompareFlatMode:false,submoduleCompare:compare,commanderPath:'src'};
-    const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,render(){},status(){},revisionDisplay:String,
+    const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,syncComparisonRevisionTools(){},render(){},status(){},revisionDisplay:String,
       invoke:async()=>({repository_path:'/repo/unit',relative_path:'src',left_revision:'a',right_revision:'b',rows:directories})};
     h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('openSubmoduleCompareDirectory'),h);await h.openSubmoduleCompareDirectory('src');
@@ -293,7 +293,7 @@ test('failed submodule comparison cannot retain old snapshots for export or beco
   const compare={submodulePath:'unit',relativePath:'src',leftRef:'a',rightRef:'b',leftRevision:'old-a',rightRevision:'old-b',rows:directories};
   const state={repository:{path:'/repo'},view:'commander',compareMode:'submodule',subCompareFlatMode:false,submoduleCompare:compare};
   let fail=true,calls=0;
-  const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,render(){},status(){},revisionDisplay:String,
+  const h={state,refs:{subCompareRows:{}},openSubmoduleCompareDirectoryGuard:()=>()=>true,syncComparisonRevisionTools(){},render(){},status(){},revisionDisplay:String,
     invoke:async()=>{calls++;if(fail)throw Error('Snapshot object unreadable');return {repository_path:'/repo/unit',relative_path:'src',left_revision:'a',right_revision:'b',rows:directories,scope_note:'folder to submodule'};}};
   h.comparisonCsvExports ||= {git:{set(){}},submodule:{set(){}}};
     vm.createContext(h);vm.runInContext(source('openSubmoduleCompareDirectory'),h);

@@ -7,7 +7,7 @@ function createComparisonFolderFilter(onChange, storage) {
   try {
     if (storage === undefined) storage = globalThis.localStorage;
     const saved = JSON.parse(storage?.getItem(key) ?? 'null');
-    if (Array.isArray(saved)) suggestions = [...new Set([...suggestions, ...saved.filter(value => typeof value === 'string').map(normalize).filter(Boolean)])];
+    if (Array.isArray(saved)) suggestions = [...new Set(saved.filter(value => typeof value === 'string').map(normalize).filter(Boolean))];
   } catch (_) { /* Unavailable preferences must not prevent comparing files. */ }
   const selected = new Set(), active = new Set();
   let root, chips, picker, input, add, editor, choices;
@@ -38,11 +38,18 @@ function createComparisonFolderFilter(onChange, storage) {
   function paintSuggestions() {
     choices.replaceChildren();
     for (const term of suggestions.filter(term => !selected.has(term))) {
+      const suggestion = element('span', 'comparison-folder-suggestion-item');
       const choice = button('comparison-folder-suggestion', term, `Add folder filter “${term}”`);
       choice.addEventListener('click', () => choose(term));
-      choices.append(choice);
+      const remove = button('comparison-folder-remove', '×', `Delete suggestion “${term}”`);
+      remove.addEventListener('click', event => {
+        event.stopPropagation();
+        suggestions = suggestions.filter(value => value !== term); save();
+        paintSuggestions(); input.focus();
+      });
+      suggestion.append(choice, remove); choices.append(suggestion);
     }
-    if (!choices.children.length) choices.append(element('span', 'comparison-folder-hint', 'All suggestions added'));
+    if (!choices.children.length) choices.append(element('span', 'comparison-folder-hint', suggestions.length ? 'All suggestions added' : 'No saved suggestions'));
   }
   function paint() {
     if (!chips) return;
@@ -108,6 +115,13 @@ function createComparisonFolderFilter(onChange, storage) {
     picker.append(add, editor); root.append(picker); paint();
   }
   return {
+    snapshot() { return {selected:[...selected], active:[...active]}; },
+    restore(value) {
+      selected.clear(); active.clear();
+      (value?.selected || []).forEach(term => selected.add(normalize(term)));
+      (value?.active || []).forEach(term => { if (selected.has(normalize(term))) active.add(normalize(term)); });
+      paint();
+    },
     activeTerms(enabled = true) { return enabled ? [...active] : []; },
     hide() { if (root) { close(); root.hidden = true; } },
     render(container, visible) {

@@ -650,7 +650,7 @@ test('graph exposes branch and commit context actions without relying on lane id
   assert.match(app, /not necessarily the original branch start/);
   assert.doesNotMatch(app, />Branch start<\/b>|>Command start<\/b>/);
   assert.match(css, /\.graph-nav-button/);
-  assert.match(app, /YOU ARE HERE · HEAD/);
+  assert.match(app, />HEAD<\/b>/);
   assert.match(css, /\.head-location-pill/);
   assert.match(css, /\.graph-navigation/);
   assert.match(app, /Real merge-base between HEAD and \$\{esc\(commonAncestorBaseRef\)\}/);
@@ -664,8 +664,8 @@ test('graph search can optionally show only matches as a disconnected result lis
   assert.match(app, /graphOnlySearchMatches: false/);
   assert.match(app, /data-graph-only-matches/);
   assert.match(app, /Only matches/);
-  assert.match(app, /if \(onlySearchMatches\) model\.forEach\(node => \{ node\.lane = 0; node\.before = \[\]; node\.after = \[\]; node\.parents = \[\]; \}\)/);
-  assert.match(app, /drawGraphOverlay\(model, lanesWidth, \{ disconnected: onlySearchMatches, branchStory: !!story \}\)/);
+  assert.match(app, /if \(onlyFilteredCommits\) model\.forEach\(node => \{ node\.lane = 0; node\.before = \[\]; node\.after = \[\]; node\.parents = \[\]; \}\)/);
+  assert.match(app, /drawGraphOverlay\(model, lanesWidth, \{ disconnected: onlyFilteredCommits, branchStory: !!story \}\)/);
   assert.match(app, /if \(!options\.disconnected\) \{/);
   assert.match(css, /\.graph-search-toggle/);
 });
@@ -733,7 +733,7 @@ test('graph commit menu can compare any two exact commits', () => {
   assert.match(app, /label: 'Compare with start'[\s\S]*?openGraphRevisionCompare\(start, commitId\)/);
   assert.match(app, /\[state\.branchCompareLeftRef, state\.branchCompareRightRef\]\.forEach\(ref => add\(ref, 'revision'\)\)/);
   assert.match(app, /is-commit-compare-start/);
-  assert.match(css, /\.commit-row\.is-commit-compare-start \.commit-card/);
+  assert.match(css, /\.commit-row\.is-commit-compare-start/);
 });
 
 test('compare views can switch to a filtered flat changed-file overview', () => {

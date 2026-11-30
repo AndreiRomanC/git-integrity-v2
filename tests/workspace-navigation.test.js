@@ -5,6 +5,9 @@ const vm = require('node:vm');
 const app = fs.readFileSync(require('node:path').join(__dirname, '../frontend/app.js'), 'utf8');
 function load(names, context) {
   context.$ ||= () => null;
+  context.rememberComparisonSession ||= () => {};
+  context.resumeComparisonSession ||= () => false;
+  context.syncComparisonRevisionTools ||= () => {};
   context.ComparisonNavigation = require('../frontend/comparison-navigation.js');
   context.renderCommander ||= () => {};
   names = ['comparisonRepository', 'comparisonBranches', 'setCompareOrigin', 'commanderComparisonSpec', 'renderComparisonLocation', ...names];
@@ -132,7 +135,7 @@ test('restore comparison reuses Git Compare at the selected path, ignoring a sta
 });
 test('late comparison response cannot install a list after switching tab or layout', async () => {
   for (const submodule of [false, true]) {
-    for (const change of ['layout', 'tab', 'revision']) {
+    for (const change of ['layout', 'tab', 'revision', 'session']) {
       let finish;
       const comparison = { submodulePath: 'module', leftRef: 'a', rightRef: 'b', rows: [] };
       const c = {
@@ -144,7 +147,8 @@ test('late comparison response cannot install a list after switching tab or layo
       };
       load([submodule ? 'openSubmoduleCompareDirectory' : 'openCommanderDirectory'], c);
       const pending = submodule ? c.openSubmoduleCompareDirectory('') : c.openCommanderDirectory('');
-      if (change === 'tab') c.state.compareMode = 'local-drive';
+      if (change === 'session') c.state.comparisonSession = 2;
+      else if (change === 'tab') c.state.compareMode = 'local-drive';
       else if (change === 'layout') c.state[submodule ? 'subCompareFlatMode' : 'compareFlatMode'] = false;
       else if (submodule) comparison.rightRef = 'other'; else c.state.branchCompareRightRef = 'other';
       finish({ rows: ['stale'] }); await pending;
@@ -186,4 +190,25 @@ test('comparison renderer retains loading instead of painting a previous context
   load(['renderCommander'],c);c.renderCommander();
   assert.match(refs.commanderRows.innerHTML,/Loading comparison/);
   assert.doesNotMatch(refs.commanderRows.innerHTML,/old/);
+});
+
+for (const submodule of [false, true]) test(`${submodule ? 'Submodule' : 'Git'}: navigation uses the displayed commits; Compare explicitly resolves refs again`, async () => {
+  const requests = [], a = 'a'.repeat(40), b = 'b'.repeat(40);
+  const compare = {submodulePath:'module', leftRef:'main', rightRef:'origin/main', rows:[]};
+  const c = {state:{repository:{path:'/repo'}, view:'commander', compareMode:submodule?'submodule':'git', gitCompareMode:'refs',
+    branchCompareLeftRef:'main', branchCompareRightRef:'origin/main', submoduleCompare:compare},
+    refs:{commanderRows:{},subCompareRows:{}}, ensureBranchCompareRefs(){},
+    openCommanderDirectoryGuard:()=>()=>true, openSubmoduleCompareDirectoryGuard:()=>()=>true,
+    invoke:async (cmd,args)=>{requests.push(args);return {repository_path:'/repo',relative_path:args.relativePath,rows:[],left_revision:a,right_revision:b};},
+    render(){},status(){},revisionDisplay:String,comparisonCsvExports:{submodule:{set(){}}}};
+  const fn = submodule?'openSubmoduleCompareDirectory':'openCommanderDirectory';load([fn],c);
+  await c[fn](''); assert.equal(requests[0].leftRef,'main');
+  await c[fn]('folder'); assert.equal(requests[1].leftRef,a);assert.equal(requests[1].rightRef,b);
+  await c[fn]('folder',{refreshRefs:true});assert.equal(requests[2].rightRef,'origin/main');
+  if(submodule) compare.rightRef='another'; else c.state.branchCompareRightRef='another';
+  await c[fn]('folder');assert.equal(requests[3].rightRef,'another','a changed pair cannot inherit the old resolved commits');
+  c.invoke=async()=>{throw Error('Unknown revision');};await c[fn]('',{refreshRefs:true});
+  assert.equal((submodule?compare.rows:c.state.commanderRows).length,0);
+  assert.equal(submodule?compare.rightRevision:c.state.branchCompareRightRevision,'');
+  assert.match(submodule?compare.error:c.state.commanderComparisonError,/Unknown revision/);
 });

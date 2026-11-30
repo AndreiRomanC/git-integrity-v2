@@ -368,10 +368,10 @@ function rendererHarness() {
     graphHeadBannerHtml:()=>'', loadingOlderCommits:false, GRAPH_LEGEND_HTML:'<details class="graph-legend"></details>',
     $:()=>null, requestAnimationFrame:()=>{}, wireGraphRowInteractions:()=>{interactions++;},
     loadOlderGraphCommits:()=>{}, jumpToGraphHead:()=>{}, graphCommitRow:()=>null, status:()=>{},
-    lastGraphRenderContext:null, lastGraphModel:null,lastGraphLanesWidth:0,lastGraphOnlySearchMatches:false,
+    lastGraphRenderContext:null, lastGraphModel:null,lastGraphLanesWidth:0,lastGraphDisconnected:false,
   };
   vm.createContext(context);
-  const names = ['activeGraphPrimaryBranch','setActiveGraphPrimaryBranch','activeGraphRefFilter','setActiveGraphRefFilter','activeBranchStoryView','traceGraphStart','resolvePrimarySelection','graphNavigationTargets','jumpToGraphNavigation','jumpToGraphBranchStart','jumpToGraphLastMerge','mergeCommitPresentation','buildCommitRowHtml','graphTruncationStubHtml','renderGraph','appendOlderGraphRows'];
+  const names = ['activeGraphPrimaryBranch','setActiveGraphPrimaryBranch','activeGraphRefFilter','setActiveGraphRefFilter','activeGraphOnlyRefMatches','setActiveGraphOnlyRefMatches','graphCommitMatchesRef','activeBranchStoryView','traceGraphStart','resolvePrimarySelection','graphNavigationTargets','jumpToGraphNavigation','graphOriginMainTarget','jumpToGraphOriginMain','jumpToGraphBranchStart','jumpToGraphLastMerge','mergeCommitPresentation','buildCommitRowHtml','graphTruncationStubHtml','renderGraph','appendOlderGraphRows'];
   vm.runInContext('const branchStoryViews = new WeakMap();\n'+names.map(appFunction).join('\n'),context);
   return {context,state,refs,graph,annotationCalls:()=>backendAnnotations,interactions:()=>interactions};
 }
@@ -430,7 +430,7 @@ test('Branch Story UI: search keeps connected real nodes without changing Full G
   assert.ok(h.context.lastGraphModel[0].parents.length);
   assert.equal(h.state.graphOnlySearchMatches,true);
   h.context.activeBranchStoryView().mode = 'full'; h.context.renderGraph();
-  assert.equal(h.context.lastGraphOnlySearchMatches,true);
+  assert.equal(h.context.lastGraphDisconnected,true);
 });
 
 test('Branch Story UI: loading older commits uses a full projection render, not the Full Graph append path', () => {
@@ -579,7 +579,7 @@ test('navigation is selection-scoped, reveals filtered targets and never invents
   assert.deepEqual(selected, ['B', 'M']);
 });
 
-test('navigation toolbar has one HEAD action and three matching buttons in both views', () => {
+test('navigation toolbar has one HEAD action and four compact navigation buttons in both views', () => {
   const h = rendererHarness();
   h.graph.commits = originalForkFixture(); h.graph.headOid = 'F1';
   h.context.ensureStoryCreation = () => 'B';
@@ -589,7 +589,7 @@ test('navigation toolbar has one HEAD action and three matching buttons in both 
     h.context.renderGraph();
     const html = h.refs.laneLegend.innerHTML;
     assert.equal((html.match(/data-jump-head/g) || []).length, 1);
-    assert.equal((html.match(/class="graph-nav-button"/g) || []).length, 3);
+    assert.equal((html.match(/class="graph-nav-button"/g) || []).length, 4);
     assert.match(html, /data-jump-last-merge/);
     assert.doesNotMatch(html, /data-jump-story-start/);
     assert.equal(h.context.graphNavigationTargets().start.id, 'B');
@@ -651,7 +651,7 @@ test('Branch Story UI: the original fork supports inspection, compare with HEAD,
   h.state.repository.path = context.path;
   Object.assign(h.context, {
     activeRepositoryContext: () => context,
-    setCompareOrigin: () => {},
+    setCompareOrigin: () => {}, rememberComparisonSession: () => {},
     repoOpenGeneration: 1,
     graphBranchRefsForCommit: () => [],
     showFloatingMenu: (_event, items) => { h.context.menuItems = items; },
@@ -681,4 +681,161 @@ test('Branch Story UI: the original fork supports inspection, compare with HEAD,
   h.context.menuItems.find(item => item.id === 'compare-commit-with-start').run();
   assert.deepEqual(calls.pop(), ['compare', '', 'B', 'C1']);
   assert.equal(h.state.graphCommitCompareAnchor, null);
+});
+
+
+test('ref-only history hides unlabelled context without inventing graph edges and restores exact full history', () => {
+  const h=rendererHarness();h.graph.commits[2].refs=[ref('release-1','tag')];
+  const before=JSON.stringify(h.graph.commits);h.context.renderGraph();const full=h.refs.graph.innerHTML;
+  h.state.graphRefFilter='branches';h.context.renderGraph();
+  assert.equal(h.context.lastGraphModel.length,4,'default still retains graph context');
+  h.context.setActiveGraphOnlyRefMatches(true);h.context.renderGraph();
+  assert.deepEqual(Array.from(h.context.lastGraphModel,n=>n.commitId),['unrelated','tip']);
+  assert.ok(h.context.lastGraphModel.every(n=>!n.parents.length&&!n.before.length&&!n.after.length));
+  assert.equal(h.context.lastGraphDisconnected,true);
+  h.state.graphRefFilter='releases';h.context.renderGraph();
+  assert.deepEqual(Array.from(h.context.lastGraphModel,n=>n.commitId),['a']);
+  assert.match(h.refs.laneLegend.innerHTML,/data-graph-only-refs checked/);
+  h.context.setActiveGraphOnlyRefMatches(false);h.state.graphRefFilter='all';h.context.renderGraph();
+  assert.equal(h.refs.graph.innerHTML,full);assert.equal(h.context.lastGraphDisconnected,false);
+  assert.equal(JSON.stringify(h.graph.commits),before);
+});
+
+test('ref-only and search-only intersect, and empty filtered history still offers manual older loading', () => {
+  const h=rendererHarness();h.graph.commits[2].refs=[ref('release-1','tag')];h.graph.commitsTruncated=true;
+  h.state.graphRefFilter='releases';h.context.setActiveGraphOnlyRefMatches(true);
+  h.state.graphOnlySearchMatches=true;h.refs.search.value='release-1';h.context.renderGraph();
+  assert.deepEqual(Array.from(h.context.lastGraphModel,n=>n.commitId),['a']);
+  h.refs.search.value='unrelated';h.context.renderGraph();assert.equal(h.context.lastGraphModel.length,0);
+  assert.match(h.refs.graph.innerHTML,/No loaded commits match these filters/);
+  assert.match(h.refs.graph.innerHTML,/id="loadOlderCommits"/);
+  h.refs.search.value='';h.context.renderGraph();assert.equal(h.state.graphOnlySearchMatches,false);
+  assert.deepEqual(Array.from(h.context.lastGraphModel,n=>n.commitId),['a'],'clearing search leaves the explicit ref filter');
+});
+
+test('ref-only selection is separate for parent, submodule and Branch Story and works in story history', () => {
+  const h=rendererHarness();h.graph.commits[2].refs=[ref('release-1','tag')];
+  h.context.setActiveGraphOnlyRefMatches(true);h.state.graphRefFilter='branches';
+  h.state.submoduleGraph={refFilter:'branches'};assert.equal(h.context.activeGraphOnlyRefMatches(),false);
+  h.context.setActiveGraphOnlyRefMatches(true);assert.equal(h.state.submoduleGraph.onlyRefMatches,true);
+  h.state.submoduleGraph=null;assert.equal(h.context.activeGraphOnlyRefMatches(),true);
+  const view=h.context.activeBranchStoryView();view.mode='story';view.refFilter='releases';
+  assert.equal(h.context.activeGraphOnlyRefMatches(),false);h.context.setActiveGraphOnlyRefMatches(true);h.context.renderGraph();
+  assert.deepEqual(Array.from(h.context.lastGraphModel,n=>n.commitId),['a']);assert.equal(h.context.lastGraphDisconnected,true);
+  assert.equal(h.context.lastGraphRenderContext.story.tipId,'tip','filtering must not hide the selected story tip before building its history');
+  view.mode='full';assert.equal(h.context.activeGraphOnlyRefMatches(),true);
+});
+
+test('graph nodes stay on commit content when notes expand or the viewport scrolls', () => {
+  const h = rendererHarness();
+  const commits = [c('merge', ['own', 'incoming']), c('own'), c('incoming')];
+  const model = buildGraphModel(commits, 'own');
+  const original = JSON.stringify(model);
+  const svg = { setAttribute() {}, innerHTML: '' };
+  let scroll = 0;
+  h.refs.graph.getBoundingClientRect = () => ({ top: 100 - scroll });
+  h.refs.graph.querySelector = () => svg;
+  h.refs.graph.querySelectorAll = () => commits.map((commit, i) => ({
+    // The extra content makes the whole-row center different from the commit center.
+    offsetTop: i * 200, offsetHeight: 180,
+    classList: { contains: name => name === 'is-merge-commit' && i === 0 },
+    querySelector: () => ({ getBoundingClientRect: () => ({ top: [330, 450, 600][i] - scroll, height: 50 }) }),
+  }));
+  h.context.palette = ['blue', 'gold', 'green']; h.context.laneX = lane => lane * 24 + 12;
+  vm.runInContext(appFunction('drawGraphOverlay'), h.context);
+  h.context.drawGraphOverlay(model, 72, {});
+  const rendered = svg.innerHTML;
+  assert.match(rendered, /data-commit-id="merge" cx="\d+" cy="255"/);
+  assert.match(rendered, /data-commit-id="own" cx="\d+" cy="375"/);
+  assert.match(rendered, /data-commit-id="incoming" cx="\d+" cy="525"/);
+  scroll = 300;
+  h.context.drawGraphOverlay(model, 72, {});
+  assert.equal(svg.innerHTML, rendered, 'Scrolling changes neither lanes nor node coordinates');
+  assert.equal(JSON.stringify(model), original, 'Drawing cannot alter commit-parent relationships');
+  h.context.drawGraphOverlay(model.map(node => ({ ...node, parents: [] })), 72, { disconnected: true });
+  assert.match(svg.innerHTML, /graph-node-merge/, 'Filtered lists still identify real merge commits');
+  assert.doesNotMatch(svg.innerHTML, /class="graph-edge/);
+});
+
+
+test('Only these keeps its toolbar space and stays unchecked and disabled on All in every graph context', () => {
+  for (const submodule of [false, true]) for (const mode of ['full', 'story']) {
+    const h = rendererHarness();
+    if (submodule) h.state.submoduleGraph = {};
+    const view = h.context.activeBranchStoryView(); view.mode = mode;
+    for (const filter of ['branches', 'releases', 'all']) {
+      if (mode === 'story') view.refFilter = filter; else h.context.setActiveGraphRefFilter(filter);
+      h.context.setActiveGraphOnlyRefMatches(true);
+      h.context.renderGraph();
+      const checkbox = h.refs.laneLegend.innerHTML.match(/<input[^>]*data-graph-only-refs[^>]*>/g);
+      assert.equal(checkbox.length, 1);
+      assert.equal(checkbox[0].includes('disabled'), filter === 'all');
+      assert.equal(checkbox[0].includes('checked'), filter !== 'all');
+    }
+  }
+});
+
+test('origin/main navigation selects its exact remote tip, not HEAD, a merge base, a tag or a similar name', () => {
+  const h = rendererHarness(), selected = [], scrolled = [];
+  h.graph.commits.unshift(c('tag', [], [ref('origin/main', 'tag')]), c('local', [], [ref('origin/main')]), c('similar', [], [ref('other/origin/main', 'remote_branch')]));
+  h.context.selectCommit = id => selected.push(id);
+  h.context.graphCommitRow = id => ({ scrollIntoView: options => scrolled.push([id, options.block]) });
+  assert.equal(h.context.graphOriginMainTarget().id, 'unrelated');
+  h.context.jumpToGraphOriginMain();
+  assert.deepEqual(selected, ['unrelated']);
+  assert.deepEqual(scrolled, [['unrelated', 'center']]);
+  assert.equal(h.state.graphPrimaryBranch, 'branch:feature');
+  h.graph.commits = h.graph.commits.filter(commit => commit.id !== 'unrelated');
+  h.context.renderGraph();
+  assert.equal(h.context.graphOriginMainTarget().id, null);
+  assert.match(h.refs.laneLegend.innerHTML, /data-jump-origin-main disabled/);
+  h.context.jumpToGraphOriginMain();
+  assert.deepEqual(selected, ['unrelated'], 'missing remote must not fall back to another commit');
+});
+
+test('origin/main reveals hidden rows and switches to Full Graph only when the tip is outside Branch Story', () => {
+  for (const outsideStory of [false, true]) {
+    const h = rendererHarness(), selected = [];
+    if (!outsideStory) { h.graph.commits[0].refs = []; h.graph.commits[2].refs = [ref('origin/main', 'remote_branch')]; }
+    const view = h.context.activeBranchStoryView(); view.mode = 'story'; view.refFilter = 'releases';
+    h.context.setActiveGraphOnlyRefMatches(true); h.state.graphOnlySearchMatches = true; h.refs.search.value = 'no match';
+    h.context.selectCommit = id => selected.push(id);
+    h.context.graphCommitRow = id => h.context.lastGraphModel?.some(node => node.commitId === id) ? {scrollIntoView() {}} : null;
+    h.context.jumpToGraphOriginMain();
+    assert.deepEqual(selected, [outsideStory ? 'unrelated' : 'a']);
+    assert.equal(view.mode, outsideStory ? 'full' : 'story');
+    assert.equal(h.state.graphOnlySearchMatches, false);
+    assert.equal(h.context.activeGraphOnlyRefMatches(), false);
+  }
+});
+
+test('origin/main navigation uses only the active submodule history', () => {
+  const h = rendererHarness(), selected = [];
+  h.state.submoduleGraph = {};
+  h.context.activeGraphData = () => ({...h.graph, path:'/fixture/module', commits:[c('module-tip', [], [ref('origin/main', 'remote_branch')])]});
+  h.context.selectCommit = id => selected.push(id);
+  h.context.graphCommitRow = () => ({scrollIntoView() {}});
+  h.context.jumpToGraphOriginMain();
+  assert.deepEqual(selected, ['module-tip']);
+});
+
+
+test('compact history keeps ahead metadata on the ref line with its full explanation', () => {
+  const h=rendererHarness();
+  h.context.ensureBranchDivergence=()=>[{name:'origin/main',tip:'unrelated',ahead:2,merge_base:'root'}];
+  h.context.renderGraph();
+  assert.match(h.refs.graph.innerHTML, /class="commit-ref-line"[^]*?<span class="ahead-annotation" title="↳ 2 commits ahead of feature">↑ 2 ahead<\/span><\/div><\/div>/);
+  assert.doesNotMatch(h.refs.graph.innerHTML, /<div class="ahead-annotation"/);
+});
+
+test('compact Branch Story exposes all incoming parents through the merge indicator', () => {
+  const h=rendererHarness();
+  h.graph.commits=[c('tip',['a','side','missing'],[ref('feature')]),c('a'),c('side',[],[ref('origin/topic','remote_branch')])];
+  h.context.activeBranchStoryView().mode='story';h.context.renderGraph();
+  const html=h.refs.graph.innerHTML;
+  assert.match(html, /<details class="story-merge-details"><summary class="merge-badge"/);
+  assert.match(html, /data-story-parent="side"[^>]*><code>side<\/code><span>Show commit<\/span>/);
+  assert.match(html, /data-story-parent="missing"[^>]*><code>missing<\/code><span>Load history<\/span>/);
+  assert.match(html, /Current refs: origin\/topic/);
+  assert.match(html, /Not loaded yet/);
 });

@@ -23,6 +23,7 @@ function harness() {
     refs: { search: { value: '' }, commitMessage: { value: 'My commit' }, defaultCommitMessage: { value: 'Global task' },
       commitButton: { addEventListener: (_, handler) => { commitClick = handler; } },
       scopeCommitMessage: { value: 'Folder commit' }, confirmScopeCommit: {}, commitScopeDialog: { close() {} } },
+    rememberComparisonSession() {},
     repoOpenGeneration: 1, diagnosticRequestSequence: 0, commitWriteRunning: false,
     activeStagingOperation: null, pendingToggleFlight: null, pendingToggles: new Map(),
     drawerPolarionReferences: null, scopePolarionReferences: null, performance,

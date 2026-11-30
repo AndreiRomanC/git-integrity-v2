@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-28",
+  "purpose": "Reversible, conservative visual cleanup of Repository History and Branch Story, requested by the user. Keep existing animations and navigation.",
+  "checkpoint": "/Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-compact-rows-20261129",
+  "base_head": "fff4dec7c4cf9de7b4a32d0a5debc9c8472ca958",
+  "baseline_includes_uncommitted_work": true,
+  "revert_only": [
+    "frontend/app.js",
+    "frontend/styles.css",
+    "frontend/index.html",
+    "tests/branch-story.test.js",
+    "tests/ui-workflow-regressions.test.js"
+  ],
+  "rollback": "python3 /Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-compact-rows-20261129/restore.py --check (dry run); --apply only when the user requests returning to the previous history design.",
+  "guard": "Restore verifies current files match the recorded after hashes before writing anything. If later edits exist, stop and selectively reverse visual-change.patch. Never git reset or restore the entire working tree.",
+  "preserved": [
+    "Actual parent-based DAG and lane allocation",
+    "History loading, search, filters, Ctrl/Cmd comparison and context actions",
+    "Existing smooth scrolling and jump-to-HEAD animation",
+    "All pre-existing CSV, folder-filter and history-filter changes",
+    "2026-11-29 comparison inputs, copy SHA and comparison sessions remain after visual rollback",
+    "Explicit Folder Compare follows Explorer on the right while return-to-Compare preserves the saved comparison",
+    "Returning from Branches/Releases to All centers the selected commit and preserves multi-selection",
+    "Maximum two selected commits; permanent Only these control; origin/main navigation using locally loaded history"
+  ],
+  "deferred": [
+    "Ancestry highlighting on hover",
+    "Collapsing merged histories",
+    "45-degree graph routing"
+  ],
+  "validation": {
+    "focused_tests": 173,
+    "browser": "Chromium on Mac: 8 before/after visual cases, all normal rows 48px in Full/Story at 1440px/980px; compact ahead label keeps full tooltip; merge sources remain navigable, keyboard accessible and inside the viewport without changing row heights. Explicit stash expansion remains available."
+  },
+  "refinements": [
+    {
+      "id": "refinement-01",
+      "description": "Subtle separators, stronger ref contrast, readable filter dimming, aligned metadata and concise hover help."
+    },
+    {
+      "id": "refinement-02",
+      "description": "Compact REMOTE labels, Graph focus label, cleaner toolbar and native merge tooltip; unchanged graph topology and row sizes."
+    },
+    {
+      "id": "refinement-03",
+      "description": "Separated selection fills with a single left accent, compact history navigation and stable filter controls."
+    },
+    {
+      "id": "refinement-04",
+      "description": "Uniform commit selection bands inside the content column; notes outside the selection and graph lanes unobstructed."
+    },
+    {
+      "id": "refinement-05",
+      "description": "Uniform 48px normal rows, ahead beside refs, incoming merge details from the MERGE indicator; preserved selection and navigation."
+    }
+  ],
+  "current_preview": "/Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-compact-rows-20261129/rows-after-1440-full.png",
+  "original_checkpoint": "/Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128"
+}
