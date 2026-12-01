@@ -1,19 +1,29 @@
 //! On-demand, bounded explanation of one merge witness. Reads trees/commits
 //! only; never reads file contents, walks every changed file, fetches or writes.
 use super::*;
+#[path = "merge_provenance.rs"]
+mod provenance;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct RecordedChange {
     revision: String,
     name: String,
     email: String,
     date: String,
+    author_date: String,
+    committer_name: String,
+    committer_email: String,
+    parents: Vec<String>,
     is_merge: bool,
 }
 fn recorded(commit: &git2::Commit) -> RecordedChange {
     let author = commit.author();
+    let committer = commit.committer();
     RecordedChange { revision: commit.id().to_string(), name: author.name().unwrap_or("Unknown author").into(),
-        email: author.email().unwrap_or("").into(), date: short_date(commit.time().seconds()), is_merge: commit.parent_count() > 1 }
+        email: author.email().unwrap_or("").trim().into(), date: short_date(commit.time().seconds()),
+        author_date: short_date(author.when().seconds()), committer_name: committer.name().unwrap_or("Unknown committer").into(),
+        committer_email: committer.email().unwrap_or("").trim().into(), parents: commit.parent_ids().map(|id| id.to_string()).collect(),
+        is_merge: commit.parent_count() > 1 }
 }
 
 #[derive(Serialize)]
@@ -37,8 +47,10 @@ pub struct MergeSource {
     merge: RecordedChange,
     first_parent: String,
     changes_current: bool,
+    scope: &'static str,
     sources: Vec<IncomingSource>,
     omitted_parents: usize,
+    incoming_history: provenance::IncomingHistory,
 }
 
 type Snapshot = Option<(Oid, i32)>;
@@ -102,7 +114,12 @@ fn inspect(repo: &Repository, revision: Oid, path: &Path, budget: &mut ReadBudge
     if commit.parent_count() < 2 { return Err("This is not a merge commit: it has fewer than two parents.".into()); }
     let result = snapshot(repo, &commit, path)?;
     let current = commit.parent(0).map_err(|e| e.to_string())?;
-    let changes_current = snapshot(repo, &current, path)? != result;
+    let current_snapshot = snapshot(repo, &current, path)?;
+    let changes_current = current_snapshot != result;
+    let scope = if [current_snapshot, result].into_iter().flatten().any(|entry| entry.1 == 0o160000) { "submodule-pointer" } else { "file" };
+    // Prioritize the newly reachable history over tracing an unchanged source
+    // snapshot arbitrarily far into already-shared ancestry.
+    let incoming_history = provenance::collect(repo, &commit, path, budget);
     let mut sources = Vec::new();
     for id in commit.parent_ids().skip(1).take(32) {
         let parent = repo.find_commit(id).map_err(|_| format!("Incoming merge parent {id} is unavailable locally. No fetch was performed."))?;
@@ -113,8 +130,8 @@ fn inspect(repo: &Repository, revision: Oid, path: &Path, budget: &mut ReadBudge
             history: source_history(repo, id, path, budget),
         });
     }
-    Ok(MergeSource { merge: recorded(&commit), first_parent: current.id().to_string(), changes_current,
-        omitted_parents: commit.parent_count().saturating_sub(33), sources })
+    Ok(MergeSource { merge: recorded(&commit), first_parent: current.id().to_string(), changes_current, scope,
+        omitted_parents: commit.parent_count().saturating_sub(33), sources, incoming_history })
 }
 
 #[tauri::command]
@@ -126,9 +143,9 @@ pub async fn comparison_merge_source(repository_path: String, revision: String, 
         let repo = Repository::open(&repository_path).or_else(|_| Repository::open_bare(&repository_path)).map_err(|e| e.to_string())?;
         let mut budget = ReadBudget::new();
         let result = inspect(&repo, Oid::from_str(&revision).map_err(|e| e.to_string())?, &path, &mut budget);
-        let (sources, incomplete) = result.as_ref().map(|r| (r.sources.len(), r.sources.iter().filter(|s| s.history.change.is_none()).count())) .unwrap_or((0, 0));
-        perf_log(&format!("comparison_merge_source: repository={} merge={} sources={} history_reads={} incomplete={} ok={} (on demand; local objects only)",
-            anonymized_repository_id(&repo.path().to_string_lossy()), revision, sources, budget.reads, incomplete, result.is_ok()), budget.started.elapsed());
+        let (sources, incomplete, incoming_status) = result.as_ref().map(|r| (r.sources.len(), r.sources.iter().filter(|s| s.history.change.is_none()).count(), r.incoming_history.status)) .unwrap_or((0, 0, "unavailable"));
+        perf_log(&format!("comparison_merge_source: repository={} merge={} sources={} history_reads={} incomplete={} incoming_status={} ok={} (on demand; local objects only)",
+            anonymized_repository_id(&repo.path().to_string_lossy()), revision, sources, budget.reads, incomplete, incoming_status, result.is_ok()), budget.started.elapsed());
         result
     }).await
 }

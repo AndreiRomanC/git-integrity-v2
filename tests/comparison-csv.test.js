@@ -141,3 +141,13 @@ test('CSV marks non-submodules explicitly and distinguishes absence from unavail
   assert.equal(rows[3]['Left submodule commit'],'e'.repeat(40));assert.equal(rows[3]['Right submodule commit'],'Absent');
   assert.ok(!Object.keys(rows[0]).some(k=>/snapshot|metadata/i.test(k)));
 });
+
+test('Merges only CSV retains filtered rows and selected author merge evidence without loading provenance',()=>{
+  const model={mode:'merged',selected:'integrator',authors:[{key:'writer',name:'Maria',paths:['dem/f']}],introductions:[{key:'integrator',name:'Andrei',paths:['dem/f'],evidence:{'dem/f':[
+    {commit:'ordinary',kind:'commit',direct:true},{commit:'merge-id',parent:'p',kind:'merge',is_merge:true},
+  ]}}]};
+  const report={rows:[row('dem/f')],model,repository:'/repo',left:'left',right:'right',folderTerms:['dem'],changeFilter:'all'};
+  const data=parse(Csv.build(report))[0];
+  assert.equal(data['Author filter'],'Merges only: Andrei');assert.equal(data['Contributors'],'Maria');
+  assert.equal(data['Folder filters'],'dem');assert.match(data['Evidence commits'],/merge-id/);assert.doesNotMatch(data['Evidence commits'],/ordinary/);
+});

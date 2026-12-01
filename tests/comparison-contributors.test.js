@@ -409,7 +409,7 @@ test('integration evidence names original contributors and preserves the first-p
   assert.match(html,/File contributors in this comparison: Alice.*Bob/);
   assert.match(html,/merge \(result versus first parent\)/);
   assert.match(html,/data-evidence-diff="0"/);
-  assert.match(html,/Full comparison shown/);
+  assert.match(html,/Full file comparison shown, not only this author/);
   assert.doesNotMatch(html,/A contribution from this author remains/);
   assert.match(comparisonAuthorDiagnostic(model,4,1,false),/mode=introduced phase=complete/);
 });
@@ -787,4 +787,94 @@ test('broad evidence labels an own side-history commit separately from a mainlin
   assert.match(side, /From merged history/);
   assert.doesNotMatch(h.comparisonEvidenceContextHtml({...base,direct:true},{context}), /From merged history/);
   assert.doesNotMatch(h.comparisonEvidenceContextHtml({...base,kind:'merge',is_merge:true},{context}), /qualifying non-merge/);
+});
+
+test('Merges only reuses the broad history, keeps only selected author merge witnesses, and counts paths once', async () => {
+  const calls=[];
+  const introductions=[{key:'email:a@test',name:'Alice',paths:['src/shared','src/solo','src/other'],evidence:{
+    'src/shared':[{...witness('own'),kind:'commit'},{...witness('m1'),kind:'merge',is_merge:true},{...witness('m2'),kind:'merge',is_merge:true}],
+    'src/solo':[{...witness('pointer'),kind:'submodule-update',is_merge:false}],
+    'src/other':[{...witness('parent-m'),kind:'parent-merge-submodule',is_merge:true}],
+  }},{key:'email:b@test',name:'Bob',paths:['src/unattributed'],evidence:{'src/unattributed':[{...witness('bob-merge'),kind:'merge',is_merge:true}]}}];
+  const cache=createComparisonAuthorCache(async command=>{calls.push(command);return command==='comparison_authors'?authors:introductions;});
+  const model=cache.get(context);await cache.load(model);await cache.loadIntroductions(model);
+  cache.select(model,'email:a@test','merged');
+  assert.deepEqual(matching(model),['src/shared','src/other']);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(rows[0],model).map(e=>e.commit),['m1','m2']);
+  assert.equal(comparisonAuthorStrict(model),false);
+  for(let i=0;i<10;i++){cache.setMode(model,'introduced');cache.setMode(model,'merged');await cache.loadIntroductions(model);}
+  assert.deepEqual(calls,['comparison_authors','comparison_introductions']);
+  assert.match(comparisonAuthorDiagnostic(model,4,2,false),/mode=merged phase=complete/);
+  cache.select(model,'email:b@test','merged');assert.deepEqual(matching(model),['src/unattributed']);
+  cache.select(model,'email:a@test','direct');assert.deepEqual(matching(model),['src/shared','src/solo']);
+});
+
+test('Merges only is a choice in the existing dropdown, fails closed on incomplete history and retries', async () => {
+  let fail=true;const data=[{key:'email:a@test',name:'Alice',paths:['src/shared'],evidence:{'src/shared':[{...witness('m'),kind:'merge',is_merge:true}]}}];
+  const cache=createComparisonAuthorCache(async command=>{if(command==='comparison_authors')return authors;if(fail)throw Error('shallow');return data;});
+  const ui=renderer(cache);const model=ui.render();await cache.load(model);ui.render();
+  assert.equal((ui.element.innerHTML.match(/<select/g)||[]).length,1);
+  assert.match(ui.element.innerHTML,/optgroup label="Merges only"/);
+  ui.element.querySelector('[data-author-select]').fire('change',{value:'merged:email:a@test'});
+  assert.equal(model.mode,'merged');assert.deepEqual(matching(model),[]);
+  await cache.loadIntroductions(model);assert.match(comparisonAuthorEmptyMessage(model),/incomplete.*retry/);
+  ui.render();assert.match(ui.element.innerHTML,/shallow/);
+  fail=false;await cache.loadIntroductions(model,true);ui.render();
+  assert.deepEqual(matching(model),['src/shared']);assert.match(ui.element.innerHTML,/1 items · merges only/);
+  assert.equal(ui.element.querySelector('[data-author-select]').value,'merged:email:a@test');
+  const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
+  assert.match(html,/Merges only: Alice/);assert.match(html,/does not establish personal edits/);assert.match(html,/not only this author’s lines/);
+});
+
+test('merge source detail separates multiple original contributors, nested mergers, dates and incomplete evidence', () => {
+  const ui=renderer(createComparisonAuthorCache(async()=>authors));
+  const event=(revision,email,is_merge=false)=>({revision,name:'<Same name>',email,date:'2026-11-30',author_date:'2000-01-01',committer_name:'Build bot',committer_email:'bot@test',parents:['p0'],is_merge});
+  const a=event('original-a','a@test'),b=event('original-b','b@test'),inner=event('nested','merger@test',true);
+  const data={merge:event('merge','target@test',true),first_parent:'before',changes_current:true,sources:[],omitted_parents:0,incoming_history:{
+    status:'complete',contributors:[{name:a.name,email:a.email,changes:4,examples:[a],omitted_examples:3},{name:b.name,email:b.email,changes:1,examples:[b],omitted_examples:0}],
+    merges:[inner],omitted_merges:0,structural_changes:[],omitted_structural_changes:0,
+  }};
+  let html=ui.h.comparisonMergeSourceHtml(data);
+  assert.match(html,/Incoming file history.*2 recorded authors/);assert.match(html,/a@test/);assert.match(html,/b@test/);
+  assert.match(html,/Intermediate merges · 1/);assert.match(html,/merger@test/);assert.match(html,/data-source-change="original-a"/);
+  assert.match(html,/Author date: 2000-01-01 · Commit date: 2026-11-30 · Committer: Build bot bot@test/);
+  assert.match(html,/additional commits counted/);assert.doesNotMatch(html,/<Same name>/);
+  assert.match(html,/does not prove that each edit survives/);
+  data.incoming_history.status='limit';html=ui.h.comparisonMergeSourceHtml(data);
+  assert.match(html,/incomplete/);assert.match(html,/Listed evidence is partial/);
+  data.scope='submodule-pointer';html=ui.h.comparisonMergeSourceHtml(data);
+  assert.match(html,/Incoming pointer history/);assert.match(html,/Internal file authors require a submodule comparison/);
+});
+
+test('source View change uses the original commit and real parent, preserving comparison and repository context', async () => {
+  const ui=renderer(createComparisonAuthorCache(async()=>authors));const opened=[];
+  ui.h.openGitRevisionFileCompare=(...args)=>opened.push(args);
+  ui.h.openSubmoduleComparisonDetails=(...args)=>opened.push(args);
+  for(const pointer of [false,true]){
+    const button={dataset:{sourceChange:'original'},addEventListener(_,fn){this.click=fn;}};
+    const target={dataset:{mergeSource:'0'},isConnected:true,querySelectorAll:()=>[button]};
+    ui.h.invoke=async()=>({merge:{revision:'merge',name:'Integrator',parents:['before']},first_parent:'before',changes_current:true,sources:[],incoming_history:{status:'complete',contributors:[{name:'Writer',changes:1,examples:[{revision:'original',name:'Writer',parents:['original-parent']}]}],merges:[],structural_changes:[]}});
+    const touch={commit:'merge',kind:pointer?'parent-merge-submodule':'merge',repository_path:'/repo',parent_repository:pointer?'/parent':null,witness_path:pointer?'modules/unit':'src/shared',side:'right'};
+    const model={context,mode:'merged',selected:'writer'};
+    const before=JSON.stringify(model.context);
+    ui.h.bindComparisonMergeSources({querySelectorAll:()=>[target]},model,[touch],rows[0]);
+    await new Promise(resolve=>setImmediate(resolve));
+    button.click({preventDefault(){},stopPropagation(){}});
+    const args=opened.at(-1);const evidence=pointer?args[2]:args[1];
+    assert.equal(evidence.touch.commit,'original');assert.equal(evidence.touch.parent,'original-parent');
+    assert.equal(evidence.touch.parent_repository,pointer?'/parent':null);assert.equal(evidence.touch.path,touch.witness_path);
+    assert.equal(JSON.stringify(model.context),before);
+  }
+});
+
+test('incomplete source results are retryable when local history arrives at the same merge SHA', async()=>{
+  let count=0;const partial={incoming_history:{status:'unavailable'},sources:[]};
+  const complete={incoming_history:{status:'complete'},sources:[]};
+  const invoke=async()=>++count===1?partial:complete;
+  const model={};const touch={kind:'merge',commit:'same-sha',repository_path:'/repo',path:'file'};
+  const pending=helpers.loadComparisonMergeSource(model,touch,invoke);
+  const duplicate=helpers.loadComparisonMergeSource(model,touch,invoke);
+  assert.equal(await pending,partial);assert.equal(await duplicate,partial);assert.equal(count,1);
+  assert.equal(await helpers.loadComparisonMergeSource(model,touch,invoke),complete);assert.equal(count,2);
+  assert.equal(await helpers.loadComparisonMergeSource(model,touch,invoke),complete);assert.equal(count,2);
 });

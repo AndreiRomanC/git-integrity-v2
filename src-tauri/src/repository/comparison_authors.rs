@@ -798,3 +798,6 @@ mod gap_conversion_tests {
         assert_eq!(author.evidence["old/file"][0].change, "Deleted");
     }
 }
+
+#[cfg(test)]
+mod provenance_workflow_tests;
