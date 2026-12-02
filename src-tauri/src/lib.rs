@@ -33,6 +33,7 @@ pub fn run() {
             notes::set_drill_down_note,
             notes::delete_drill_down_note,
             repository::frontend_perf_log,
+            repository::comparison_diagnostics::comparison_diagnostic_log,
             repository::choose_folder,
             repository::init_repository,
             repository::clone_repository,

@@ -2,15 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { presentation } = require('../frontend/submodule-state.js');
 
-test('submodule workflow states have short, unambiguous next-action labels', () => {
-  assert.equal(presentation('changes_inside').short, 'Commit submodule changes');
-  assert.equal(presentation('local_commit_push_needed').short, 'Push submodule commit');
-  assert.equal(presentation('on_origin_stage_project').short, 'New version on origin · stage project link');
-  assert.equal(presentation('on_origin_commit_project').short, 'New version on origin · commit project link');
-  assert.equal(presentation('project_commit_push_needed').short, 'Parent project commit · push pending');
-  assert.equal(presentation('project_commit_push_needed').row, 'Push project');
+test('submodule workflow states have clear state labels with next actions in the detail', () => {
+  assert.equal(presentation('changes_inside').short, 'Uncommitted changes');
+  assert.equal(presentation('local_commit_push_needed').short, 'Submodule not pushed');
+  assert.equal(presentation('on_origin_stage_project').short, 'Version changed');
+  assert.equal(presentation('on_origin_commit_project').short, 'Version staged');
+  assert.equal(presentation('project_commit_push_needed').short, 'Project not pushed');
+  assert.equal(presentation('project_commit_push_needed').row, 'Project not pushed');
   assert.match(presentation('project_commit_push_needed').detail, /submodule itself is already in sync/i);
-  assert.equal(presentation('on_origin_commit_project').row, 'Commit project link');
+  assert.equal(presentation('on_origin_commit_project').row, 'Version staged');
 });
 
 test('detached local commits never masquerade as ordinary unpushed branch commits', () => {

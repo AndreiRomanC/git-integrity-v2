@@ -65,7 +65,7 @@ test('search labels remain short, with full scope and keyboard help in accessibl
     assert.equal(copy('commander', mode).placeholder, 'Filter files…');
     assert.match(copy('commander', mode).description, mode === 'local-drive' ? /both local folders/ : /current comparison/);
   }
-  assert.equal(copy('graph').placeholder, 'Find commit…');
+  assert.equal(copy('graph').placeholder, 'Search history…');
   assert.match(copy('graph').description, /author.*Enter: next.*Shift\+Enter: previous/);
   assert.match(app, /refs\.search\.title = searchCopy\.description/);
   assert.match(app, /refs\.search\.setAttribute\('aria-label', searchCopy\.description\)/);

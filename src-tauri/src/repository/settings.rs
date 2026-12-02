@@ -366,6 +366,7 @@ pub struct Diagnostics {
     git_version: String,
     git_path: String,
     log_path: String,
+    compare_log_path: String,
 }
 #[tauri::command]
 pub async fn settings_diagnostics() -> Result<Diagnostics, String> {
@@ -389,6 +390,7 @@ pub async fn settings_diagnostics() -> Result<Diagnostics, String> {
             git_version: version,
             git_path: git_executable_for_log(),
             log_path: perf_log_path().to_string_lossy().into_owned(),
+            compare_log_path: comparison_diagnostics::path().to_string_lossy().into_owned(),
         })
     })
     .await

@@ -5,14 +5,14 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const states = {
     changes_inside: {
-      row: 'Commit inside',
-      short: 'Commit submodule changes',
+      row: 'Uncommitted changes',
+      short: 'Uncommitted changes',
       detail: 'Files inside this submodule have not been committed yet. Commit them in the submodule first.',
       tone: 'changed', actionable: true,
     },
     local_commit_push_needed: {
-      row: 'Push submodule',
-      short: 'Push submodule commit',
+      row: 'Submodule not pushed',
+      short: 'Submodule not pushed',
       detail: 'The submodule commit exists locally but is not on origin yet. Push the submodule before recording it in the project.',
       tone: 'unpushed', actionable: true,
     },
@@ -35,20 +35,20 @@
       tone: 'changed', actionable: true,
     },
     on_origin_stage_project: {
-      row: 'Stage project link',
-      short: 'New version on origin · stage project link',
+      row: 'Version changed',
+      short: 'Version changed',
       detail: 'The submodule commit is already on origin. Stage the new submodule reference in the main project.',
       tone: 'new-version', actionable: true,
     },
     on_origin_commit_project: {
-      row: 'Commit project link',
-      short: 'New version on origin · commit project link',
+      row: 'Version staged',
+      short: 'Version staged',
       detail: 'The new submodule reference is staged in the main project. Commit the main project to record it.',
       tone: 'new-version', actionable: true,
     },
     project_commit_push_needed: {
-      row: 'Push project',
-      short: 'Parent project commit · push pending',
+      row: 'Project not pushed',
+      short: 'Project not pushed',
       detail: 'The submodule itself is already in sync. The main project has a local commit that records this submodule reference and that parent commit still needs to be pushed.',
       tone: 'unpushed', actionable: true,
     },

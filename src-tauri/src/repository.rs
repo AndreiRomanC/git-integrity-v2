@@ -18,6 +18,7 @@ pub mod submodule_compare;
 pub mod module_inspect;
 mod module_cache;
 mod perf_logging;
+pub mod comparison_diagnostics;
 mod ipc_diagnostics;
 mod publish_diagnostics;
 mod process_control;
@@ -112,6 +113,7 @@ struct GitMetadata {
     tracked: Arc<HashSet<String>>,
     submodules: Arc<HashSet<String>>,
     statuses: Vec<(String, String)>,
+    staged_paths: HashSet<String>,
     unpushed: Arc<HashSet<String>>,
 }
 
@@ -808,6 +810,8 @@ pub struct DirectoryEntry {
     relative_path: String,
     kind: String,
     status: String,
+    // Existing status result, independent of the change type; no extra scan.
+    staged: bool,
     tracked: bool,
     size: u64,
     modified: u64,
@@ -1895,7 +1899,7 @@ fn submodule_value(repository: &str, path: &str, field: &str) -> Option<String> 
     match field { "url" => url, "branch" => branch, _ => None }
 }
 
-fn worktree_status(repository: &str, scope: Option<&str>) -> Vec<(String, String)> {
+fn worktree_status_with_staging(repository: &str, scope: Option<&str>) -> Vec<(String, String, bool)> {
     // If a full, unscoped scan is already sitting fresh in cache (load_repository
     // needs one anyway, for the Changes drawer, on essentially every action), reuse
     // it here filtered by prefix instead of asking libgit2 for a second scan of
@@ -1911,17 +1915,22 @@ fn worktree_status(repository: &str, scope: Option<&str>) -> Vec<(String, String
         cache_age = Some(cached_at.elapsed());
         if cached_at.elapsed() < GIT_METADATA_TTL {
             return match scope {
-                None | Some("") => statuses.iter().map(|(path, status, _)| (path.clone(), status.clone())).collect(),
+                None | Some("") => statuses.clone(),
                 Some(scope) => {
                     let prefix = format!("{scope}/");
-                    statuses.iter().filter(|(path, _, _)| path == scope || path.starts_with(&prefix)).map(|(path, status, _)| (path.clone(), status.clone())).collect()
+                    statuses.iter().filter(|(path, _, _)| path == scope || path.starts_with(&prefix)).cloned().collect()
                 }
             };
         }
     }
     let decision = if scope.is_some_and(|value| !value.is_empty()) { "scoped_scan" } else { "full_scan" };
     perf_log(&perf_logging::cache_lookup_label("worktree_full_reuse", &key, scope, cache_age, GIT_METADATA_TTL, decision), Duration::ZERO);
-    internal_repository(repository).ok().and_then(|repo| internal_statuses(&repo, scope).ok()).unwrap_or_default().into_iter().map(|(path, status, _)| (path, status)).collect()
+    internal_repository(repository).ok().and_then(|repo| internal_statuses(&repo, scope).ok()).unwrap_or_default()
+}
+
+#[cfg(test)]
+fn worktree_status(repository: &str, scope: Option<&str>) -> Vec<(String, String)> {
+    worktree_status_with_staging(repository, scope).into_iter().map(|(path, status, _)| (path, status)).collect()
 }
 
 // tracked/submodules come from the index (a compact binary read, no per-file stat
@@ -1938,10 +1947,12 @@ fn index_metadata(repository: &str) -> (HashSet<String>, HashSet<String>) {
     (tracked, submodules)
 }
 
-fn build_git_metadata(repository: &str, scope: Option<&str>, statuses: Option<Vec<(String, String)>>) -> GitMetadata {
+fn build_git_metadata(repository: &str, scope: Option<&str>, statuses: Option<Vec<(String, String, bool)>>) -> GitMetadata {
     let (tracked, submodules) = cached_index_metadata(repository);
     let unpushed = cached_unpushed_paths(repository);
-    GitMetadata { statuses: statuses.unwrap_or_else(|| worktree_status(repository, scope)), tracked, submodules, unpushed }
+    let statuses = statuses.unwrap_or_else(|| worktree_status_with_staging(repository, scope));
+    let staged_paths = statuses.iter().filter(|(_, _, staged)| *staged).map(|(path, _, _)| path.clone()).collect();
+    GitMetadata { statuses: statuses.into_iter().map(|(path, status, _)| (path, status)).collect(), staged_paths, tracked, submodules, unpushed }
 }
 
 // Cache key includes the scope so different folders (and the unscoped "whole
@@ -2041,7 +2052,7 @@ fn publish_git_metadata_if_epoch_current(repository: &str, scope: &str, captured
 
 const STATUS_SNAPSHOT_SUPERSEDED: &str = "Repository changed while reading status. This outdated result was discarded; refresh again if a newer refresh is not already running.";
 
-fn replace_git_metadata(repository: &str, statuses: Vec<(String, String)>, captured_epoch: u64) -> Result<(), String> {
+fn replace_git_metadata(repository: &str, statuses: Vec<(String, String, bool)>, captured_epoch: u64) -> Result<(), String> {
     // `statuses` here is always a full, unscoped scan (from load_repository, which
     // needs every change for the Changes drawer regardless of folder) — seed the
     // repository-wide cache entry with it instead of discarding that work.
@@ -2994,7 +3005,7 @@ fn load_repository_inner(path: String, force: Option<bool>) -> Result<Repository
     let step = Instant::now();
     let internal = cached_full_statuses(&repo, &path, "load_repository")?;
     perf_log("load_repository: cached_full_statuses", step.elapsed());
-    let statuses = internal.iter().map(|(path, status, _)| (path.clone(), status.clone())).collect::<Vec<_>>();
+    let statuses = internal.clone();
     let changes = internal.into_iter().map(|(path, status, staged)| Change { status, path, staged }).collect();
 
     replace_git_metadata(&path, statuses, status_epoch)?;
@@ -3115,7 +3126,7 @@ fn refresh_status_inner_from(repository_path: String, caller: &str) -> Result<Ve
     let status_epoch = status_cache_epoch(&repository_path);
     let internal = recent_full_statuses(&repo, &repository_path, caller)?;
     let metadata_started = Instant::now();
-    let statuses = internal.iter().map(|(path, status, _)| (path.clone(), status.clone())).collect::<Vec<_>>();
+    let statuses = internal.clone();
     let changes = internal.into_iter().map(|(path, status, staged)| Change { status, path, staged }).collect();
     replace_git_metadata(&repository_path, statuses, status_epoch)?;
     perf_log(&format!("refresh_status: caller={caller} phase=derived_metadata"), metadata_started.elapsed());
@@ -6173,7 +6184,7 @@ fn submodule_folder_status_inner(repository_path: String, relative_path: String)
     let repo = internal_submodule_repository(Path::new(&sub_path))?;
     let status_epoch = status_cache_epoch(&sub_path);
     let statuses = recent_full_statuses(&repo, &sub_path, "submodule_folder_status")?;
-    let mapped = statuses.into_iter().map(|(path, status, _)| (path, status)).collect();
+    let mapped = statuses;
     replace_git_metadata(&sub_path, mapped, status_epoch)?;
     Ok(())
 }
@@ -6198,7 +6209,7 @@ fn list_directory_fast_inner(repository_path: String, relative_path: String) -> 
         let metadata = item.metadata().map_err(|error| error.to_string())?;
         let kind = if metadata.file_type().is_symlink() { "symlink" } else if metadata.is_dir() { "folder" } else { "file" }.to_string();
         let modified = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|value| value.as_secs()).unwrap_or(0);
-        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status: String::new(), tracked: false, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits: false, submodule_is_dirty: false, submodule_state: String::new(), submodule_checked: false, submodule_initialized: false, submodule_current_branch: None, unpushed: false, status_known: false, stashed: false });
+        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status: String::new(), staged: false, tracked: false, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits: false, submodule_is_dirty: false, submodule_state: String::new(), submodule_checked: false, submodule_initialized: false, submodule_current_branch: None, unpushed: false, status_known: false, stashed: false });
     }
     entries.sort_by_cached_key(|entry| (!matches!(entry.kind.as_str(), "folder" | "submodule"), entry.name.to_lowercase()));
     perf_log(&format!("list_directory_fast: TOTAL ({} entries, {relative_path})", entries.len()), started.elapsed());
@@ -6393,7 +6404,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
         let submodule_checked = submodule_snapshot.is_some();
         let submodule_initialized = kind == "submodule" && item.path().join(".git").exists();
         let submodule_current_branch = submodule_snapshot.as_ref().and_then(|snapshot| snapshot.attached_branch.clone());
-        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status, tracked, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits, submodule_is_dirty, submodule_state, submodule_checked, submodule_initialized, submodule_current_branch, unpushed, status_known: true, stashed });
+        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status, staged: git_metadata.staged_paths.contains(&status_key), tracked, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits, submodule_is_dirty, submodule_state, submodule_checked, submodule_initialized, submodule_current_branch, unpushed, status_known: true, stashed });
     }
 
     // A deleted tracked path cannot be returned by read_dir: it is absent on
@@ -6432,6 +6443,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
             relative_path: normalized(&relative.join(name)),
             kind: missing_kind.into(),
             status: "D".into(),
+            staged: git_metadata.staged_paths.contains(&direct_status_key),
             tracked: true,
             size: 0,
             modified: 0,
@@ -10540,9 +10552,60 @@ mod tests {
     fn status_epoch_test_metadata(file: &str) -> GitMetadata {
         GitMetadata {
             statuses: vec![(file.into(), "M".into())],
+            staged_paths: HashSet::new(),
             tracked: Arc::new(HashSet::new()), submodules: Arc::new(HashSet::new()),
             unpushed: Arc::new(HashSet::new()),
         }
+    }
+
+    #[test]
+    fn explorer_staging_labels_follow_cached_status_without_writing_the_index() {
+        let path = unique_status_epoch_test_path("explorer-staging-labels");
+        let root = Path::new(&path);
+        create_libgit2_repository(root, "file.txt");
+        fs::write(root.join("file.txt"), "first edit\n").unwrap();
+        assert!(!load_directory_inner(path.clone(), "".into(), Some(true)).unwrap().iter().find(|e| e.name == "file.txt").unwrap().staged);
+        stage_files_inner(&path, vec!["file.txt".into()]).unwrap();
+        fs::write(root.join("file.txt"), "second edit after staging\n").unwrap();
+        refresh_status_inner(path.clone()).unwrap();
+        let before = fs::read(root.join(".git/index")).unwrap();
+        for _ in 0..2 {
+            let entries = load_directory_inner(path.clone(), "".into(), None).unwrap();
+            let entry = entries.iter().find(|e| e.name == "file.txt").unwrap();
+            assert_eq!(entry.status, "M"); assert!(entry.staged);
+        }
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
+        unstage_files_blocking(path.clone(), vec!["file.txt".into()]).unwrap();
+        refresh_status_inner(path.clone()).unwrap();
+        assert!(!load_directory_inner(path.clone(), "".into(), None).unwrap().iter().find(|e| e.name == "file.txt").unwrap().staged);
+        fs::remove_file(root.join("file.txt")).unwrap();
+        stage_files_inner(&path, vec!["file.txt".into()]).unwrap();
+        let entries = load_directory_inner(path.clone(), "".into(), None).unwrap();
+        let deleted = entries.iter().find(|e| e.name == "file.txt").unwrap();
+        assert_eq!(deleted.status, "D"); assert!(deleted.staged);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explorer_staging_labels_use_the_submodules_own_index() {
+        let root = PathBuf::from(unique_status_epoch_test_path("explorer-module-staging"));
+        let parent = root.join("parent"); let source = root.join("source");
+        create_libgit2_repository(&parent, "parent.txt");
+        create_libgit2_repository(&source, "module.txt");
+        run_git(&parent, &["-c", "protocol.file.allow=always", "submodule", "add", source.to_str().unwrap(), "dep"]);
+        let parent_path = parent.to_string_lossy().into_owned();
+        create_commit(parent_path.clone(), "Add dependency".into()).unwrap();
+        let child = parent.join("dep");
+        fs::write(child.join("module.txt"), "edit\n").unwrap();
+        run_git(&child, &["add", "module.txt"]);
+        let before = fs::read(parent.join(".git/index")).unwrap();
+        let entries = load_directory_inner(parent_path.clone(), "dep".into(), Some(true)).unwrap();
+        assert!(entries.iter().find(|e| e.name == "module.txt").unwrap().staged);
+        assert_eq!(fs::read(parent.join(".git/index")).unwrap(), before);
+        run_git(&child, &["reset", "HEAD", "--", "module.txt"]);
+        let entries = load_directory_inner(parent_path, "dep".into(), Some(true)).unwrap();
+        assert!(!entries.iter().find(|e| e.name == "module.txt").unwrap().staged);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -10597,7 +10660,7 @@ mod tests {
         let old_status = vec![("old.txt".into(), "M".into(), false)];
         invalidate_git_metadata(&repository_path);
         assert!(!publish_full_status_if_epoch_current(&repository_path, old_epoch, &old_status, "test-rejected"));
-        let mapped = old_status.into_iter().map(|(path, status, _)| (path, status)).collect();
+        let mapped = old_status;
         assert_eq!(replace_git_metadata(&repository_path, mapped, old_epoch).unwrap_err(), STATUS_SNAPSHOT_SUPERSEDED);
         assert!(!metadata_cache().lock().unwrap().contains_key(&metadata_cache_key(&repository_path, "")));
         // The obsolete input was rejected before even trying to open a repo.

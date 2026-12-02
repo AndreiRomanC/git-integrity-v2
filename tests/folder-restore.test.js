@@ -329,7 +329,7 @@ test('tracked files reuse the folder dialog with file history and no clean opera
   assert.equal(h.calls[1].args.cleanUntracked, false);
   h.calls[1].resolve(preview('HEAD', ['folder/a.txt']));
   await pending;
-  assert.equal(h.refs.confirmFolderRestore.textContent, 'Restore file');
+  assert.equal(h.refs.confirmFolderRestore.textContent, 'Restore');
   assert.doesNotMatch(h.refs.folderRestorePreview.innerHTML, /Untracked clean preview/);
   h.context.customConfirm = async (message, options) => {
     assert.match(message, /staged and unstaged changes in this file will be overwritten/);

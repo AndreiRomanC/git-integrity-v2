@@ -47,7 +47,7 @@ DIAGNOSTIC_COMMANDS.add('inspect_submodule_checkout');
 let diagnosticRequestSequence = 0;
 let inFlightRepositoryWrites = 0;
 let inFlightBackendRequests = 0;
-const ACTIVITY_OBSERVERS = new Set(['active_git_commands', 'recent_git_commands', 'stop_git_command', 'frontend_perf_log']);
+const ACTIVITY_OBSERVERS = new Set(['active_git_commands', 'recent_git_commands', 'stop_git_command', 'frontend_perf_log', 'comparison_diagnostic_log']);
 // Match only this backend precondition, never a network/push error mentioning
 // HEAD incidentally. The request still rejects and the Push button stays off.
 function detachedPushPreviewBlocked(command, error) {
@@ -132,7 +132,7 @@ const invoke = rawInvoke && ((command, args) => {
     if (command !== 'frontend_perf_log') jsPerfLog(`invoke(${command}) ERROR before promise`, performance.now() - startedAt);
     throw error;
   }
-  if (command === 'frontend_perf_log') return pending;
+  if (command === 'frontend_perf_log' || command === 'comparison_diagnostic_log') return pending;
   return Promise.resolve(pending).then(result => {
     polarionConnection?.observe(command, args, result);
     ipcDiagnostics?.finish(delivery, true, result);
@@ -1905,7 +1905,7 @@ function renderCommitScope() {
 function viewSearchCopy(view, compareMode) {
   if (view === 'explorer') return { placeholder: 'Filter this folder', description: 'Filter files and folders in the current folder' };
   if (view === 'commander') return { placeholder: 'Filter files…', description: compareMode === 'local-drive' ? 'Filter both local folders' : 'Filter the current comparison by file or folder name' };
-  return { placeholder: 'Find commit…', description: 'Find commit or author · Enter: next match · Shift+Enter: previous match' };
+  return { placeholder: 'Search history…', description: 'Search messages, authors, SHAs, branches and tags · Enter: next match · Shift+Enter: previous match' };
 }
 
 function render() {
@@ -2215,6 +2215,15 @@ const comparisonCsvExports = Object.fromEntries([['git','gitCompareCsv'],['submo
     cancel:() => status('CSV export cancelled.'),
     failure:error => handleError(error),
   })]));
+
+// Dedicated temporary trace; use raw IPC so logging cannot trigger activity
+// polling, status refreshes or recursive performance diagnostics.
+const comparisonDiagnostics = ComparisonDiagnostics.create({
+  authorMatches:comparisonAuthorMatches,
+  send:records => rawInvoke ? rawInvoke('comparison_diagnostic_log', {records}) : Promise.resolve(),
+  enabled:Boolean(rawInvoke) && ComparisonDiagnostics.ENABLED,
+  onError:() => jsPerfLog('comparison_diagnostics: write_failed (comparison unaffected)', 0),
+});
 
 function bindComparisonConversion(node, row, submodule = false) {
   const kinds = [row?.local?.kind, row?.remote?.kind].filter(Boolean);
@@ -2607,6 +2616,8 @@ function renderCommander() {
   comparisonFolderFilter.render(refs.gitCompareFlatControls, flatMode && branchCompareMode);
   const view = comparisonViewRows(state.commanderRows, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
+  comparisonDiagnostics.capture({channel:historyMode ? 'folder-history' : spec.workspace ? 'workspace' : 'git',
+    snapshot:resolved, context:authorContext, model:authorModel, scopeRows, view, options:viewOptions, blocked:scopeMessage});
   comparisonCsvExports.git.set(!scopeMessage && resolved ? {
     rows, model:authorModel, repository:resolved.repository_path || spec.repositoryPath,
     path:resolved.relative_path ?? state.commanderPath,
@@ -2806,6 +2817,10 @@ function renderSubmoduleCompare() {
   comparisonFolderFilter.render(refs.subCompareFlatControls, state.subCompareFlatMode);
   const view = comparisonViewRows(rowsSource, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
+  comparisonDiagnostics.capture({channel:'submodule', snapshot:compare, model:authorModel, scopeRows, view,
+    context:{repositoryPath:state.repository.path, submodulePath:compare?.submodulePath,
+      repositoryName:compare?.externalRepositoryName, leftRevision:compare?.leftRevision, rightRevision:compare?.rightRevision},
+    options:viewOptions, blocked:scopeMessage});
   comparisonCsvExports.submodule.set(!scopeMessage && compare?.leftRevision && compare?.rightRevision ? {
     rows, model:authorModel, repository:compare.repositoryPath || compare.externalFullName || compare.submodulePath,
     path:compare.relativePath ?? state.commanderPath, left:compare.leftRevision, right:compare.rightRevision,
@@ -3628,12 +3643,12 @@ function entryKindHint(entry) {
 
 function gitState(entry) {
   const statusStates = {
-    M: { code: 'ML', label: 'Modified locally', tone: 'changed' },
-    A: { code: 'AL', label: 'Staged new file', tone: 'changed' },
-    D: { code: 'DL', label: 'Deleted locally', tone: 'changed' },
-    R: { code: 'RL', label: 'Renamed locally', tone: 'changed' },
-    U: { code: 'CF', label: 'Conflict', tone: 'changed' },
-    '??': { code: 'UN', label: 'New file', tone: 'untracked' },
+    M: { code: 'M', label: 'Modified', tone: 'changed' },
+    A: { code: 'A', label: 'Added', tone: 'changed' },
+    D: { code: 'D', label: 'Deleted', tone: 'changed' },
+    R: { code: 'R', label: 'Renamed', tone: 'changed' },
+    U: { code: 'CF', label: 'Conflict', tone: 'conflict' },
+    '??': { code: '?', label: 'Untracked', tone: 'untracked' },
     '•': { code: 'MI', label: 'Modified files inside', tone: 'changed' },
   };
   const submoduleCodes = {
@@ -3663,7 +3678,7 @@ function gitState(entry) {
   // this fixed-width grid column instead of overflowing and squashing the
   // dot or deforming the row — "Contains unpushed commits" on a folder used
   // to do exactly that.
-  else if (!entry.tracked) addState('UN', untrackedItemLabel(entry) || 'New file', 'untracked');
+  else if (!entry.tracked) addState('?', untrackedItemLabel(entry) || 'Untracked', 'untracked');
   else if (entry.kind === 'submodule') {
     if (entry.submodule_initialized === false) addState('NI', 'Not initialized', 'changed');
     const stateView = SubmoduleStateModel.presentation(entry.submodule_state);
@@ -3674,7 +3689,7 @@ function gitState(entry) {
     }
   } else if (entry.status) {
     const state = entry.status === '??'
-      ? { code: 'UN', label: untrackedItemLabel(entry) || 'New file', tone: 'untracked' }
+      ? { code: '?', label: untrackedItemLabel(entry) || 'Untracked', tone: 'untracked' }
       : statusStates[entry.status] || { code: entry.status, label: entry.status, tone: 'changed' };
     addState(state.code, state.label, state.tone);
   }
@@ -3682,21 +3697,26 @@ function gitState(entry) {
   // reached the branch's upstream yet — a real, distinct state from both
   // "clean" and "modified": nothing here needs a commit, it needs a push.
   if (entry.kind !== 'submodule' && entry.unpushed && !states.some(state => ['LP', 'PP'].includes(state.code))) addState('NP', entry.kind === 'folder' ? 'Contains unpushed commits' : 'Not pushed yet', 'unpushed');
-  if (entry.stashed) addState('ST', ['folder', 'deleted-folder'].includes(entry.kind) ? 'Contains stashed changes' : 'Stashed version exists', 'stashed');
+  if (entry.stashed) addState('ST', 'Stash available', 'stashed');
   if (!states.length) addState('TR', 'Tracked');
 
-  const title = states.map(state => `${state.code}: ${state.label}`).join(' · ');
+  const file = ['file', 'symlink', 'deleted'].includes(entry.kind);
+  const staged = file && entry.status_known !== false && entry.staged === true;
+  const stageHint = 'Changes are staged for commit. Further edits may also remain unstaged.';
+  const title = states.map(state => `${state.code}: ${state.label}`).join(' · ') + (staged ? ` · ${stageHint}` : '');
   const tone = states.find(state => state.tone)?.tone || '';
-  // Keep the familiar, readable wording whenever there is only one fact to
-  // report. Abbreviations are only useful when two or more independent Git
-  // facts must share this narrow column (for example ML + ST + NP).
   const badgeFor = state => `<b class="git-code-badge ${esc(state.tone)}" title="${esc(`${state.code}: ${state.label}`)}">${esc(state.code)}</b>`;
   const primaryState = states.find(state => !['ST', 'NP'].includes(state.code)) || states[0];
   const extraStates = states.filter(state => state !== primaryState);
-  const content = states.length === 1
-    ? `<em>${esc(states[0].label)}</em>`
-    : `<em>${esc(primaryState.label)}</em>${extraStates.length ? `<span class="git-badge-tray">${extraStates.map(badgeFor).join('')}</span>` : ''}`;
-  return `<span class="git-state ${esc(tone)} ${states.length > 1 ? 'combined' : ''}" title="${esc(title)}"><i class="git-dot"></i><span>${content}</span></span>`;
+  // M/A/D/R/? describe the file change. Staging and saved stashes are
+  // independent facts, so a staged edit can still show M + Staged + ST.
+  const compact = file && ['M', 'A', 'D', 'R', '?'].includes(primaryState.code);
+  const primary = compact
+    ? `<b class="git-code-badge primary-change ${esc(primaryState.tone)}" aria-label="${esc(primaryState.label)}">${esc(primaryState.code)}</b>`
+    : `<em>${esc(primaryState.label)}</em>`;
+  const content = primary + (staged ? `<b class="git-stage-label" title="${stageHint}">Staged</b>` : '')
+    + (extraStates.length ? `<span class="git-badge-tray">${extraStates.map(badgeFor).join('')}</span>` : '');
+  return `<span class="git-state ${esc(tone)} ${states.length > 1 || staged ? 'combined' : ''}" title="${esc(title)}">${compact ? '' : '<i class="git-dot"></i>'}<span>${content}</span></span>`;
 }
 
 function entryHasKnownChanges(entry) {
@@ -3714,7 +3734,7 @@ function entryGitSummary(entry) {
     if (stateView?.actionable) return stateView.short;
   }
   if (entry.status === '??') return untrackedItemLabel(entry) || 'New file';
-  if (entry.status === 'A') return 'Staged new file';
+  if (entry.status === 'A') return entry.staged === true ? 'Added · Staged' : 'Added';
   if (entry.status === 'M') return entry.kind === 'folder' ? 'Modified files inside' : 'Modified locally';
   if (entry.status === 'D') return 'Deleted locally';
   if (entry.status === 'R') return 'Renamed locally';
@@ -3722,7 +3742,7 @@ function entryGitSummary(entry) {
   if (entry.status === '•') return 'Modified files inside';
   if (entry.status) return entry.status;
   if (entry.unpushed) return entry.kind === 'folder' ? 'Clean — contains unpushed commits' : 'Committed, not pushed yet';
-  return 'Tracked, clean';
+  return entry.status_known === true ? 'Tracked, clean' : 'Tracked';
 }
 
 function renderBreadcrumbs() {
@@ -4957,7 +4977,7 @@ function updateFolderRestoreActionState() {
   if (!model) return;
   const sourceRevision = folderRestoreSourceRevision();
   refs.confirmFolderRestore.disabled = !sourceRevision || model.loadingCommits || model.previewPending;
-  refs.confirmFolderRestore.textContent = model.preview ? (model.isFile ? 'Restore file' : 'Restore folder') : 'Preview & restore';
+  refs.confirmFolderRestore.textContent = 'Restore';
 }
 
 function renderFolderRestoreCommits() {

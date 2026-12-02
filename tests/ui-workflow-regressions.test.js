@@ -22,7 +22,7 @@ test('Clean checkout confirms embedded-repository removal without an extra force
 
 test('slow backend round trips are measured without logging command arguments', () => {
   assert.match(app, /const SLOW_INVOKE_LOG_THRESHOLD_MS = 250/);
-  assert.match(app, /if \(command === 'frontend_perf_log'\) return pending/);
+  assert.match(app, /if \(command === 'frontend_perf_log' \|\| command === 'comparison_diagnostic_log'\) return pending/);
   assert.match(app, /if \(elapsedMs >= SLOW_INVOKE_LOG_THRESHOLD_MS\) jsPerfLog\(`invoke\(\$\{command\}\) SUCCESS`, elapsedMs\)/);
   assert.match(app, /jsPerfLog\(`invoke\(\$\{command\}\) \$\{blocked \? 'BLOCKED' : 'ERROR'\}`, performance\.now\(\) - startedAt\)/);
   const invokeTiming = app.match(/const startedAt = performance\.now\(\);[\s\S]*?return Promise\.resolve\(pending\)\.then\([\s\S]*?\n  \}\);/)?.[0] || '';
@@ -221,22 +221,22 @@ test('deleted tracked paths render without trying to stat a path that no longer 
 
 test('Explorer marks paths preserved in a stash without hiding their current Git state', () => {
   assert.match(app, /if \(entry\.stashed\) addState\('ST'/);
-  assert.match(app, /states\.length === 1/);
+  assert.match(app, /states\.length > 1/);
   assert.match(app, /primaryState = states\.find\(state => !\['ST', 'NP'\]\.includes\(state\.code\)\)/);
   assert.match(app, /git-badge-tray/);
   assert.match(css, /\.git-code-badge\.stashed/);
 });
 
-test('Git column keeps full single-state labels and abbreviates only real combinations', () => {
-  assert.match(app, /M: \{ code: 'ML', label: 'Modified locally'/);
-  assert.match(app, /'\?\?': \{ code: 'UN', label: 'New file'/);
-  assert.match(app, /A: \{ code: 'AL', label: 'Staged new file'/);
+test('Git column separates compact file change codes from staging and other facts', () => {
+  assert.match(app, /M: \{ code: 'M', label: 'Modified'/);
+  assert.match(app, /'\?\?': \{ code: '\?', label: 'Untracked'/);
+  assert.match(app, /A: \{ code: 'A', label: 'Added'/);
   assert.match(app, /function entryGitSummary\(entry\)/);
-  assert.match(app, /if \(entry\.status === 'A'\) return 'Staged new file';/);
+  assert.match(app, /if \(entry\.status === 'A'\) return entry\.staged === true \? 'Added · Staged' : 'Added';/);
   assert.match(app, /<span>Git<\/span><strong>\$\{esc\(entryGitSummary\(entry\)\)\}<\/strong>/);
   assert.match(app, /entry\.kind !== 'submodule' && entry\.unpushed/);
   assert.match(app, /if \(!states\.length\) addState\('TR', 'Tracked'\)/);
-  assert.match(app, /ML \+ ST \+ NP/);
+  assert.match(app, /M \+ Staged \+ ST/);
 });
 
 test('brand-new untracked files and folders are labelled as new items in Explorer and details', () => {
@@ -576,7 +576,7 @@ test('folder restore is an explicit right-panel action with preview and scoped b
 
 test('folder restore gives visible progress and rechecks the restored folder after refresh', () => {
   assert.match(app, /function updateFolderRestoreActionState\(\)/);
-  assert.match(app, /refs\.confirmFolderRestore\.textContent = model\.preview \? \(model\.isFile \? 'Restore file' : 'Restore folder'\) : 'Preview & restore'/);
+  assert.match(app, /refs\.confirmFolderRestore\.textContent = 'Restore'/);
   assert.match(app, /if \(!model\.preview\) \{[\s\S]*?await previewFolderRestore\(\);[\s\S]*?if \(!model\.preview\) \{ finishConfirmButton\(\); updateFolderRestoreActionState\(\); return; \}/);
   assert.match(app, /beginButtonOperation\(refs\.previewFolderRestore, 'Previewing…'\)/);
   assert.match(app, /status\(`Previewing restore for \$\{model\.entry\.name\}…`, 'busy'\)/);

@@ -11,9 +11,9 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261130-history-insets">
-  <link rel="stylesheet" href="settings.css?v=20261130-history-insets">
-  <link rel="stylesheet" href="polarion.css?v=20261130-history-insets">
+  <link rel="stylesheet" href="styles.css?v=20261202-labels-hover">
+  <link rel="stylesheet" href="settings.css?v=20261202-labels-hover">
+  <link rel="stylesheet" href="polarion.css?v=20261202-labels-hover">
 </head>
 <body>
   <div id="startupIntro" class="startup-intro" hidden>
@@ -24,7 +24,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261130-history-insets"></script>
+  <script src="startup-intro.js?v=20261202-labels-hover"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -658,7 +658,7 @@
         <label class="folder-restore-clean"><input type="checkbox" id="folderRestoreUnstage"><span><b>Leave restored changes unstaged</b><small>Restore the selected content, then reset only this selection’s staging to HEAD. Other staged paths stay untouched. Not available during an unfinished merge/rebase.</small></span></label>
         <p id="folderRestoreStatus" class="submodule-operation-status" role="status"></p>
       </div>
-      <footer><span>This does not move HEAD, switch branch, commit or push.</span><button value="cancel" class="restore-cancel">Cancel</button><button type="button" id="previewFolderRestore" class="restore-preview">Preview</button><button type="button" id="confirmFolderRestore" class="danger-action-soft" disabled>Restore folder</button></footer>
+      <footer><span>This does not move HEAD, switch branch, commit or push.</span><button value="cancel" class="restore-cancel">Cancel</button><button type="button" id="previewFolderRestore" class="restore-preview">Preview</button><button type="button" id="confirmFolderRestore" class="danger-action-soft" disabled>Restore</button></footer>
     </form>
   </dialog>
   <dialog id="publishDialog" class="publish-dialog">
@@ -1042,38 +1042,39 @@
         </section>
       </section>
       <section id="settingsDiagnostics" data-settings="diagnostics" role="tabpanel" aria-labelledby="settingsDiagnosticsTab" hidden>
-        <section class="settings-card"><h3>Git DrillDown</h3><dl><dt>Version</dt><dd data-settings="version">—</dd><dt>Build</dt><dd data-settings="build">—</dd><dt>Platform</dt><dd data-settings="platform">—</dd><dt>Git</dt><dd data-settings="git_version">—</dd><dt>Executable</dt><dd data-settings="git_path">—</dd><dt>Log file</dt><dd data-settings="log_path">—</dd></dl></section>
+        <section class="settings-card"><h3>Git DrillDown</h3><dl><dt>Version</dt><dd data-settings="version">—</dd><dt>Build</dt><dd data-settings="build">—</dd><dt>Platform</dt><dd data-settings="platform">—</dd><dt>Git</dt><dd data-settings="git_version">—</dd><dt>Executable</dt><dd data-settings="git_path">—</dd><dt>Log file</dt><dd data-settings="log_path">—</dd><dt>Compare log · temporary</dt><dd data-settings="compare_log_path">—</dd></dl></section>
         <p class="settings-notice" data-settings="diagnostics-state" role="status"></p>
         <div class="settings-actions"><button type="button" data-settings="logs">Open log folder</button><button type="button" data-settings="copy" disabled>Copy diagnostic summary</button></div>
       </section>
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261130-history-insets"></script>
-  <script src="settings.js?v=20261130-history-insets"></script>
-  <script src="polarion.js?v=20261130-history-insets"></script>
-  <script src="console-context.js?v=20261130-history-insets"></script>
-  <script src="graph-model.js?v=20261130-history-insets"></script>
-  <script src="submodule-state.js?v=20261130-history-insets"></script>
-  <script src="submodule-versions.js?v=20261130-history-insets"></script>
-  <script src="inspect-network.js?v=20261130-history-insets"></script>
-  <script src="module-inspect.js?v=20261130-history-insets"></script>
-  <script src="local-diff.js?v=20261130-history-insets"></script>
-  <script src="local-drive.js?v=20261130-history-insets"></script>
-  <script src="pr-status.js?v=20261130-history-insets"></script>
-  <script src="refresh-coordinator.js?v=20261130-history-insets"></script>
-  <script src="comparison-folder-filter.js?v=20261130-history-insets"></script>
-  <script src="comparison-authors.js?v=20261130-history-insets"></script>
-  <script src="comparison-csv.js?v=20261130-history-insets"></script>
-  <script src="git-activity.js?v=20261130-history-insets"></script>
-  <script src="comparison-session.js?v=20261130-history-insets"></script>
-  <script src="comparison-navigation.js?v=20261130-history-insets"></script>
-  <script src="panel-resize.js?v=20261130-history-insets"></script>
-  <script src="submodule-compare-details.js?v=20261130-history-insets"></script>
-  <script src="branch-reset.js?v=20261130-history-insets"></script>
-  <script src="merge-preview.js?v=20261130-history-insets"></script>
-  <script src="navigation-refresh.js?v=20261130-history-insets"></script>
-  <script src="ipc-diagnostics.js?v=20261130-history-insets"></script>
-  <script src="app.js?v=20261130-history-insets"></script>
+  <script src="polarion-connection.js?v=20261202-labels-hover"></script>
+  <script src="settings.js?v=20261202-labels-hover"></script>
+  <script src="polarion.js?v=20261202-labels-hover"></script>
+  <script src="console-context.js?v=20261202-labels-hover"></script>
+  <script src="graph-model.js?v=20261202-labels-hover"></script>
+  <script src="submodule-state.js?v=20261202-labels-hover"></script>
+  <script src="submodule-versions.js?v=20261202-labels-hover"></script>
+  <script src="inspect-network.js?v=20261202-labels-hover"></script>
+  <script src="module-inspect.js?v=20261202-labels-hover"></script>
+  <script src="local-diff.js?v=20261202-labels-hover"></script>
+  <script src="local-drive.js?v=20261202-labels-hover"></script>
+  <script src="pr-status.js?v=20261202-labels-hover"></script>
+  <script src="refresh-coordinator.js?v=20261202-labels-hover"></script>
+  <script src="comparison-folder-filter.js?v=20261202-labels-hover"></script>
+  <script src="comparison-diagnostics.js?v=20261202-labels-hover"></script>
+  <script src="comparison-authors.js?v=20261202-labels-hover"></script>
+  <script src="comparison-csv.js?v=20261202-labels-hover"></script>
+  <script src="git-activity.js?v=20261202-labels-hover"></script>
+  <script src="comparison-session.js?v=20261202-labels-hover"></script>
+  <script src="comparison-navigation.js?v=20261202-labels-hover"></script>
+  <script src="panel-resize.js?v=20261202-labels-hover"></script>
+  <script src="submodule-compare-details.js?v=20261202-labels-hover"></script>
+  <script src="branch-reset.js?v=20261202-labels-hover"></script>
+  <script src="merge-preview.js?v=20261202-labels-hover"></script>
+  <script src="navigation-refresh.js?v=20261202-labels-hover"></script>
+  <script src="ipc-diagnostics.js?v=20261202-labels-hover"></script>
+  <script src="app.js?v=20261202-labels-hover"></script>
 </body>
 </html>

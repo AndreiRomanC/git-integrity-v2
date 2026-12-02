@@ -39,6 +39,7 @@ function harness() {
     },
     workspaceComparisonAuthorContext: () => null,
     comparisonFolderFilter: { hide() {}, render() {}, activeTerms: () => [] },
+    comparisonDiagnostics: {capture() {}},
     comparisonCsvExports: { git: { set() {} }, submodule: { set() {} } },
     esc: String,
   };

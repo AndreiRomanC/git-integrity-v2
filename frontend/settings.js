@@ -115,7 +115,7 @@
       diagnosticsPending = true; text('diagnostics-state', 'Reading local application information…');
       try {
         diagnostics = await invoke('settings_diagnostics');
-        for (const field of ['version', 'build', 'platform', 'git_version', 'git_path', 'log_path']) text(field, diagnostics[field] || 'Unavailable');
+        for (const field of ['version', 'build', 'platform', 'git_version', 'git_path', 'log_path', 'compare_log_path']) text(field, diagnostics[field] || 'Unavailable');
         text('diagnostics-state', ''); el('copy').disabled = false;
       } catch (_) { text('diagnostics-state', 'Could not read diagnostics. Switch tabs to retry.'); }
       finally { diagnosticsPending = false; }
