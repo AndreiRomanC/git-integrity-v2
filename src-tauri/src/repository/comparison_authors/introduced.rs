@@ -23,6 +23,8 @@ pub struct Introduction {
     #[serde(flatten)]
     context: EvidenceContext,
     witness_path: String,
+    before_kind: Option<&'static str>,
+    after_kind: Option<&'static str>,
     before_revision: Option<String>,
     after_revision: Option<String>,
     // Present only for a parent gitlink witness, never confused with a child
@@ -70,13 +72,13 @@ fn witness(commit: &git2::Commit, path: &str, kind: &str, change: git2::Delta, b
     Ok(Introduction {
         commit: commit.id().to_string(), date: short_date(commit.time().seconds()),
         parent: if commit.parent_count() == 0 { None } else { Some(commit.parent_id(0).map_err(|e| e.to_string())?.to_string()) },
-        kind: kind.into(), is_merge: commit.parent_count() > 1, direct, change: format!("{change:?}"), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
+        before_kind: None, after_kind: None, kind: kind.into(), is_merge: commit.parent_count() > 1, direct, change: format!("{change:?}"), context: context.clone(), witness_path: path.into(), before_revision: before.map(|id| id.to_string()),
         after_revision: after.map(|id| id.to_string()), parent_repository: parent_repository.map(str::to_owned),
     })
 }
 
 fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
-    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &HashSet<String>, &EvidenceContext, bool, &mut Budget) -> Result<(), String>) -> Result<(), String> {
+    mut visit: impl FnMut(&git2::Commit, &git2::Diff, &HashSet<String>, &HashSet<String>, &BTreeMap<String, ComparisonOperation>, &EvidenceContext, bool, &mut Budget) -> Result<(), String>) -> Result<(), String> {
     if repo.is_shallow() { return Err("Introduction history is incomplete: this repository is shallow. No partial results were applied.".into()); }
     let left_tree = repo.find_commit(left).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
     let right_tree = repo.find_commit(right).and_then(|c| c.tree()).map_err(|e| e.to_string())?;
@@ -106,7 +108,8 @@ fn walk(repo: &Repository, left: Oid, right: Oid, budget: &mut Budget,
             let diff = repo.diff_tree_to_tree(parent.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
             let conversions = conversion_roots(&diff, parent.as_ref(), &tree)?;
             let gaps = gap_conversion_roots(parent.as_ref(), &tree, &snapshot_roots)?;
-            visit(&commit, &diff, &conversions, &gaps, &context, direct, budget)?;
+            let operations = conversion_operations(parent.as_ref(), &tree, &conversions, &gaps)?;
+            visit(&commit, &diff, &conversions, &gaps, &operations, &context, direct, budget)?;
         }
     }
     budget.check()
@@ -148,7 +151,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
     };
     let mut authors = Authors::new();
     if relevant.is_empty() { return Ok(vec![]); }
-    walk(repo, left, right, &mut budget, |commit, diff, conversions, gaps, context, direct, budget| {
+    walk(repo, left, right, &mut budget, |commit, diff, conversions, gaps, operations, context, direct, budget| {
         for delta in diff.deltas() {
             budget.check()?;
             let before = gitlink(delta.old_file()); let after = gitlink(delta.new_file());
@@ -162,7 +165,11 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
                     let kind = if gap.is_some() { "unproven-structural-change" } else if conversion.is_some() {
                         if commit.parent_count() > 1 { "merge-folder-submodule-conversion" } else { "folder-submodule-conversion" }
                     } else { kind };
-                    record(&mut authors, commit, &path, witness(commit, conversion.unwrap_or(&path), kind, delta.status(), before, after, None, context, direct)?, budget)?;
+                    let operation = conversion.and_then(|root| operations.get(root)).cloned().unwrap_or_else(|| ComparisonOperation::delta(&delta));
+                    let mut event = witness(commit, conversion.unwrap_or(&path), kind, delta.status(), before, after, None, context, direct)?;
+                    event.before_kind = operation.before_kind; event.after_kind = operation.after_kind;
+                    event.before_revision = operation.before_revision; event.after_revision = operation.after_revision;
+                    record(&mut authors, commit, &path, event, budget)?;
                 }
             }
         }
@@ -174,7 +181,7 @@ fn collect_introductions(repo: &Repository, left: Oid, right: Oid, paths: Option
         // Cache only this request's bounded set of pointer pairs; no repository
         // cache or polling. Repeated merges do not repeatedly diff child trees.
         let mut pairs: BTreeMap<(Option<Oid>, Option<Oid>), Vec<String>> = BTreeMap::new();
-        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, _, context, direct, budget| {
+        walk(&parent_repo, Oid::from_str(&parent.left_revision).map_err(|e| e.to_string())?, Oid::from_str(&parent.right_revision).map_err(|e| e.to_string())?, &mut budget, |commit, diff, _, _, _, context, direct, budget| {
             for delta in diff.deltas() {
                 budget.check()?;
                 if ![delta.old_file().path(), delta.new_file().path()].into_iter().flatten().any(|p| normalized(p) == parent_path) { continue; }
@@ -598,6 +605,65 @@ mod gap_conversion_tests {
         assert_eq!(event.kind, "unproven-structural-change");
         assert_eq!(event.change, "Added");
         assert_eq!(event.witness_path, "unit");
+    }
+
+    #[test]
+    fn conversion_author_changes_plus_own_merges_reconcile_and_preserve_endpoint_diff() {
+        let f = super::super::tests::Fixture::new();
+        let pointer = "1111111111111111111111111111111111111111";
+        let names: Vec<_> = (0..124).map(|i| format!("dem/file-{i}")).collect();
+        let children: Vec<_> = (0..21).map(|i| format!("errm_common/file-{i}")).collect();
+        let imported: Vec<_> = (0..7).map(|i| format!("farm/from-merge-{i}")).collect();
+        let mut baseline: Vec<_> = names.iter().map(|p| (p.as_str(), "before", 0o100644)).collect();
+        baseline.push(("errm_common", pointer, 0o160000));
+        let base = f.entries("base@test", &baseline, &[]);
+        let mut converted: Vec<_> = names.iter().map(|p| (p.as_str(), "changed", 0o100644))
+            .chain(children.iter().map(|p| (p.as_str(), "imported contents", 0o100644))).collect();
+        let conversion = f.entries("andrei@test", &converted, &[base]);
+        let mut foreign = baseline.clone(); foreign.extend(imported.iter().map(|p| (p.as_str(), "Maria's contents", 0o100644)));
+        let side = f.entries("maria@test", &foreign, &[base]);
+        converted.extend(imported.iter().map(|p| (p.as_str(), "Maria's contents", 0o100644)));
+        let own_merge = f.entries("andrei@test", &converted, &[conversion, side]);
+        let mut old_branch = baseline.clone(); old_branch.push(("dem/old-side-only", "own old branch", 0o100644));
+        let old_side = f.entries("andrei@test", &old_branch, &[base]);
+        converted.push(("dem/old-side-only", "own old branch", 0o100644));
+        let tip = f.entries("bob@test", &converted, &[own_merge, old_side]);
+        let index_before = fs::read(f.repo.path().join("index")).ok();
+        fs::write(f.path.join("untouched-local"), "local data").unwrap();
+        let mut export = vec![];
+        for (left, right) in [(base, tip), (tip, base)] {
+            let authors = super::collect(&f.repo, left, right).unwrap();
+            let introductions = collect_introductions(&f.repo, left, right, None, None).unwrap();
+            let author = authors.iter().find(|a| a.email == "andrei@test").unwrap();
+            assert_eq!(author.direct_paths.len(), 146, "125 original changes plus 21 conversion descendants");
+            assert!(!author.direct_paths.iter().any(|p| p == "dem/old-side-only"));
+            let broad = introductions.iter().find(|a| a.email == "andrei@test").unwrap();
+            let qualifying: HashSet<_> = broad.evidence.iter().filter(|(_, events)| events.iter().any(|e| e.is_merge || (e.direct && e.parent_repository.is_none()))).map(|(p,_)| p.clone()).collect();
+            assert_eq!(qualifying.len(), 153, "the same 146 changes plus seven items from own merge");
+            assert!(author.direct_paths.iter().all(|p| qualifying.contains(p)));
+            assert!(!qualifying.contains("dem/old-side-only"), "another author's merge cannot credit the old side-branch commit as mainline work");
+            for path in &children {
+                let proof = &author.evidence[path][0];
+                assert_eq!(proof.change, "Added");
+                assert_eq!(proof.commit, conversion.to_string());
+                assert_eq!(proof.operation.before_kind, Some("submodule"));
+                assert_eq!(proof.operation.after_kind, Some("folder"));
+                let broad_proof = &broad.evidence[path][0];
+                assert_eq!(broad_proof.before_revision.as_deref(), Some(pointer));
+                assert_eq!(broad_proof.before_kind, Some("submodule"));
+                assert_eq!(broad_proof.after_kind, Some("folder"));
+            }
+            export.push(serde_json::json!({"left":left.to_string(),"right":right.to_string(),"authors":authors,"introductions":introductions}));
+        }
+        assert_eq!(fs::read(f.repo.path().join("index")).ok(), index_before);
+        assert_eq!(fs::read_to_string(f.path.join("untouched-local")).unwrap(), "local data");
+        assert!(!f.path.join("errm_common").exists(), "attribution never checks out imported files");
+        assert!(f.repo.find_commit(Oid::from_str(pointer).unwrap()).is_err(), "child history is deliberately absent");
+        // Optional hand-off for the frontend integration test, only in this test
+        // fixture. Production does not write comparison data to repository files.
+        if let Ok(path) = std::env::var("GDD_ATTRIBUTION_TEST_FIXTURE") {
+            fs::write(path, serde_json::to_vec(&export).unwrap()).unwrap();
+        }
     }
 
 }

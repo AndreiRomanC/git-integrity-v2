@@ -62,7 +62,7 @@ test('merge reports distinguish the selected integrator from file contributors a
   const model={mode:'introduced',selected:'integrator',authors:[{key:'writer',name:'Maria',paths:['f']}],introductions:[{key:'integrator',name:'Andrei',paths:['f'],evidence:{f:[{commit:'merge-id',parent:'first-parent',kind:'merge',repository_path:'/repo'}]}}]};
   const data=parse(Csv.build({...report([row('f')]),model}))[0];
   assert.equal(data['Author filter'],'Author changes + merges: Andrei');assert.equal(data['Contributors'],'Maria');
-  assert.equal(data['Included because'],'Own merge: result versus first parent');assert.match(data['Evidence commits'],/merge-id/);
+  assert.match(data['Included because'],/Brought in by this author’s merge, compared with its first parent/);assert.match(data['Evidence commits'],/merge-id/);
   assert.ok(!Object.hasOwn(data,'History metadata'));
   assert.equal(Object.keys(data).length,20);
   const incomplete=parse(Csv.build({...report([row('f')]),model:{...model,authors:null}}))[0];
@@ -121,14 +121,18 @@ test('a pending search is applied before capturing CSV; no matches never export 
 });
 
 
-test('CSV distinguishes mainline edits, own side-history edits and own merge imports',()=>{
+test('CSV exports the same mainline and own-merge population; standalone side history is excluded',async()=>{
   const rows=['mainline','side','merge'].map(p=>row('dem/'+p));
-  const evidence=Object.fromEntries(rows.map((r,i)=>[r.relative_path,[{commit:'proof-'+i,parent:'base',kind:i===2?'merge':'commit',direct:i!==1,is_merge:i===2}]]));
-  const model={mode:'introduced',selected:'a',introductions:[{key:'a',name:'Andrei',paths:rows.map(r=>r.relative_path),evidence}],authors:[]};
-  const data=parse(Csv.build({...report(rows),model}));
-  assert.match(data[0]['Included because'], /compared mainline/);
-  assert.match(data[1]['Included because'], /merged side history/);
-  assert.match(data[2]['Included because'], /Own merge: result versus first parent/);
+  const evidence=Object.fromEntries(rows.map((r,i)=>[r.relative_path,[{commit:'proof-'+i,parent:'base',date:'2026-12-02',change:'Added',kind:i===2?'merge':'commit',direct:i!==1,is_merge:i===2}]]));
+  const cache=H.createComparisonAuthorCache(async()=>[{key:'a',name:'Andrei',paths:rows.map(r=>r.relative_path),evidence}]);
+  const model=cache.get({repositoryPath:'/repo',leftRevision:'a',rightRevision:'b'});
+  await cache.loadIntroductions(model);cache.select(model,'a','introduced');
+  const visible=H.comparisonViewRows([],rows,model,{flat:true,folderTerms:['dem']}).rows;
+  const data=parse(Csv.build({...report(visible),model}));
+  assert.deepEqual(data.map(r=>r.Path),['dem/mainline','dem/merge']);
+  assert.match(data[0]['Included because'],/File added/);
+  assert.match(data[1]['Included because'],/File added through merge/);
+  assert.match(data[0]['Evidence commits'],/proof-0 · 2026-12-02/);
 });
 
 
@@ -150,4 +154,20 @@ test('Merges only CSV retains filtered rows and selected author merge evidence w
   const data=parse(Csv.build(report))[0];
   assert.equal(data['Author filter'],'Merges only: Andrei');assert.equal(data['Contributors'],'Maria');
   assert.equal(data['Folder filters'],'dem');assert.match(data['Evidence commits'],/merge-id/);assert.doesNotMatch(data['Evidence commits'],/ordinary/);
+});
+
+
+test('CSV keeps conversion files after author and folder filtering with the same operation, date and source commit',async()=>{
+ const event={commit:'a81e0e0f1234567890',parent:'parent',date:'2026-11-17',direct:true,kind:'folder-submodule-conversion',change:'Added',witness_path:'errm_common',before_kind:'submodule',after_kind:'folder'};
+ const author={key:'a',name:'Andrei',paths:['other'],direct_paths:['errm_common/file','other'],evidence:{'errm_common/file':[event],other:[{...event,kind:'file-change',witness_path:'other'}]}};
+ const cache=H.createComparisonAuthorCache(async()=>[author]),model=cache.get({repositoryPath:'/repo',leftRevision:'new',rightRevision:'old'});
+ await cache.load(model);cache.select(model,'a','direct');
+ const leaves=[row('errm_common/file'),row('other')];
+ const visible=H.comparisonViewRows([],leaves,model,{flat:true,folderTerms:['errm_common']}).rows;
+ const data=parse(Csv.build({...report(visible),model,folderTerms:['errm_common']}));
+ assert.equal(data.length,1);assert.equal(data[0].Path,'errm_common/file');
+ assert.match(data[0]['Included because'],/Submodule replaced with project folder/);
+ assert.match(data[0]['Included because'],/Added as part of this folder change/);
+ assert.equal(data[0]['Evidence commits'],'a81e0e0f1234567890 · 2026-11-17');
+ assert.equal(data[0]['Folder filters'],'errm_common');
 });

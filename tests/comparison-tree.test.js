@@ -19,7 +19,7 @@ const paths = rows => Array.from(rows,r=>r.relative_path);
 
 test('every mode projects the exact List results onto ancestors, with no prefix collisions', async () => {
   const cache=createComparisonAuthorCache(async command => command === 'comparison_introductions'
-    ? [{key:'integrator',paths:['src/solo','vendor/unit']}] : authors);
+    ? [{key:'integrator',paths:['src/solo','vendor/unit'],evidence:{'src/solo':[{kind:'merge',is_merge:true}], 'vendor/unit':[{kind:'submodule-update',direct:true}]}}] : authors);
   const model=cache.get(scopedComparisonAuthorContext(context,leaves)); await cache.load(model); await cache.loadIntroductions(model);
   for (const [mode,author,expected,folders] of [
     ['touched','alice',['src/deep/shared','src/solo','vendor/unit'],['src','vendor']],

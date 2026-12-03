@@ -39,21 +39,14 @@
       const contributors = authors.comparisonAuthorContributors(row, model);
       const evidence = ['direct','touched','introduced','merged'].includes(mode) ? authors.comparisonAuthorEvidence(row, model)
         : authors.comparisonContributorEvidence(row, model);
-      const reason = mode === 'direct' || mode === 'touched' ? 'Recorded non-merge change on a compared mainline'
-        : mode === 'shared' ? 'Touched by at least two recorded authors'
-        : authors.comparisonUsesIntroductions(model) ? [...new Set(evidence.map(e => ({
-          commit:e.direct === false ? 'Own non-merge commit from merged side history' : e.direct === true ? 'Recorded non-merge change on a compared mainline' : 'Recorded non-merge change', merge:'Own merge: result versus first parent',
-          'submodule-update':'Submodule revision update', 'merge-submodule':'Own merge updated submodule revision',
-          'parent-submodule-update':'Parent revision update brought in this item', 'parent-merge-submodule':'Own parent merge brought in this item',
-          'folder-submodule-conversion':'Folder/submodule conversion; individual edits unproven',
-          'merge-folder-submodule-conversion':'Merge brought in folder/submodule conversion',
-          'unproven-structural-change':'Structural transition; individual edits unproven',
-        })[e.kind] || 'Recorded history change'))].join('; ') : 'Compared versions differ';
+      const reason = ['direct','touched','introduced','merged'].includes(mode)
+        ? [...new Set(evidence.map(e => { const d = authors.comparisonChangeDescription(e); return d.title + (d.note ? '. ' + d.note : ''); }))].join('; ')
+        : mode === 'shared' ? 'Touched by at least two recorded authors' : 'Compared versions differ';
       const values = [row.relative_path || row.name, statusName(row.status), row.local?.relative_path || (row.local ? row.relative_path : ''),
         row.remote?.relative_path || (row.remote ? row.relative_path : ''), row.local?.kind || 'Absent', row.remote?.kind || 'Absent',
         submoduleCommit(row.local), submoduleCommit(row.remote),
         contributors.map(label).join('; ') || (contributorState === 'Loaded' ? 'Not identified' : contributorState), reason,
-        [...new Set(evidence.map(e => { const repository = e.parent_repository || e.repository_path; return e.commit + (repository && repository !== report.repository ? ` (${repository})` : ''); }))].join('; '),
+        [...new Set(evidence.map(e => { const repository = e.parent_repository || e.repository_path; return e.commit + (e.date ? ` · ${e.date}` : '') + (repository && repository !== report.repository ? ` (${repository})` : ''); }))].join('; '),
         report.repository, report.path || '/', report.left, report.right, authorFilter,
         (report.folderTerms || []).join(' OR '), report.query || '', report.changeFilter === 'all' ? 'Any change type' : statusName(report.changeFilter),
         exportedAt];

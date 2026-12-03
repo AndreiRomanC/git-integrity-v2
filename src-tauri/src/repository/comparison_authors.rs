@@ -26,9 +26,54 @@ pub struct ComparisonTouch {
     direct: bool,
     kind: &'static str,
     #[serde(flatten)]
+    operation: ComparisonOperation,
+    #[serde(flatten)]
     context: EvidenceContext,
     #[serde(skip_serializing_if = "Option::is_none")]
     witness_path: Option<String>,
+}
+
+// The operation is measured in the witness commit, never inferred from the
+// comparison direction or from a file name. For conversion descendants it
+// describes the enclosing root; `change` still describes the individual file.
+#[derive(Debug, Clone, Default, Serialize)]
+struct ComparisonOperation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after_revision: Option<String>,
+}
+
+impl ComparisonOperation {
+    fn new(before: Option<(i32, Oid)>, after: Option<(i32, Oid)>) -> Self {
+        let kind = |entry: Option<(i32, Oid)>| Some(match entry.map(|e| e.0) {
+            None | Some(0) => "absent", Some(0o160000) => "submodule",
+            Some(0o40000) => "folder", Some(0o120000) => "symlink", _ => "file",
+        });
+        let revision = |entry: Option<(i32, Oid)>| entry.filter(|e| e.0 == 0o160000).map(|e| e.1.to_string());
+        Self { before_kind: kind(before), after_kind: kind(after),
+            before_revision: revision(before), after_revision: revision(after) }
+    }
+    fn delta(delta: &git2::DiffDelta) -> Self {
+        let entry = |file: git2::DiffFile| if file.id().is_zero() { None } else { Some((i32::from(file.mode()), file.id())) };
+        Self::new(entry(delta.old_file()), entry(delta.new_file()))
+    }
+}
+
+fn conversion_operations(before: Option<&git2::Tree>, after: &git2::Tree,
+    roots: &HashSet<String>, gaps: &HashSet<String>) -> Result<BTreeMap<String, ComparisonOperation>, String> {
+    let entry = |tree: Option<&git2::Tree>, path: &str| match tree.map(|t| t.get_path(Path::new(path))) {
+        Some(Ok(e)) => Ok(Some((e.filemode(), e.id()))),
+        None => Ok(None), Some(Err(e)) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Some(Err(e)) => Err(e.to_string()),
+    };
+    // One pair of entry reads per root, shared by every descendant. No child
+    // repository objects, status scan, filesystem enumeration or network I/O.
+    roots.union(gaps).map(|root| Ok((root.clone(), ComparisonOperation::new(entry(before, root)?, entry(Some(after), root)?)))).collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -193,6 +238,7 @@ fn collect_for_paths(repo: &Repository, left: Oid, right: Oid, comparison_paths:
                 let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None).map_err(|e| e.to_string())?;
                 let conversions = conversion_roots(&diff, parent_tree.as_ref(), &tree)?;
                 let gaps = gap_conversion_roots(parent_tree.as_ref(), &tree, &snapshot_roots)?;
+                let operations = conversion_operations(parent_tree.as_ref(), &tree, &conversions, &gaps)?;
                 for delta in diff.deltas() {
                     // Renames retain existing comparison semantics (delete/add).
                     for path in [delta.old_file().path(), delta.new_file().path()].into_iter().flatten() {
@@ -205,7 +251,7 @@ fn collect_for_paths(repo: &Repository, left: Oid, right: Oid, comparison_paths:
                                 else if conversion.is_some() { "folder-submodule-conversion" }
                                 else if delta.old_file().mode() == git2::FileMode::Commit || delta.new_file().mode() == git2::FileMode::Commit { "submodule-update" }
                                 else { "file-change" };
-                            touched_scope |= !structural_child;
+                            touched_scope = true;
                             // Bounded evidence by kind, side and first-parent
                             // membership. A conversion never suppresses a real
                             // later file edit, or an event on the other side.
@@ -217,17 +263,17 @@ fn collect_for_paths(repo: &Repository, left: Oid, right: Oid, comparison_paths:
                                     parent: if commit.parent_count() == 0 { None } else { Some(commit.parent_id(0).map_err(|e| e.to_string())?.to_string()) },
                                     change: format!("{:?}", delta.status()),
                                     direct,
-                                    kind, context: context.clone(),
+                                    kind, operation: conversion.and_then(|root| operations.get(root)).cloned().unwrap_or_else(|| ComparisonOperation::delta(&delta)), context: context.clone(),
                                     witness_path: conversion.map(str::to_owned),
                                 });
                                 structural_items += usize::from(structural_child);
                             }
-                            // Keep structural evidence for All differences,
-                            // not in the file-touch/shared contributor set.
-                            if !structural_child {
-                                if direct { direct_paths.insert(path.clone()); }
-                                paths.insert(path);
-                            }
+                            // A conversion adds/removes tracked project files in this
+                            // author's commit. It belongs in Author changes without
+                            // claiming they wrote the imported contents. Keep the
+                            // separate content-touch/shared contributor set intact.
+                            if direct { direct_paths.insert(path.clone()); }
+                            if !structural_child { paths.insert(path); }
                         }
                     }
                 }
@@ -658,12 +704,17 @@ mod tests {
                 assert_eq!(paths(&result, email), ["module"]);
                 assert!(contributors(&result, "module/code").is_empty());
                 let author = result.iter().find(|a| a.email == email).unwrap();
+                assert_eq!(author.direct_paths, ["module", "module/code", "module/model"], "structural additions/deletions are author changes");
                 for path in ["module", "module/code", "module/model"] {
                     let event = &author.evidence[path][0];
                     assert_eq!(event.kind, "folder-submodule-conversion");
                     assert_eq!(event.witness_path.as_deref(), Some("module"));
                     assert_eq!(event.context.side, side);
                     assert_eq!(event.commit, tip.to_string());
+                    assert_eq!(event.operation.before_kind, Some(if base == packed { "submodule" } else { "folder" }));
+                    assert_eq!(event.operation.after_kind, Some(if base == packed { "folder" } else { "submodule" }));
+                    assert_eq!(event.operation.before_revision.as_deref(), if base == packed { Some(gitlink) } else { None });
+                    assert_eq!(event.operation.after_revision.as_deref(), if base == packed { None } else { Some(gitlink) });
                 }
                 let scoped = collect_for_paths(&f.repo, left, right, Some(vec!["module/code".into()])).unwrap();
                 assert_eq!(scoped.len(), 1, "structural evidence is retained even in a descendant-only scope");
@@ -724,6 +775,9 @@ mod tests {
         let result = collect_for_paths(&f.repo, base, tip, Some(names)).unwrap();
         assert_eq!(result.len(), 1); assert!(result[0].paths.is_empty());
         assert_eq!(result[0].evidence.len(), 1500);
+        assert_eq!(result[0].direct_paths.len(), 1500);
+        assert_eq!(result[0].commits, 1);
+        assert!(result[0].evidence.values().all(|events| events[0].operation.before_kind == Some("submodule") && events[0].operation.after_kind == Some("folder")));
         assert!(result[0].evidence.values().all(|events| events.len() == 1 && events[0].witness_path.as_deref() == Some("unit")));
     }
 

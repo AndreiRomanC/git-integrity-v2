@@ -405,11 +405,11 @@ test('integration evidence names original contributors and preserves the first-p
   const evidence=helpers.comparisonAuthorEvidence(rows[0],model);
   assert.equal(evidence[0].path,'src/shared'); assert.equal(evidence[0].parent,'first-parent');
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,evidence);
-  assert.match(html,/Author changes \+ merges: Integrator/);
+  assert.match(html,/Author changes \+ merges<\/strong> · Integrator/);
   assert.match(html,/File contributors in this comparison: Alice.*Bob/);
-  assert.match(html,/merge \(result versus first parent\)/);
+  assert.match(html,/merge, compared with its first parent/);
   assert.match(html,/data-evidence-diff="0"/);
-  assert.match(html,/Full file comparison shown, not only this author/);
+  assert.match(html,/Full comparison between the selected versions/);
   assert.doesNotMatch(html,/A contribution from this author remains/);
   assert.match(comparisonAuthorDiagnostic(model,4,1,false),/mode=introduced phase=complete/);
 });
@@ -421,7 +421,7 @@ test('parent pointer evidence never opens its commit IDs in a child file diff', 
   const ui=renderer(cache), model=ui.render(); await cache.load(model); cache.select(model,introduced[0].key,'introduced'); await cache.loadIntroductions(model);
   const evidence=helpers.comparisonAuthorEvidence(rows[0],model);
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,evidence);
-  assert.match(html,/parent merge changed the submodule pointer/);
+  assert.match(html,/parent merge brought in this item through a submodule revision change/);
   assert.match(html,/modules\/&lt;unit&gt;/); assert.match(html,/child-a.*child-b/);
   assert.match(html,/Parent repository: \/parent/);
   assert.doesNotMatch(html,/<unit>/);
@@ -460,8 +460,8 @@ test('merge-only scoped differences can load introduction authors even with no p
   assert.match(ui.element.innerHTML,/1 items shown · integrated by this author/);
   assert.doesNotMatch(ui.element.innerHTML,/No author touches found/);
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
-  assert.match(html,/No non-merge touches identified/);
-  assert.match(html,/merge \(result versus first parent\)/);
+  assert.doesNotMatch(html,/File contributors in this comparison/);
+  assert.match(html,/merge, compared with its first parent/);
 });
 
 test('a pending strict result cannot narrow the newly chosen introduction filter', async () => {
@@ -515,7 +515,7 @@ test('Touched, Introduced, Shared and All explanations follow the current select
   assert.match(html,/This item differs between the selected versions/); assert.doesNotMatch(html,/Integrated by/);
   cache.select(model,introduced[0].key,'introduced');
   html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
-  assert.match(html,/Author changes \+ merges: Integrator/);
+  assert.match(html,/Author changes \+ merges<\/strong> · Integrator/);
   cache.select(model,authors[0].key);
   html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
   assert.match(html,/Changed in this author’s non-merge commit/); assert.doesNotMatch(html,/Integrated by/);
@@ -554,12 +554,12 @@ test('evidence names the recorded add/edit/delete action independently of the en
   for(const action of ['Added','Modified','Deleted']) {
     const event={...witness('event'),change:action,kind:'file-change',side:'left',repository_path:'/repo'};
     const html=ui.h.comparisonEvidenceBodyHtml({...rows[0],status:'modified'},model,[event]);
-    assert.match(html,new RegExp(`${action} in this author`));
+    assert.match(html,new RegExp(`File ${action.toLowerCase()}`));
     assert.match(html,/Left history/);
     assert.match(html,/View change/);
   }
   const html=ui.h.comparisonEvidenceContextHtml({...witness('merge'),kind:'merge',change:'Added'},model);
-  assert.match(html,/Added through merge/);
+  assert.match(html,/File added through merge/);
   cache.setDirectOnly(model,true);
   assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,[witness('own')]),/At least one change by the selected author survives/);
 });
@@ -572,11 +572,11 @@ test('split-conversion evidence stays unproven in All and Integrated, never a fi
   assert.equal(comparisonAuthorContributors(rows[0],model).length,0);
   const evidence=helpers.comparisonStructuralEvidence(rows[0],model);
   assert.equal(evidence.length,1);
-  assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,evidence),/individual file edits unproven/);
+  assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,evidence),/Folder change recorded|individual file edits not established/);
   cache.select(model,'alice');assert.deepEqual(matching(model),[]);
   cache.select(model,'alice','introduced');await cache.loadIntroductions(model);
   assert.deepEqual(matching(model),['src/shared']);
-  assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model)),/across separate commits/);
+  assert.match(ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model)),/submodule change was recorded in a separate commit/);
 });
 
 test('committed and workspace views never load survival analysis even with retained legacy state', async () => {
@@ -622,7 +622,7 @@ test('evidence distinguishes a qualifying side-branch commit from the merge itse
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,[event]);
   assert.match(html,/From merged history/);
   assert.match(html,/Right history/);
-  assert.match(html,/Modified in this author/);
+  assert.match(html,/File modified/);
   assert.doesNotMatch(html,/Modified through merge/);
   for(const direct of [true,undefined]) {
     assert.doesNotMatch(ui.h.comparisonEvidenceContextHtml({...event,direct},model),/From merged history/);
@@ -632,7 +632,7 @@ test('evidence distinguishes a qualifying side-branch commit from the merge itse
   assert.equal(helpers.comparisonAuthorEvidence(rows[0],{...model,authors:[{...authors[0],evidence:{'src/shared':[event]}}]})[0].commit,'original-commit');
 });
 
-test('direct mode excludes same-author merged history; the broader mode retains it and foreign merge imports', async () => {
+test('both modes exclude standalone side-history commits; broader mode adds own merge imports', async () => {
   const own = {...authors[0],paths:['src/solo','src/shared'],direct_paths:['src/solo'],evidence:{
     'src/solo':[{...witness('mainline'),kind:'file-change',side:'left'}],
     'src/shared':[{...witness('side-branch'),direct:false,kind:'file-change',side:'right'}],
@@ -650,9 +650,9 @@ test('direct mode excludes same-author merged history; the broader mode retains 
   const original=rows[1];assert.equal(rows.filter(r=>comparisonAuthorMatches(r,model))[0],original,'opening uses the unchanged endpoint row');
   await cache.loadIntroductions(model);
   const choose=ui.element.querySelector('[data-author-select]');choose.value=`introduced:${own.key}`;choose.fire('change');ui.render();
-  assert.equal(model.mode,'introduced');assert.deepEqual(matching(model),['src/shared','src/solo','src/other']);
+  assert.equal(model.mode,'introduced');assert.deepEqual(matching(model),['src/solo','src/other']);
   assert.match(ui.element.innerHTML,/Author changes \+ merges: Alice/);
-  assert.match(comparisonAuthorDiagnostic(model,4,3,false),/history_author_index=0 history_paths=2 direct_paths=1 integrated_paths=3 integration_missing_history_paths=0/);
+  assert.match(comparisonAuthorDiagnostic(model,4,3,false),/history_author_index=0 history_paths=2 direct_paths=1 integrated_paths=2 integration_missing_history_paths=0/);
   assert.equal(calls.length,2);assert.deepEqual(calls[0][1],calls[1][1],'both requests have exactly the same revisions and path scope');
   for(let i=0;i<20;i++){cache.select(model,own.key,'direct');ui.render();cache.select(model,own.key,'introduced');ui.render();}
   assert.equal(calls.length,2,'switching cached modes adds no history reads or survival scans');
@@ -714,14 +714,14 @@ test('mainline author changes are independent of endpoint order and exclude merg
   assert.match(comparisonAuthorDiagnostic(reverse,4,2,false),/direct_side=both branch_paths=3/);
 });
 
-test('a real mainline edit qualifies without presenting a structural import as its evidence', async () => {
+test('a mainline file edit and conversion both qualify with distinct operation evidence', async () => {
   const item=row('unit/file');const data={key:'a',name:'A',paths:['unit/file'],direct_paths:['unit/file'],evidence:{'unit/file':[
     {...witness('conversion'),side:'left',kind:'unproven-structural-change',witness_path:'unit'},
     {...witness('reference-edit'),side:'right',kind:'file-change'},
   ]}};
   const cache=createComparisonAuthorCache(async()=>[data]);const model=cache.get(context);await cache.load(model);cache.select(model,'a','direct');
   assert.equal(comparisonAuthorMatches(item,model),true);
-  assert.deepEqual(helpers.comparisonAuthorEvidence(item,model).map(t=>t.commit),['reference-edit']);
+  assert.deepEqual(helpers.comparisonAuthorEvidence(item,model).map(t=>t.commit),['conversion','reference-edit']);
   assert.match(comparisonAuthorEmptyMessage(model),/No matching non-merge author changes on the compared mainlines/);
 });
 
@@ -823,7 +823,7 @@ test('Merges only is a choice in the existing dropdown, fails closed on incomple
   assert.deepEqual(matching(model),['src/shared']);assert.match(ui.element.innerHTML,/1 items · merges only/);
   assert.equal(ui.element.querySelector('[data-author-select]').value,'merged:email:a@test');
   const html=ui.h.comparisonEvidenceBodyHtml(rows[0],model,helpers.comparisonAuthorEvidence(rows[0],model));
-  assert.match(html,/Merges only: Alice/);assert.match(html,/does not establish personal edits/);assert.match(html,/not only this author’s lines/);
+  assert.match(html,/Merges only<\/strong> · Alice/);assert.match(html,/not ownership of every line/);assert.match(html,/Full comparison between the selected versions/);
 });
 
 test('merge source detail separates multiple original contributors, nested mergers, dates and incomplete evidence', () => {
@@ -877,4 +877,43 @@ test('incomplete source results are retryable when local history arrives at the 
   assert.equal(await pending,partial);assert.equal(await duplicate,partial);assert.equal(count,1);
   assert.equal(await helpers.loadComparisonMergeSource(model,touch,invoke),complete);assert.equal(count,2);
   assert.equal(await helpers.loadComparisonMergeSource(model,touch,invoke),complete);assert.equal(count,2);
+});
+
+
+test('conversion descendants qualify as author changes without claiming content authorship; all modes preserve endpoint rows',async()=>{
+  const root='errm_common', file=root+'/i/config.grl';
+  const conversion={...witness('converted'),kind:'folder-submodule-conversion',change:'Added',witness_path:root,before_kind:'submodule',after_kind:'folder',before_revision:'1'.repeat(40)};
+  const direct={key:'a',name:'Andrei',paths:[root],direct_paths:[root,file],evidence:{[root]:[{...conversion,change:'Deleted'}],[file]:[conversion]}};
+  const broad={...direct,paths:[root,file,'farm/merged','dem/old-side'],evidence:{...direct.evidence,
+    'farm/merged':[{...witness('own-merge'),kind:'merge',is_merge:true}],
+    'dem/old-side':[{...witness('own-on-another-branch'),direct:false,kind:'commit'}]}};
+  const leaves=[{...row(root),local:null,remote:{kind:'submodule',relative_path:root},status:'remote-only'},
+    {...row(file),remote:null,status:'local-only'},row('farm/merged'),row('dem/old-side')];
+  const calls=[],cache=createComparisonAuthorCache(async(command)=>{calls.push(command);return command==='comparison_authors'?[direct]:[broad];});
+  const ui=renderer(cache),model=cache.get(scopedComparisonAuthorContext(context,leaves));
+  await cache.load(model);await cache.loadIntroductions(model);
+  cache.select(model,'a','direct');
+  assert.deepEqual(helpers.comparisonViewRows([],leaves,model,{flat:true}).rows,leaves.slice(0,2));
+  assert.equal(helpers.comparisonAuthorContributors(leaves[1],model).length,0,'conversion is not proof of personal content authorship');
+  const proof=helpers.comparisonAuthorEvidence(leaves[1],model);
+  assert.equal(proof[0].item_path,file);assert.equal(proof[0].path,root);
+  const html=ui.h.comparisonEvidenceBodyHtml(leaves[1],model,proof);
+  for(const text of ['Andrei','Submodule replaced with project folder','Added as part of this folder change','2026-10-25','converted','Project folder','errm_common','View change'])assert.ok(html.includes(text),text);
+  assert.match(html,/other authors/);assert.doesNotMatch(html,/No non-merge|unproven|not established/);
+  cache.select(model,'a','introduced');
+  assert.deepEqual(helpers.comparisonViewRows([],leaves,model,{flat:true}).rows,leaves.slice(0,3));
+  assert.deepEqual(helpers.comparisonAuthorEvidence(leaves[3],model),[],'side history alone is not a qualifying merge');
+  const folders=[{...row('farm'),local:{kind:'folder',relative_path:'farm'}}, {...row(root),local:{kind:'folder',relative_path:root}}];
+  assert.deepEqual(helpers.comparisonViewRows(folders,leaves,model).rows,folders);
+  assert.deepEqual(helpers.comparisonViewRows([],leaves,model,{flat:true,folderTerms:[root]}).rows,leaves.slice(0,2));
+  assert.equal(calls.length,2,'no new query per converted file or mode switch');
+});
+
+test('operation descriptions use witness direction, distinguish add/update/remove and never infer a conversion from a path',()=>{
+  for(const [change,before,after,title] of [['Added','absent','submodule','Submodule added'],['Modified','submodule','submodule','Submodule version changed'],['Deleted','submodule','absent','Submodule removed']]) {
+    assert.equal(helpers.comparisonChangeDescription({kind:'submodule-update',change,before_kind:before,after_kind:after}).title,title);
+  }
+  assert.equal(helpers.comparisonChangeDescription({kind:'folder-submodule-conversion',before_kind:'folder',after_kind:'submodule'}).title,'Project folder replaced with submodule');
+  assert.equal(helpers.comparisonChangeDescription({kind:'file-change',change:'Added',witness_path:'errm_common'}).title,'File added');
+  assert.equal(helpers.comparisonChangeDescription({kind:'merge-folder-submodule-conversion',before_kind:'submodule',after_kind:'folder'}).title,'Submodule replaced with project folder through merge');
 });

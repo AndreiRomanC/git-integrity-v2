@@ -514,7 +514,7 @@ fn collect_strict_candidates(repo: &Repository, left: Oid, right: Oid, author: &
                 };
                 let kind = if structural_root.is_some() { "folder-submodule-conversion" } else if pointer { "submodule-update" } else { "file-change" };
                 let side = analysis.exclusive.get(commit).copied().ok_or("Attribution witness is outside the compared history.")?;
-                result.evidence.insert(path, vec![ComparisonTouch { commit: commit.to_string(), date: short_date(analysis.commit(*commit)?.time), parent: parent.map(|p| p.to_string()), change: if structural_root.is_some() { "Folder/submodule conversion" } else { action }.into(), direct: true, kind, context: EvidenceContext::new(repo, side), witness_path: Some(witness_path.clone()) }]);
+                result.evidence.insert(path, vec![ComparisonTouch { commit: commit.to_string(), date: short_date(analysis.commit(*commit)?.time), parent: parent.map(|p| p.to_string()), change: if structural_root.is_some() { "Folder/submodule conversion" } else { action }.into(), direct: true, kind, operation: ComparisonOperation::default(), context: EvidenceContext::new(repo, side), witness_path: Some(witness_path.clone()) }]);
             } else if let Some(reason) = reason {
                 result.ambiguous_paths.insert(path, reason.into());
             } else { result.no_contribution_paths.push(path); }

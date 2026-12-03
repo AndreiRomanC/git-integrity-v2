@@ -74,6 +74,14 @@ Validation: 111 focused frontend tests and 15 native introduction tests passed, 
 
 This audit does not establish authorship for the unavailable company comparison or resolve the previously documented hidden folder→gitlink→absent→folder transition. Git author metadata also cannot prove who originally wrote copied/restored contents. No history mutation or sensitive Git operation was changed; Windows/Excel and release packaging were not run.
 
+## 2026-12-03 — conversion membership and exact Changes + merges union
+
+This supersedes earlier exclusions of structural descendants from Author changes and inclusion of standalone side-history commits in the broad mode. The user confirmed that `errm_common` was a submodule converted to tracked project files by them. Author changes now includes those recorded additions/deletions and submodule reference changes in ordinary endpoint-mainline commits. Content authorship remains separate for All/Shared. Author changes + merges keeps precisely the same mainline events plus the selected author's own merge events; another author's merge does not qualify an ordinary side-branch commit by the selected author. In a child comparison, a standalone parent pointer update does not establish a child file edit; parent merge provenance remains explicit.
+
+Conversion evidence now records before/after kinds and submodule revisions from the source commit's root entries, cached per root. Details show the operation, source path, author, date, commit and View change without changing the full endpoint comparison. List, tree projection and filtered CSV use the same eligibility predicates. CSV includes the evidence date; temporary comparison diagnostics include the actual before/after kinds.
+
+Validation: 158 frontend tests and 91 Rust comparison tests passed. A real Git-object fixture covers 21 conversion descendants, missing child objects, an own merge importing seven files, another author's merge, reversed endpoints and unchanged local files/index. Passing the resulting metadata through the production frontend gives 146 Changes / 153 Changes + merges in both directions. Replaying supplied log evidence gives 147/154 for captures 6/8 and 146/146 for captures 28/29 and 35/37 (formerly 127/154 and 125/146). These are evidence replays, not reruns against the unavailable Windows repository. Chrome and native Mac WebKit checks passed at 1440/980px, including the actual View change action, compact toolbar and selection details bounds. No new history request, network operation or recursive submodule scan was added.
+
 ## Remaining limitations
 
 1. **No automatic recursive submodule attribution.** Parent comparisons treat submodule pointers as atomic items. Open the direct submodule comparison to analyze internal authors. Exact child comparisons opened from a committed parent comparison can carry the immediate parent integration context; arbitrary child comparisons cannot invent that context.

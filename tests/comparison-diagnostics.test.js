@@ -5,9 +5,9 @@ const {createComparisonAuthorCache, comparisonViewRows, comparisonAuthorMatches}
 const path = name => ({relative_path:name, name, status:'modified', local:{relative_path:name,kind:'file'}, remote:{relative_path:name,kind:'file'}});
 const rows = ['dem/own','dem/imported','dem/side','farm/other','dem/sub/file'].map(path);
 const touch = (commit, extra={}) => ({commit, parent:'base', direct:true, kind:'commit', ...extra});
-const author = {key:'email:alice@private.test',name:'Alice', paths:rows.slice(0,3).map(r=>r.relative_path),direct_paths:['dem/own'],
+const author = {key:'email:alice@private.test',name:'Alice', paths:rows.slice(0,3).map(r=>r.relative_path),direct_paths:['dem/own','dem/sub/file'],
   evidence:{'dem/own':[touch('own')], 'dem/side':[touch('side',{direct:false})],
-    'dem/sub/file':[touch('conversion',{kind:'folder-submodule-conversion',witness_path:'dem/sub'})]}};
+    'dem/sub/file':[touch('conversion',{kind:'folder-submodule-conversion',witness_path:'dem/sub',before_kind:'submodule',after_kind:'folder'})]}};
 const integrations = {...author,paths:rows.filter(r=>r.relative_path!=='farm/other').map(r=>r.relative_path),
   evidence:{...author.evidence,'dem/imported':[touch('merge',{kind:'merge',is_merge:true})]}};
 function fixture(mode='direct') {
@@ -30,7 +30,10 @@ test('logs loaded included AND excluded items without opening details; records p
   assert.equal(items[0].author_eligible,true);assert.equal(items[0].displayed,true);
   assert.equal(items[0].selected_author_history.witnesses[0].commit,'own');
   assert.ok(items[2].reasons.includes('merged-side-history-not-mainline'));
-  assert.ok(items[4].reasons.includes('structural-import-not-personal-file-edit'));
+  assert.equal(items[4].author_eligible,true);assert.equal(items[4].displayed,true);
+  assert.ok(items[4].reasons.includes('matches-selected-author-mode'));
+  assert.equal(items[4].selected_author_history.witnesses[0].before_kind,'submodule');
+  assert.equal(items[4].selected_author_history.witnesses[0].after_kind,'folder');
   assert.equal(h.records[0].filters.selected_author.name,'Alice');
   const json=JSON.stringify(h.records);for(const privateValue of ['SECRET BODY','https://token','/private/repo','alice@private.test'])assert.ok(!json.includes(privateValue));
 });

@@ -1,5 +1,7 @@
 # Compare & Sync attribution review — 2026-11-30
 
+The filter contract below incorporates the December 3 conversion correction. Earlier findings describe the November 30 review.
+
 ## Findings and decisions
 
 The previous implementation already compared the selected endpoint trees and used
@@ -20,13 +22,13 @@ surviving line authorship. The removed survival checkbox has not been restored.
 Calling this filter “Strict Authored Changes” would promise more than Git author
 metadata and the existing file-level filter establish.
 
-## Filter contract
+## Filter contract (updated 2026-12-03)
 
 | Choice | Qualifying evidence | What opening a file shows |
 |---|---|---|
 | All differences | Different selected endpoint versions | Complete endpoint diff |
-| Author changes | Selected author's ordinary commits on the endpoint first-parent histories | Complete endpoint diff; View change opens the qualifying commit against its parent |
-| Author changes + merges | Selected author's ordinary commits, including side history, their own merge results against first parent, and supported submodule pointer updates | Complete endpoint diff, with separate reasons for edits, merges and structural updates |
+| Author changes | Selected author's ordinary commits on the endpoint first-parent histories, including submodule changes and conversion descendants | Complete endpoint diff; View change opens the qualifying commit against its parent |
+| Author changes + merges | The same Author changes population plus their own merge results against first parent; standalone ordinary side-history commits do not qualify | Complete endpoint diff, with separate reasons for edits, merges and structural updates |
 | Merges only | Only merge witnesses from the combined mode for the selected recorded author | Complete endpoint diff; ordinary commits and standalone pointer updates do not qualify |
 | Files touched by multiple authors | At least two distinct recorded identities with non-merge touches in relevant history | Complete endpoint diff |
 

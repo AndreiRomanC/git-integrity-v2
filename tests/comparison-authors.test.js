@@ -200,12 +200,12 @@ test('per-file evidence uses selected identity and active mode without including
   const row = {relative_path:'modified',local:{relative_path:'modified'},remote:{relative_path:'modified'}};
   assert.deepEqual(comparisonAuthorEvidence(row,model),[]);
   cache.select(model,authors[0].key);
-  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...direct,path:'modified'},{...imported,path:'modified'}]);
+  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...direct,item_path:'modified',path:'modified'},{...imported,item_path:'modified',path:'modified'}]);
   cache.setDirectOnly(model,true);
   await cache.loadStrict(model);
-  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...direct,path:'modified'}]);
+  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...direct,item_path:'modified',path:'modified'}]);
   cache.select(model,'other');
-  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...imported,path:'modified'}]);
+  assert.deepEqual(comparisonAuthorEvidence(row,model),[{...imported,item_path:'modified',path:'modified'}]);
   cache.setDirectOnly(model,true);
   assert.deepEqual(comparisonAuthorEvidence(row,model),[]);
   cache.select(model,'');

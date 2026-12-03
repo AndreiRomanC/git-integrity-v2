@@ -1,7 +1,7 @@
 {
   "date": "2026-11-28",
   "purpose": "Reversible, conservative visual cleanup of Repository History and Branch Story, requested by the user. Keep existing animations and navigation.",
-  "checkpoint": "/Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-labels-hover-20261202",
+  "checkpoint": "/Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-author-conversions-20261203",
   "base_head": "fff4dec7c4cf9de7b4a32d0a5debc9c8472ca958",
   "baseline_includes_uncommitted_work": true,
   "revert_only": [
@@ -11,7 +11,7 @@
     "tests/branch-story.test.js",
     "tests/ui-workflow-regressions.test.js"
   ],
-  "rollback": "python3 /Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-labels-hover-20261202/restore.py --check (dry run); --apply only on explicit visual rollback request.",
+  "rollback": "python3 /Users/andrei/.codex/visualizations/2026/09/05/01a071e5-f247-7121-859d-74b65911205c/history-before-20261128/with-author-conversions-20261203/restore.py --check (dry run); --apply only on explicit visual rollback request.",
   "guard": "Restore verifies current files match the recorded after hashes before writing anything. If later edits exist, stop and selectively reverse visual-change.patch. Never git reset or restore the entire working tree.",
   "preserved": [
     "Actual parent-based DAG and lane allocation",
@@ -26,7 +26,8 @@
     "2026-11-30 Folder history polish and stable LEFT/RIGHT selection remain after a Branch History visual rollback",
     "2026-11-30 Folder history selection bounds and separators stay aligned after a Branch History visual rollback",
     "2026-12-02 separate temporary comparison diagnostic log remains after a history visual rollback",
-    "2026-12-02 clearer Git status labels, independent staging metadata, history search wording and Restore button wording remain after visual rollback"
+    "2026-12-02 clearer Git status labels, independent staging metadata, history search wording and Restore button wording remain after visual rollback",
+    "2026-12-03 author conversion eligibility, own-merge union and clear operation/date/commit evidence remain after history visual rollback"
   ],
   "deferred": [
     "Ancestry highlighting on hover",

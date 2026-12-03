@@ -17,7 +17,7 @@
     return {commit:text(touch.commit), parent:text(touch.parent), date:text(touch.date), kind:text(touch.kind), change:text(touch.change),
       side:text(touch.side), first_parent:touch.direct ?? null, is_merge:touch.is_merge ?? null,
       witness_path:text(touch.witness_path || touch.path), repository_id:text(touch.repository_id),
-      before_revision:text(touch.before_revision), after_revision:text(touch.after_revision)};
+      before_kind:text(touch.before_kind), after_kind:text(touch.after_kind), before_revision:text(touch.before_revision), after_revision:text(touch.after_revision)};
   }
   function selectedEvidence(row, author) {
     return paths(row).flatMap(path => (author?.evidence?.[path] || []).map(touch => ({...touch, path})));
@@ -114,7 +114,6 @@
           if (scopeRows && eligible !== true && mode !== 'all') {
             if (mode === 'all') reasons.push('no-author-filter');
             else if ((['introduced','merged'].includes(mode) ? attribution.introductions : attribution.history) !== 'loaded') reasons.push('attribution-not-ready');
-            else if (mode === 'direct' && historyTouches.some(t => ['folder-submodule-conversion','unproven-structural-change'].includes(t.kind) && t.witness_path !== t.path)) reasons.push('structural-import-not-personal-file-edit');
             else if (mode === 'direct' && historyTouches.length && !historyTouches.some(t => t.direct === true)) reasons.push('merged-side-history-not-mainline');
             else reasons.push('no-match-in-selected-author-mode');
           }
