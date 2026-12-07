@@ -11,9 +11,9 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261203-author-conversions">
-  <link rel="stylesheet" href="settings.css?v=20261203-author-conversions">
-  <link rel="stylesheet" href="polarion.css?v=20261203-author-conversions">
+  <link rel="stylesheet" href="styles.css?v=20261207-remote-checkout">
+  <link rel="stylesheet" href="settings.css?v=20261207-remote-checkout">
+  <link rel="stylesheet" href="polarion.css?v=20261207-remote-checkout">
 </head>
 <body>
   <div id="startupIntro" class="startup-intro" hidden>
@@ -24,7 +24,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261203-author-conversions"></script>
+  <script src="startup-intro.js?v=20261207-remote-checkout"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -626,7 +626,7 @@
     </div>
   </dialog>
   <dialog id="folderHistoryDialog" class="folder-history-dialog" aria-labelledby="folderHistoryDialogTitle" aria-describedby="folderHistoryDialogScope">
-    <header><div><h2 id="folderHistoryDialogTitle">Folder history</h2><p id="folderHistoryDialogPath"></p></div><button type="button" data-history-close aria-label="Close folder history">×</button></header>
+    <header><div><h2 id="folderHistoryDialogTitle">Folder history</h2><p id="folderHistoryDialogPath"></p></div><button type="button" data-history-close aria-label="Close history">×</button></header>
     <div class="folder-history-controls">
       <p id="folderHistoryDialogScope"></p>
       <div class="folder-history-search"><input data-history-search placeholder="Filter by message, author or SHA" aria-label="Filter folder history" autofocus><button type="button" data-history-refresh>Refresh</button></div>
@@ -647,7 +647,7 @@
         </div>
         <div id="folderRestoreCommitPicker" class="folder-restore-commit-picker" hidden>
           <div class="folder-restore-commit-head"><strong data-restore-history-title>COMMITS TOUCHING THIS FOLDER</strong><button type="button" id="refreshFolderRestoreCommits">Refresh</button></div>
-          <div class="folder-restore-compare-bar"><span data-restore-compare-status role="status">Compare: set a start below, or Ctrl/Cmd-click two commits.</span><button type="button" data-restore-compare-selected disabled>Compare selected</button><button type="button" data-restore-compare-clear hidden>Clear selection</button><small>Opens Compare &amp; Sync at this path. Read-only; nothing is restored.</small></div>
+          <div class="folder-restore-compare-bar"><span data-restore-compare-status role="status">Compare: set a start below, or Ctrl/Cmd-click two commits.</span><button type="button" data-restore-compare-selected disabled>Compare selected</button><button type="button" data-restore-compare-clear hidden>Clear selection</button><small>Compares the selected versions at this path. Read-only; nothing is restored.</small></div>
           <p data-restore-history-help hidden>History follows this exact file path, not earlier names. A commit must contain this path to restore it.</p>
           <div id="folderRestoreCommitList" class="folder-restore-commit-list"></div>
           <div class="folder-restore-history-footer"><span id="folderRestoreHistoryStatus" role="status"></span><button type="button" id="loadOlderFolderRestoreCommits" hidden>Load older</button></div>
@@ -1049,32 +1049,32 @@
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261203-author-conversions"></script>
-  <script src="settings.js?v=20261203-author-conversions"></script>
-  <script src="polarion.js?v=20261203-author-conversions"></script>
-  <script src="console-context.js?v=20261203-author-conversions"></script>
-  <script src="graph-model.js?v=20261203-author-conversions"></script>
-  <script src="submodule-state.js?v=20261203-author-conversions"></script>
-  <script src="submodule-versions.js?v=20261203-author-conversions"></script>
-  <script src="inspect-network.js?v=20261203-author-conversions"></script>
-  <script src="module-inspect.js?v=20261203-author-conversions"></script>
-  <script src="local-diff.js?v=20261203-author-conversions"></script>
-  <script src="local-drive.js?v=20261203-author-conversions"></script>
-  <script src="pr-status.js?v=20261203-author-conversions"></script>
-  <script src="refresh-coordinator.js?v=20261203-author-conversions"></script>
-  <script src="comparison-folder-filter.js?v=20261203-author-conversions"></script>
-  <script src="comparison-diagnostics.js?v=20261203-author-conversions"></script>
-  <script src="comparison-authors.js?v=20261203-author-conversions"></script>
-  <script src="comparison-csv.js?v=20261203-author-conversions"></script>
-  <script src="git-activity.js?v=20261203-author-conversions"></script>
-  <script src="comparison-session.js?v=20261203-author-conversions"></script>
-  <script src="comparison-navigation.js?v=20261203-author-conversions"></script>
-  <script src="panel-resize.js?v=20261203-author-conversions"></script>
-  <script src="submodule-compare-details.js?v=20261203-author-conversions"></script>
-  <script src="branch-reset.js?v=20261203-author-conversions"></script>
-  <script src="merge-preview.js?v=20261203-author-conversions"></script>
-  <script src="navigation-refresh.js?v=20261203-author-conversions"></script>
-  <script src="ipc-diagnostics.js?v=20261203-author-conversions"></script>
-  <script src="app.js?v=20261203-author-conversions"></script>
+  <script src="polarion-connection.js?v=20261207-remote-checkout"></script>
+  <script src="settings.js?v=20261207-remote-checkout"></script>
+  <script src="polarion.js?v=20261207-remote-checkout"></script>
+  <script src="console-context.js?v=20261207-remote-checkout"></script>
+  <script src="graph-model.js?v=20261207-remote-checkout"></script>
+  <script src="submodule-state.js?v=20261207-remote-checkout"></script>
+  <script src="submodule-versions.js?v=20261207-remote-checkout"></script>
+  <script src="inspect-network.js?v=20261207-remote-checkout"></script>
+  <script src="module-inspect.js?v=20261207-remote-checkout"></script>
+  <script src="local-diff.js?v=20261207-remote-checkout"></script>
+  <script src="local-drive.js?v=20261207-remote-checkout"></script>
+  <script src="pr-status.js?v=20261207-remote-checkout"></script>
+  <script src="refresh-coordinator.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-folder-filter.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-diagnostics.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-authors.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-csv.js?v=20261207-remote-checkout"></script>
+  <script src="git-activity.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-session.js?v=20261207-remote-checkout"></script>
+  <script src="comparison-navigation.js?v=20261207-remote-checkout"></script>
+  <script src="panel-resize.js?v=20261207-remote-checkout"></script>
+  <script src="submodule-compare-details.js?v=20261207-remote-checkout"></script>
+  <script src="branch-reset.js?v=20261207-remote-checkout"></script>
+  <script src="merge-preview.js?v=20261207-remote-checkout"></script>
+  <script src="navigation-refresh.js?v=20261207-remote-checkout"></script>
+  <script src="ipc-diagnostics.js?v=20261207-remote-checkout"></script>
+  <script src="app.js?v=20261207-remote-checkout"></script>
 </body>
 </html>

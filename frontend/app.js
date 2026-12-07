@@ -3152,15 +3152,20 @@ async function openSubmoduleRevisionFileCompare(row) {
   } catch (error) { if (stillCurrent() && state.comparingRow === row) { resetCompareDiffNavigation('Comparison could not be loaded.'); refs.localCompare.textContent = String(error); refs.remoteCompare.textContent = ''; } }
 }
 
-async function openGitRevisionFileCompare(row, evidence = null) {
+async function openFileHistoryCompare(repositoryPath, path, leftRef, rightRef) {
+  const row = { name: path.split('/').pop(), relative_path: path, local: { kind: 'file' }, remote: { kind: 'file' } };
+  await openGitRevisionFileCompare(row, null, { repositoryPath, leftRef, rightRef });
+}
+
+async function openGitRevisionFileCompare(row, evidence = null, explicitComparison = null) {
   state.comparingRow = row;
   const stillCurrent = openFileCompareGuard();
   const leftMissing = evidence ? evidence.touch.change === 'Added' : !row.local;
   const rightMissing = evidence ? evidence.touch.change === 'Deleted' : !row.remote;
-  const spec = commanderComparisonSpec();
+  const spec = explicitComparison || commanderComparisonSpec();
   const contextAtStart = state.comparisonContext, session = state.comparisonSession;
-  const leftRef = evidence?.touch.parent || state.branchCompareLeftRevision || spec.leftRef;
-  const rightRef = evidence?.touch.commit || state.branchCompareRightRevision || spec.rightRef;
+  const leftRef = evidence?.touch.parent || explicitComparison?.leftRef || state.branchCompareLeftRevision || spec.leftRef;
+  const rightRef = evidence?.touch.commit || explicitComparison?.rightRef || state.branchCompareRightRevision || spec.rightRef;
   refs.compareTitle.textContent = row.name;
   refs.compareSubtitle.textContent = evidence
     ? `Attribution evidence: parent ${leftRef.slice(0, 8)} → commit ${rightRef.slice(0, 8)} · not the complete comparison · read-only`
@@ -3168,6 +3173,7 @@ async function openGitRevisionFileCompare(row, evidence = null) {
   refs.localCompare.textContent = refs.remoteCompare.textContent = 'Loading…';
   resetCompareDiffNavigation();
   setCompareReadOnly(true, 'Read-only compare between two repository refs. No file, index or checkout is changed.');
+  if (explicitComparison) setCompareHeadLabels(`LEFT · ${leftRef.slice(0, 8)}`, `RIGHT · ${rightRef.slice(0, 8)}`);
   refs.compareDialog.showModal();
   if (!invoke) { renderComparisonContents(leftMissing ? '' : 'left ref preview\n', rightMissing ? '' : 'right ref preview\n'); return; }
   try {
@@ -3183,7 +3189,7 @@ async function openGitRevisionFileCompare(row, evidence = null) {
       rightRef,
     });
     if (!stillCurrent() || state.comparingRow !== row || state.comparisonContext !== contextAtStart || state.comparisonSession !== session) return;
-    renderComparisonContents(comparison.local_content || (leftMissing ? '(file does not exist on start ref)' : ''), comparison.remote_content || (rightMissing ? '(file does not exist on compare ref)' : ''), comparison);
+    renderComparisonContents(comparison.local_content || ((comparison.local_exists === false || leftMissing) ? '(file does not exist on start ref)' : ''), comparison.remote_content || ((comparison.remote_exists === false || rightMissing) ? '(file does not exist on compare ref)' : ''), comparison);
   } catch (error) { if (stillCurrent() && state.comparingRow === row) { resetCompareDiffNavigation('Comparison could not be loaded.'); refs.localCompare.textContent = String(error); refs.remoteCompare.textContent = ''; } }
 }
 
@@ -3914,7 +3920,7 @@ function attachFileListDelegation() {
     const row = event.target.closest('[data-entry]');
     if (!row) return;
     const entry = state.entries.find(item => item.relative_path === row.dataset.entry);
-    if (entry?.kind === 'folder') {
+    if (['folder', 'file', 'deleted'].includes(entry?.kind)) {
       event.preventDefault(); event.stopPropagation();
       openFolderComparisonHistory(entry).catch(handleError);
       return;
@@ -4891,12 +4897,12 @@ function renderEntryDetails(entry) {
     ? '<button data-detail-action="subinit" data-tooltip="Clone/check out this submodule at the commit recorded by the parent project. Equivalent to git submodule update --init for this path.">Initialize submodule</button>'
     : '';
   const editAction = deletedEntry || entry.kind !== 'file' ? '' : '<button data-detail-action="edit">Edit local file</button>';
-  const navigationActions = `${entry.kind === 'submodule' ? '' : '<button data-detail-action="server">Open on server ↗</button>'}${entry.kind === 'submodule' ? '' : '<button data-detail-action="history">View history</button>'}${entry.kind === 'folder' ? '<button data-detail-action="folderhistory" data-tooltip="Commits touching this folder; select two snapshots for a read-only comparison">History &amp; compare…</button>' : ''}${['folder','submodule'].includes(entry.kind) ? '<button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>' : ''}`;
+  const navigationActions = `${entry.kind === 'submodule' ? '' : '<button data-detail-action="server">Open on server ↗</button>'}${entry.kind === 'submodule' ? '' : '<button data-detail-action="history">View history</button>'}${['folder', 'file', 'deleted'].includes(entry.kind) ? '<button data-detail-action="folderhistory" data-tooltip="Commits touching this path; select two versions for a read-only comparison">History &amp; compare…</button>' : ''}${['folder','submodule'].includes(entry.kind) ? '<button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>' : ''}`;
   const folderActions = entry.kind === 'folder'
     ? '<button data-detail-action="restorefolder" class="danger-action-soft" data-tooltip="Restore only this folder from HEAD or a selected commit. Does not move HEAD or switch branch.">↶ Restore folder…</button><button data-detail-action="stashwork" data-tooltip="Stash uncommitted changes in the current repository. This is repository-scoped, not only this folder. If there is nothing local to save, Git Drill Down will refuse and explain why.">Stash repository changes</button>'
     : '';
   const commitAction = entry.status || !entry.tracked ? '<button data-detail-action="commit">Commit this item</button>' : '';
-  const fileRestoreAction = ['file', 'deleted'].includes(entry.kind) && entry.tracked && !submoduleBoundaryFor(entry.relative_path)
+  const fileRestoreAction = ['file', 'deleted'].includes(entry.kind) && entry.tracked
     ? '<button data-detail-action="restorefolder" class="danger-action-soft" data-tooltip="Restore only this file from HEAD or a selected commit. Replaces staged and unstaged edits; branch and HEAD stay unchanged.">↶ Restore file…</button>' : '';
   // Keep the HEAD shortcut only where the source-selection dialog is unavailable.
   const headRestoreAction = fileRestoreAction ? '' : '<button data-detail-action="head" class="danger-action-soft" data-tooltip="Restore from your last local commit (HEAD) — git checkout HEAD -- file. Permanently discards ALL edits; the file on disk becomes identical to what you last committed. Cannot be undone.">↶ Restore from last commit (HEAD)</button>';
@@ -5028,15 +5034,13 @@ async function compareFolderRestoreWithStart(commitId) {
   if (!model || !refs.folderRestoreDialog.open || model.repositoryPath !== state.repository?.path) return;
   const start = model.compareStart?.id;
   if (!start || start === commitId || !model.commits.some(commit => commit.id === commitId)) return;
-  const target = model.entry.relative_path;
-  const path = model.isFile ? target.split('/').slice(0, -1).join('/') : target;
-  const focus = model.isFile ? target : '';
   // The history belongs to the restore repository, never a previously opened
   // submodule graph. Reuse the same read-only comparison as Branch Map.
   invalidateFolderRestorePreview();
   state.folderRestore = null;
   refs.folderRestoreDialog.close();
-  await openRepositoryRevisionCompare(start, commitId, path, focus);
+  if (model.isFile) await openFileHistoryCompare(model.targetRepositoryPath, model.targetPath, start, commitId);
+  else await openRepositoryRevisionCompare(start, commitId, model.entry.relative_path, '');
 }
 
 function renderFolderRestorePreview(preview = state.folderRestore?.preview) {
@@ -5065,7 +5069,7 @@ function renderFolderRestorePreview(preview = state.folderRestore?.preview) {
 
 async function loadFolderRestoreCommits(append = false) {
   const model = state.folderRestore;
-  if (!model || !invoke || model.loadingCommits) return;
+  if (!model || model.repositoryPath !== state.repository?.path || !invoke || model.loadingCommits) return;
   append = append === true;
   if (append && !model.historyHasMore) return;
   const repositoryPath = state.repository.path;
@@ -5078,7 +5082,7 @@ async function loadFolderRestoreCommits(append = false) {
   renderFolderRestoreCommits();
   updateFolderRestoreActionState();
   try {
-    const page = await invoke('restore_path_history', { repositoryPath, relativePath: model.entry.relative_path, headId: append ? model.historyHead : null, offset: append ? model.historyOffset : 0 });
+    const page = await invoke('restore_path_history', { repositoryPath: model.targetRepositoryPath, relativePath: model.targetPath, headId: append ? model.historyHead : null, offset: append ? model.historyOffset : 0 });
     if (!stillCurrent()) return;
     const previous = append ? model.commits : [];
     const knownIds = new Set(previous.map(commit => commit.id));
@@ -5099,10 +5103,15 @@ async function loadFolderRestoreCommits(append = false) {
 }
 
 function openFolderRestoreDialog(entry) {
-  const isFile = ['file', 'deleted'].includes(entry.kind) && entry.tracked && !submoduleBoundaryFor(entry.relative_path);
+  const isFile = ['file', 'deleted'].includes(entry.kind) && entry.tracked;
   if (entry.kind !== 'folder' && !isFile) return;
   invalidateFolderRestorePreview();
-  state.folderRestore = { repositoryPath: state.repository.path, entry, isFile, commits: [], selectedCommit: '', compareStart: null, compareEnd: null, loadingCommits: false, preview: null };
+  // Keep the Explorer owner for stale-response guards; run file operations in
+  // the file's own repository, with a path relative to that repository.
+  const submodulePath = isFile ? submoduleBoundaryFor(entry.relative_path) || '' : '';
+  const targetRepositoryPath = ComparisonNavigation.origin(state.repository, '', submodulePath).repositoryPath;
+  const targetPath = submodulePath ? innerPathForSubmodule(submodulePath, entry.relative_path) : entry.relative_path;
+  state.folderRestore = { repositoryPath: state.repository.path, targetRepositoryPath, targetPath, entry, isFile, commits: [], selectedCommit: '', compareStart: null, compareEnd: null, loadingCommits: false, preview: null };
   const kind = isFile ? 'file' : 'folder';
   refs.folderRestoreDialog.querySelector('[data-restore-title]').textContent = `Restore ${kind}`;
   refs.folderRestoreDialog.querySelector('[data-restore-kind]').textContent = kind.toUpperCase();
@@ -5112,7 +5121,7 @@ function openFolderRestoreDialog(entry) {
   refs.folderRestoreDialog.querySelector('[data-restore-history-help]').hidden = !isFile;
   refs.folderRestorePath.textContent = entry.relative_path;
   refs.folderRestorePath.title = entry.relative_path;
-  refs.folderRestoreSubtitle.textContent = `Restore index + working tree for this ${kind} only. Branch and HEAD stay unchanged.`;
+  refs.folderRestoreSubtitle.textContent = `Restore index + working tree for this ${kind} only${submodulePath ? ` in ${submodulePath}` : ''}. Branch and HEAD stay unchanged.`;
   refs.folderRestoreModeHead.checked = true;
   refs.folderRestoreModeCommit.checked = false;
   refs.folderRestoreCommitPicker.hidden = true;
@@ -5128,7 +5137,7 @@ function openFolderRestoreDialog(entry) {
 
 async function previewFolderRestore() {
   const model = state.folderRestore;
-  if (!model) return;
+  if (!model || model.repositoryPath !== state.repository?.path) return;
   const sourceRevision = folderRestoreSourceRevision();
   if (!sourceRevision) { refs.folderRestoreStatus.textContent = 'Choose a commit first.'; return; }
   invalidateFolderRestorePreview();
@@ -5150,7 +5159,7 @@ async function previewFolderRestore() {
   refs.folderRestoreStatus.textContent = 'Preparing safe preview…';
   status(`Previewing restore for ${model.entry.name}…`, 'busy');
   try {
-    const preview = await invoke('preview_folder_restore', { repositoryPath: state.repository.path, relativePath: model.entry.relative_path, sourceRevision, cleanUntracked: refs.folderRestoreClean.checked, itemKind: model.isFile ? 'file' : 'folder' });
+    const preview = await invoke('preview_folder_restore', { repositoryPath: model.targetRepositoryPath, relativePath: model.targetPath, sourceRevision, cleanUntracked: refs.folderRestoreClean.checked, itemKind: model.isFile ? 'file' : 'folder' });
     if (!stillCurrent()) return;
     model.preview = preview;
     refs.folderRestoreStatus.textContent = 'Preview ready. Review the scope before restoring.';
@@ -5174,7 +5183,7 @@ async function previewFolderRestore() {
 
 async function confirmFolderRestore() {
   const model = state.folderRestore;
-  if (!model) return;
+  if (!model || model.repositoryPath !== state.repository?.path) return;
   const repositoryPath = state.repository.path;
   const finishConfirmButton = beginButtonOperation(refs.confirmFolderRestore, model.preview ? 'Restoring…' : 'Previewing…');
   if (!model.preview) {
@@ -5206,7 +5215,7 @@ async function confirmFolderRestore() {
   refs.folderRestoreStatus.textContent = `Restoring selected ${model.isFile ? 'file' : 'folder'}…`;
   status(`Restoring ${restoredName} from ${sourceLabel}…`, 'busy');
   try {
-    await invoke('restore_folder', { repositoryPath, relativePath: restoredPath, sourceRevision: model.preview.source_id, cleanPaths, itemKind: model.isFile ? 'file' : 'folder', leaveUnstaged, cleanFolder });
+    await invoke('restore_folder', { repositoryPath: model.targetRepositoryPath, relativePath: model.targetPath, sourceRevision: model.preview.source_id, cleanPaths, itemKind: model.isFile ? 'file' : 'folder', leaveUnstaged, cleanFolder });
     refs.folderRestoreDialog.close();
     const reopenPath = state.currentPath;
     directoryCache.clear();
@@ -5215,8 +5224,11 @@ async function confirmFolderRestore() {
     jsPerfLog('restoreFolder refreshStatusAndFolder', performance.now() - refreshStarted);
     const freshEntry = state.entries.find(entry => entry.relative_path === restoredPath);
     if (freshEntry) await selectEntry(restoredPath);
-    const remainingCount = changesForPathScope(restoredPath).length;
-    const message = folderRestoreResultMessage(restoredName, sourceLabel, remainingCount, model.isFile);
+    const insideSubmodule = model.targetRepositoryPath !== model.repositoryPath;
+    const remainingCount = insideSubmodule ? 0 : changesForPathScope(restoredPath).length;
+    // Parent status reports the gitlink, not the child's individual file state.
+    const message = insideSubmodule ? `${restoredName}: restored from ${sourceLabel} in its submodule. The submodule HEAD and parent reference stay unchanged.`
+      : folderRestoreResultMessage(restoredName, sourceLabel, remainingCount, model.isFile);
     status(message, sourceLabel === 'HEAD' && remainingCount ? 'error' : '');
     showOperationToast(`${message}${leaveUnstaged ? '\nThis selection was removed from staging.' : ''}\nNothing was committed or pushed.`, sourceLabel === 'HEAD' && remainingCount ? 'error' : 'success');
   } catch (error) {
@@ -9712,10 +9724,14 @@ async function switchBranch(branch, button = null) {
 async function switchRemoteTrackingBranch(remoteBranch, button = null) {
   const context = activeRepositoryContext();
   if (!invoke || !context.path) return;
+  const generation = repoOpenGeneration;
+  const sameRepository = () => repoOpenGeneration === generation && activeRepositoryContext().path === context.path;
   const localName = remoteBranchShortName(remoteBranch);
   const finishButton = beginButtonOperation(button, 'Switching…');
+  let forcedAttempt = false;
   try {
     await flushPendingTogglesNow({}, 'the Stage operation');
+    if (!sameRepository()) return;
     status(`Creating/switching local branch ${localName} tracking ${remoteBranch}…`, 'busy');
     if (context.isSubmodule) {
       await invoke('switch_submodule_version', {
@@ -9727,13 +9743,36 @@ async function switchRemoteTrackingBranch(remoteBranch, button = null) {
       });
       await openSubmoduleGraph({ relative_path: context.relativePath, name: context.name });
     } else {
-      const result = await invoke('checkout_remote_tracking_branch', { repositoryPath: context.path, remoteBranch });
+      let result;
+      try {
+        result = await invoke('checkout_remote_tracking_branch', { repositoryPath: context.path, remoteBranch });
+      } catch (error) {
+        if (!error?.discard_confirmation || !sameRepository()) throw error;
+        const replacedModules = error.discard_confirmation.replaced_submodule_worktrees || [];
+        const moduleWarning = replacedModules.length
+          ? `\n\n${replacedModules.length} submodule folder(s) may be removed or replaced, including local edits:\n${replacedModules.slice(0, 4).join('\n')}${replacedModules.length > 4 ? '\n…' : ''}` : '';
+        const confirmed = await customConfirm(
+          `Switching to ${localName} in ${context.name} can overwrite local work. The local branch will track ${remoteBranch}.\n\n• Discard staged and unstaged changes in this repository.\n• Overwrite or remove untracked or ignored files/folders blocking checkout.${moduleWarning}\n\nOther untracked files and existing local commits are kept. Submodules are not recursively updated.\n\nNo backup is created. Discarded local work cannot be recovered from the app.`,
+          { title: 'Discard local changes & switch', danger: true, okLabel: 'Discard & switch' }
+        );
+        if (!confirmed) { status('Switch cancelled. No forced checkout was performed.'); return; }
+        if (!sameRepository()) { status('Repository changed. Reopen the branch action; nothing was discarded.', 'error'); return; }
+        forcedAttempt = true;
+        status(`Discarding local changes and switching to ${localName}…`, 'busy');
+        result = await invoke('checkout_remote_tracking_branch', { repositoryPath: context.path, remoteBranch, discardConfirmation: error.discard_confirmation });
+      }
+      if (!sameRepository()) return;
       await loadRepository(context.path, { keepPath: true });
       const verb = result?.created ? 'Created and switched to' : 'Switched to';
       showOperationToast(`${verb} ${result?.branch || localName} tracking ${result?.upstream || remoteBranch}.`, 'success');
     }
   }
-  catch (error) { handleError(error); }
+  catch (error) {
+    if ((forcedAttempt || error?.refresh_required) && sameRepository()) {
+      try { await loadRepository(context.path, { keepPath: true }); } catch (_) { /* keep the original checkout error */ }
+    }
+    handleError(error?.message || error);
+  }
   finally { finishButton(); }
 }
 
@@ -10193,13 +10232,14 @@ async function compareSelectedFolderHistory({ context, path, left, right }) {
   const picker = state.folderHistoryPicker;
   if (!picker || !$('#folderHistoryDialog').open || picker.context !== context || !left || !right || left === right) return;
   if (state.repository?.path !== context.owner || state.repository.current_branch !== picker.branch || state.repository.head_oid !== picker.headOid) {
-    status('Repository or branch changed. Reopen the folder history before comparing.', 'error');
+    status('Repository or branch changed. Reopen the history before comparing.', 'error');
     closeFolderComparisonHistory(); return;
   }
   closeFolderComparisonHistory();
   // Keep the existing comparison workflow and its exact folder/submodule scope.
   // No comparison request has been made while browsing this dialog.
-  await openRepositoryRevisionCompare(left, right, path, '', context);
+  if (picker.isFile) await openFileHistoryCompare(context.repositoryPath, path, left, right);
+  else await openRepositoryRevisionCompare(left, right, path, '', context);
 }
 $('#folderHistoryDialog').querySelectorAll('[data-history-close]').forEach(button => button.addEventListener('click', closeFolderComparisonHistory));
 $('#folderHistoryDialog').addEventListener('cancel', closeFolderComparisonHistory);
@@ -10207,16 +10247,19 @@ $('#folderHistoryDialog').addEventListener('close', () => {
   if (!$('#folderHistoryDialog').open) { state.folderHistoryPicker = null; folderHistoryPicker.deactivate(); }
 });
 async function openFolderComparisonHistory(entry) {
-  if (!state.repository || entry?.kind !== 'folder') return;
+  if (!state.repository || !['folder', 'file', 'deleted'].includes(entry?.kind)) return;
+  const isFile = entry.kind !== 'folder';
   const submodulePath = submoduleBoundaryFor(entry.relative_path) || '';
   const path = submodulePath ? innerPathForSubmodule(submodulePath, entry.relative_path) : entry.relative_path;
   const context = ComparisonNavigation.origin(state.repository, path, submodulePath);
   if (!submodulePath) context.branches = state.branches || [];
-  state.folderHistoryPicker = { context, branch: state.repository.current_branch, headOid: state.repository.head_oid };
+  state.folderHistoryPicker = { context, isFile, branch: state.repository.current_branch, headOid: state.repository.head_oid };
+  $('#folderHistoryDialogTitle').textContent = isFile ? 'File history' : 'Folder history';
+  $('#folderHistoryDialog').querySelector('[data-history-search]').setAttribute('aria-label', isFile ? 'Filter file history' : 'Filter folder history');
   $('#folderHistoryDialogPath').textContent = `${context.name} / ${path || '(root)'}`;
   $('#folderHistoryDialogPath').title = $('#folderHistoryDialogPath').textContent;
-  $('#folderHistoryDialogScope').textContent = `Commits touching this folder in ${submodulePath ? 'the submodule’s current checkout' : state.repository.current_branch || 'the current detached checkout'}, including merged history.`;
-  folderHistoryPicker.activate(context, path);
+  $('#folderHistoryDialogScope').textContent = `Commits touching this ${isFile ? 'file path' : 'folder'} in ${submodulePath ? 'the submodule’s current checkout' : state.repository.current_branch || 'the current detached checkout'}, including merged history.${isFile ? ' Earlier file names are not followed.' : ''}`;
+  folderHistoryPicker.activate(context, path, isFile ? 'file' : 'folder');
   if (!$('#folderHistoryDialog').open) $('#folderHistoryDialog').showModal();
 }
 
@@ -10755,8 +10798,8 @@ refs.folderRestoreCommitList.addEventListener('click', event => {
   if (download) {
     const model = state.folderRestore;
     if (model?.repositoryPath === state.repository?.path && model.commits.some(commit => commit.id === download.dataset.restoreDownload)) {
-      downloadSnapshots(model.entry.name, [{ kind: 'revision', repository_path: model.repositoryPath,
-        revision: download.dataset.restoreDownload, relative_path: model.entry.relative_path }], download);
+      downloadSnapshots(model.entry.name, [{ kind: 'revision', repository_path: model.targetRepositoryPath,
+        revision: download.dataset.restoreDownload, relative_path: model.targetPath }], download);
     }
     return;
   }

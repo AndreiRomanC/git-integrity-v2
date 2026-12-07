@@ -22,7 +22,7 @@ function harness() {
   } });
   const state = { repository: { path: 'repo' }, changes: [], entries: [], currentPath: '' };
   const context = { state, refs, ComparisonNavigation: require('../frontend/comparison-navigation.js'), esc: String, commitSubjectHtml: String, status() {},
-    submoduleBoundaryFor: () => null, directoryCache: new Map(), performance, jsPerfLog() {},
+    submoduleBoundaryFor: () => null, innerPathForSubmodule: (sub, path) => path.slice(sub.length + 1), directoryCache: new Map(), performance, jsPerfLog() {},
     refreshStatusAndFolder: async () => {}, showOperationToast() {},
     beginButtonOperation: () => () => {}, handleError(error) { throw error; },
     invoke: (command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })),
@@ -116,15 +116,15 @@ test('restore keyboard comparison selection is guarded and clears independently'
   assert.equal(h.calls.length, 0);
 });
 
-test('file restore comparison opens the existing comparison at its folder and focuses the file', async () => {
+test('file restore comparison opens only the selected file', async () => {
   const h = harness();
   h.context.openFolderRestoreDialog({ kind: 'file', tracked: true, name: 'file.txt', relative_path: 'src/file.txt' });
   h.state.folderRestore.commits = [{ id: 'old' }, { id: 'new' }];
   h.context.setFolderRestoreCompareStart('old');
   let args;
-  h.context.openRepositoryRevisionCompare = async (...values) => { args = values; };
+  h.context.openFileHistoryCompare = async (...values) => { args = values; };
   await h.context.compareFolderRestoreWithStart('new');
-  assert.deepEqual(args, ['old', 'new', 'src', 'src/file.txt']);
+  assert.deepEqual(args, ['repo', 'src/file.txt', 'old', 'new']);
 });
 
 test('comparison rejects missing commits, identical selection and repository changes', async () => {
@@ -274,7 +274,7 @@ test('optional restore checkbox does not leak into other confirmations', async (
   assert.equal(await second, false);
 });
 
-test('file details offer only the source-selection restore, preserving the submodule fallback', () => {
+test('file details offer one source-selection restore for root and submodule files', () => {
   const details = { innerHTML: '', querySelectorAll: () => [] };
   const context = { refs: { details }, esc: String, submoduleBoundaryFor: () => null,
     entryGitSummary: () => '', formatSize: () => '', formatModified: () => '',
@@ -295,8 +295,12 @@ test('file details offer only the source-selection restore, preserving the submo
     }
     context.submoduleBoundaryFor = () => 'folder';
     context.renderEntryDetails(entry);
-    assert.doesNotMatch(details.innerHTML, /data-detail-action="restorefolder"/);
-    assert.equal((details.innerHTML.match(/data-detail-action="head"/g) || []).length, 1);
+    assert.equal((details.innerHTML.match(/data-detail-action="restorefolder"/g) || []).length, 1);
+    assert.doesNotMatch(details.innerHTML, /data-detail-action="head"/);
+    assert.match(details.innerHTML, /data-detail-action="folderhistory"/);
+    entry.status = '';
+    context.renderEntryDetails(entry);
+    assert.match(details.innerHTML, /data-detail-action="restorefolder"/, 'clean tracked files can restore an older version too');
   }
 });
 
@@ -359,9 +363,44 @@ test('deleted tracked files are eligible, but untracked files and submodules are
     h.context.openFolderRestoreDialog({ ...entry, relative_path: 'other', name: 'other' });
     assert.equal(h.state.folderRestore, model);
   }
+});
+
+test('submodule file history, preview, restore, download and compare all use the child repository', async () => {
+  const h = harness(), downloads = [], comparisons = [], messages = [], refreshed = [];
   h.context.submoduleBoundaryFor = () => 'vendor/dep';
-  h.context.openFolderRestoreDialog({ kind: 'file', tracked: true, relative_path: 'vendor/dep/a.txt', name: 'a.txt' });
-  assert.equal(h.state.folderRestore, model);
+  h.context.downloadSnapshots = (...args) => downloads.push(args);
+  h.context.openFileHistoryCompare = async (...args) => comparisons.push(args);
+  h.context.refreshStatusAndFolder = async (...args) => refreshed.push(args);
+  h.context.status = message => messages.push(message);
+  const entry = { kind: 'file', tracked: true, relative_path: 'vendor/dep/src/a.txt', name: 'a.txt' };
+  h.context.openFolderRestoreDialog(entry);
+  assert.equal(h.state.folderRestore.repositoryPath, 'repo', 'retain Explorer owner for stale-response guards');
+  assert.equal(h.state.folderRestore.targetRepositoryPath, 'repo/vendor/dep');
+  assert.equal(h.state.folderRestore.targetPath, 'src/a.txt');
+  const loading = h.context.loadFolderRestoreCommits();
+  assert.deepEqual({ ...h.calls[0].args }, { repositoryPath: 'repo/vendor/dep', relativePath: 'src/a.txt', headId: null, offset: 0 });
+  h.calls[0].resolve(historyPage([{ id: 'old' }, { id: 'new' }])); await loading;
+  h.refs.folderRestoreModeCommit.checked = true;
+  h.state.folderRestore.selectedCommit = 'old';
+  const button = { dataset: { restoreDownload: 'old' } };
+  h.refs.folderRestoreCommitList.listeners.click({ target: { closest: selector => selector === '[data-restore-download]' ? button : null } });
+  assert.deepEqual({ ...downloads[0][1][0] }, { kind: 'revision', repository_path: 'repo/vendor/dep', revision: 'old', relative_path: 'src/a.txt' });
+  const pending = h.context.previewFolderRestore();
+  assert.deepEqual({ ...h.calls[1].args }, { repositoryPath: 'repo/vendor/dep', relativePath: 'src/a.txt', sourceRevision: 'old', cleanUntracked: false, itemKind: 'file' });
+  h.calls[1].resolve(preview('old')); await pending;
+  h.context.customConfirm = async message => { assert.match(message, /vendor\/dep\/src\/a.txt/); return true; };
+  const restoring = h.context.confirmFolderRestore(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(h.calls[2].args)), { repositoryPath: 'repo/vendor/dep', relativePath: 'src/a.txt', sourceRevision: 'old', cleanPaths: [], itemKind: 'file', leaveUnstaged: false, cleanFolder: false });
+  h.calls[2].resolve(); await restoring;
+  assert.deepEqual(refreshed, [['repo', '']], 'refresh the displayed project after changing a child file');
+  assert.match(messages.at(-1), /restored from old in its submodule/);
+  assert.doesNotMatch(messages.at(-1), /No local changes remain/, 'parent status cannot prove a child file is clean');
+  h.context.openFolderRestoreDialog(entry);
+  h.state.folderRestore.commits = [{ id: 'old' }, { id: 'new' }];
+  h.context.setFolderRestoreCompareStart('old');
+  await h.context.compareFolderRestoreWithStart('new');
+  assert.deepEqual(comparisons, [['repo/vendor/dep', 'src/a.txt', 'old', 'new']]);
+  assert.equal(h.calls.length, 3, 'comparison does not perform another restore or scan');
 });
 
 test('folder restore preview rejects an old response after switching away and back', async () => {
@@ -378,6 +417,18 @@ test('folder restore preview rejects an old response after switching away and ba
   h.calls[0].resolve(preview('HEAD'));
   await old;
   assert.equal(h.state.folderRestore.preview.tracked_changes.length, 1);
+});
+
+test('a stale file dialog cannot start history, preview or restore after the repository changes', async () => {
+  const h = harness();
+  h.context.openFolderRestoreDialog({ kind: 'file', tracked: true, name: 'a.txt', relative_path: 'src/a.txt' });
+  h.state.folderRestore.preview = preview('HEAD');
+  h.state.repository = { path: 'another-repo' };
+  h.context.customConfirm = async () => assert.fail('stale dialogs must not request restore confirmation');
+  await h.context.loadFolderRestoreCommits();
+  await h.context.previewFolderRestore();
+  await h.context.confirmFolderRestore();
+  assert.equal(h.calls.length, 0);
 });
 
 test('folder restore preview ignores responses and errors from a closed dialog', async () => {

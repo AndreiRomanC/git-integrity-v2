@@ -2,13 +2,23 @@
 // filters. Reuse loaded comparison rows; this control does not read repositories.
 function createComparisonFolderFilter(onChange, storage) {
   const key = 'comparisonFolderKeywords';
+  const presetsVersionKey = 'comparisonFolderSuggestionsVersion';
   const normalize = value => String(value || '').trim().replace(/\\/g, '/').toLowerCase().slice(0, 80);
-  let suggestions = ['dem', 'farm', 'diagcom'];
+  let suggestions = ['dem', 'farm', 'diagcom', 'fim'];
   try {
     if (storage === undefined) storage = globalThis.localStorage;
     const saved = JSON.parse(storage?.getItem(key) ?? 'null');
     if (Array.isArray(saved)) suggestions = [...new Set(saved.filter(value => typeof value === 'string').map(normalize).filter(Boolean))];
   } catch (_) { /* Unavailable preferences must not prevent comparing files. */ }
+  try {
+    // Add the new preset once to existing custom lists (for example dem/errm).
+    // Keep an explicitly empty list empty, and respect later deletion of fim.
+    if ((Number(storage?.getItem(presetsVersionKey)) || 0) < 1) {
+      if (suggestions.length && !suggestions.includes('fim')) suggestions.push('fim');
+      storage?.setItem(key, JSON.stringify(suggestions));
+      storage?.setItem(presetsVersionKey, '1');
+    }
+  } catch (_) { /* Optional suggestion migration must not prevent comparing. */ }
   const selected = new Set(), active = new Set();
   let root, chips, picker, input, add, editor, choices;
   const save = () => { try { storage?.setItem(key, JSON.stringify(suggestions)); } catch (_) {} };

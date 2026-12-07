@@ -92,9 +92,19 @@ test('suggestion deletion is persistent, never activates a filter, and deleted d
   let changes=0;
   const mount=()=>{const root=new Element('div'),control=createComparisonFolderFilter(()=>changes++,storage);control.render(root,true);return{root,control};};
   try {
+    saved.set('comparisonFolderKeywords',JSON.stringify(['dem','errm']));
     let {root,control}=mount();
+    for(const term of ['dem','errm','fim'])assert.ok(find(root,`Add folder filter “${term}”`));
+    assert.equal(find(root,'Add folder filter “farm”'),undefined,'upgrading preserves the existing custom vocabulary');
+    assert.deepEqual(control.activeTerms(),[],'adding a suggestion never activates filtering');
+    find(root,'Delete suggestion “fim”').fire('click');
+    ({root,control}=mount());assert.equal(find(root,'Add folder filter “fim”'),undefined,'removed fim must not reappear after restart');
+    assert.deepEqual(JSON.parse(saved.get('comparisonFolderKeywords')),['dem','errm']);
+    saved.clear();saved.set('comparisonFolderKeywords','[]');
+    ({root,control}=mount());assert.equal(find(root,'Add folder filter “fim”'),undefined,'upgrading keeps an explicitly empty vocabulary empty');
+    saved.clear();({root,control}=mount());
     assert.ok(find(root,'Add folder filter “dem”'));
-    for(const term of ['dem','farm','diagcom'])find(root,`Delete suggestion “${term}”`).fire('click');
+    for(const term of ['dem','farm','diagcom','fim'])find(root,`Delete suggestion “${term}”`).fire('click');
     assert.equal(changes,0);assert.deepEqual(control.activeTerms(),[]);
     assert.deepEqual(JSON.parse(saved.get('comparisonFolderKeywords')),[]);
     ({root,control}=mount());assert.equal(find(root,'Add folder filter “dem”'),undefined,'saved empty suggestions must not restore defaults');

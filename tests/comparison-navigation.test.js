@@ -309,10 +309,11 @@ test('history supports keyboard pairs; pagination preserves selection and refres
   assert.match(h.get('selected-note').textContent, /B · 1\/2/);
 });
 
-test('right-click a folder opens its history picker directly, without a menu or details query', async () => {
+test('right-click folders and files opens history directly, preserving the submodule menu', async () => {
   const list = element(), opened = [], menus = [], submodules = [];
   const folder = { kind: 'folder', relative_path: 'folder' }, submodule = { kind: 'submodule', relative_path: 'dep' };
-  const context = { refs: { fileList: list }, state: { repository: { path: '/repo' }, entries: [folder, submodule] },
+  const file = { kind: 'file', relative_path: 'folder/a.txt' }, deleted = { kind: 'deleted', tracked: true, relative_path: 'folder/deleted.txt' };
+  const context = { refs: { fileList: list }, state: { repository: { path: '/repo' }, entries: [folder, submodule, file, deleted] },
     showFloatingMenu: (event, items) => menus.push(items), handleError: assert.fail,
     openFolderComparisonHistory: async entry => opened.push(entry), selectEntry: id => submodules.push(id),
     openSubmoduleMenu: entry => submodules.push(entry),
@@ -323,12 +324,15 @@ test('right-click a folder opens its history picker directly, without a menu or 
   list.handlers.contextmenu(event('folder'));
   assert.equal(menus.length, 0); assert.equal(submodules.length, 0);
   await tick(); assert.deepEqual(opened, [folder]);
+  list.handlers.contextmenu(event(file.relative_path));
+  list.handlers.contextmenu(event(deleted.relative_path));
+  await tick(); assert.deepEqual(opened, [folder, file, deleted]);
   list.handlers.contextmenu(event('dep'));
   assert.deepEqual(submodules, ['dep', submodule]); assert.equal(menus.length, 0);
 });
 
 function pickerHarness(insideSubmodule = false) {
-  const nodes = new Map(), pending = [], comparisons = [];
+  const nodes = new Map(), pending = [], comparisons = [], fileComparisons = [];
   const $ = id => { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); };
   const dialog = $('#folderHistoryDialog');
   dialog.open = false;
@@ -342,6 +346,7 @@ function pickerHarness(insideSubmodule = false) {
     submoduleBoundaryFor: () => insideSubmodule ? 'modules/dep' : null,
     innerPathForSubmodule: (sub, path) => path.slice(sub.length + 1),
     openRepositoryRevisionCompare: async (...args) => { comparisons.push(args); state.view = 'commander'; },
+    openFileHistoryCompare: async (...args) => fileComparisons.push(args),
   };
   vm.createContext(context);
   vm.runInContext(['openFolderComparisonHistory', 'compareSelectedFolderHistory', 'closeFolderComparisonHistory'].map(source).join('\n'), context);
@@ -349,8 +354,8 @@ function pickerHarness(insideSubmodule = false) {
     invoke: (name, args) => new Promise((resolve, reject) => pending.push({ name, args, resolve, reject })),
     onCompare: selection => context.compareSelectedFolderHistory(selection),
   });
-  return { context, state, dialog, pending, comparisons, originalContext, get: id => $(`[data-history-${id}]`),
-    open: path => context.openFolderComparisonHistory({ kind: 'folder', relative_path: path }),
+  return { context, state, dialog, pending, comparisons, fileComparisons, originalContext, get: id => $(`[data-history-${id}]`),
+    open: (path, kind = 'folder') => context.openFolderComparisonHistory({ kind, relative_path: path }),
     click: (id, key = 'ctrlKey') => $('[data-history-rows]').handlers.click(selectHistoryEvent(id, { [key]: true })),
   };
 }
@@ -377,6 +382,57 @@ test('folder picker stays in Explorer until a complete pair is explicitly compar
     assert.equal(h.comparisons[0][4].repositoryPath, inside ? '/repo/modules/dep' : '/repo');
     assert.deepEqual(h.pending.map(p => p.name), ['restore_path_history']);
   }
+});
+
+test('file history selects two exact versions before opening only that file, also inside submodules', async () => {
+  for (const inside of [false, true]) for (const kind of ['file', 'deleted']) {
+    const h = pickerHarness(inside);
+    await h.open(inside ? 'modules/dep/src/a.txt' : 'src/a.txt', kind);
+    assert.match(h.get('rows').innerHTML, /Reading file history/);
+    assert.equal(h.context.$('#folderHistoryDialogTitle').textContent, 'File history');
+    assert.equal(h.state.view, 'explorer');
+    assert.deepEqual(h.pending[0].args, { repositoryPath: inside ? '/repo/modules/dep' : '/repo', relativePath: 'src/a.txt', headId: null, offset: 0 });
+    h.pending[0].resolve(historyPageWith('A', 'B')); await tick();
+    h.click('A'); h.get('compare-selected').handlers.click();
+    assert.equal(h.fileComparisons.length, 0);
+    h.click('B', 'metaKey');
+    assert.equal(h.fileComparisons.length, 0);
+    h.get('compare-selected').handlers.click(); await tick();
+    assert.deepEqual(h.fileComparisons, [[inside ? '/repo/modules/dep' : '/repo', 'src/a.txt', 'A', 'B']]);
+    assert.equal(h.dialog.open, false); assert.equal(h.state.folderHistoryPicker, null);
+    assert.equal(h.state.view, 'explorer'); assert.equal(h.comparisons.length, 0);
+    assert.equal(h.state.comparisonContext, h.originalContext); assert.equal(h.state.commanderPath, 'previous');
+  }
+});
+
+test('file history compare uses explicit commits despite a saved comparison and preserves downloads', async () => {
+  const pending = [], rendered = [], labels = [];
+  const refs = Object.fromEntries(['compareTitle', 'compareSubtitle', 'localCompare', 'remoteCompare'].map(key => [key, element()]));
+  refs.compareDialog = { showModal() {} };
+  const state = { comparisonContext: { saved: true }, comparisonSession: 6, branchCompareLeftRevision: 'stale-left', branchCompareRightRevision: 'stale-right' };
+  let generation = 0;
+  const context = { state, refs, openFileCompareGuard: () => { const mine = ++generation; return () => mine === generation; },
+    commanderComparisonSpec: () => { throw Error('Must not read the previous comparison'); },
+    resetCompareDiffNavigation() {}, setCompareReadOnly: value => assert.equal(value, true),
+    setCompareHeadLabels: (...args) => labels.push(args), renderComparisonContents: (...args) => rendered.push(args),
+    invoke: (name, args) => new Promise(resolve => pending.push({ name, args, resolve })),
+  };
+  vm.createContext(context);
+  vm.runInContext(['openFileHistoryCompare', 'openGitRevisionFileCompare'].map(source).join('\n'), context);
+  const old = context.openFileHistoryCompare('/repo/dep', 'src/a.txt', 'A', 'B');
+  const current = context.openFileHistoryCompare('/repo/dep', 'src/a.txt', 'B', 'A');
+  assert.deepEqual(plain(pending[1].args), { repositoryPath: '/repo/dep', relativePath: 'src/a.txt', leftRef: 'B', rightRef: 'A' });
+  assert.equal(pending[1].name, 'compare_git_revision_file');
+  const result = { local_content: 'contents', remote_content: '', local_exists: true, remote_exists: false, download_sources: [{ revision: 'B', relative_path: 'src/a.txt' }] };
+  pending[1].resolve(result); await current;
+  pending[0].resolve({ local_content: 'stale' }); await old;
+  assert.equal(rendered.length, 1, 'late file results are ignored');
+  assert.deepEqual(rendered[0], ['contents', '(file does not exist on compare ref)', result]);
+  assert.deepEqual(labels.at(-1), ['LEFT · B', 'RIGHT · A']);
+  assert.equal(refs.compareSubtitle.textContent, 'B compared with A · read-only');
+  const empty = context.openFileHistoryCompare('/repo', 'empty.txt', 'A', 'B');
+  pending[2].resolve({ local_content: '', remote_content: '', local_exists: true, remote_exists: true }); await empty;
+  assert.deepEqual(rendered.at(-1).slice(0, 2), ['', ''], 'empty files are not absent');
 });
 
 test('closing or replacing the folder picker ignores late history and never opens Compare', async () => {

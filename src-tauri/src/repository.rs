@@ -11729,6 +11729,54 @@ mod tests {
     }
 
     #[test]
+    fn individual_file_history_and_restore_inside_submodule_preserve_parent_and_siblings() {
+        let (root, parent_path, _, parent_head) = individual_restore_fixture("parent-child-file");
+        let (source, _, old, child_head) = individual_restore_fixture("child-file-source");
+        run_git(&root, &["-c", "protocol.file.allow=always", "submodule", "add", source.to_str().unwrap(), "modules/dep"]);
+        run_git(&root, &["commit", "-am", "Add child"]);
+        let child = root.join("modules/dep");
+        let child_path = child.to_string_lossy().into_owned();
+        fs::write(root.join("outside.txt"), "parent staged\n").unwrap();
+        run_git(&root, &["add", "outside.txt"]);
+        fs::write(root.join("outside.txt"), "parent unstaged\n").unwrap();
+        fs::write(child.join("folder/sibling.txt"), "child staged\n").unwrap();
+        run_git(&child, &["add", "folder/sibling.txt"]);
+        fs::write(child.join("folder/sibling.txt"), "child unstaged\n").unwrap();
+        fs::write(child.join("folder/untracked.txt"), "child untracked\n").unwrap();
+        let parent_index = fs::read(root.join(".git/index")).unwrap();
+        let parent_refs = run_git_capture(&root, &["show-ref"]);
+        let parent_branch = run_git_capture(&root, &["symbolic-ref", "HEAD"]);
+        let sibling_index = run_git_capture(&child, &["rev-parse", ":folder/sibling.txt"]);
+        let child_refs = run_git_capture(&child, &["show-ref"]);
+        let history = path_history_page_inner(child_path.clone(), "folder/file.txt".into(), None, 0).unwrap();
+        assert_eq!(history.commits.iter().map(|commit| commit.id.as_str()).collect::<Vec<_>>(), vec![child_head.as_str(), old.as_str()]);
+        let absent = format!("{old}^");
+        for (left, right, exists) in [(&old, &child_head, (true, true)), (&absent, &old, (false, true)), (&old, &absent, (true, false))] {
+            let comparison = compare_git_tree_file(&child_path, "folder/file.txt", left, right).unwrap();
+            assert_eq!((comparison.local_exists, comparison.remote_exists), exists);
+            assert!(!comparison.download_sources.is_empty());
+        }
+        // The parent repository cannot restore through a gitlink boundary.
+        assert!(path_restore_preview_inner(&parent_path, "modules/dep/folder/file.txt", &parent_head, false, true).is_err());
+        for source in [&old, &child_head] {
+            let preview = path_restore_preview_inner(&child_path, "folder/file.txt", source, false, true).unwrap();
+            path_restore_inner(child_path.clone(), "folder/file.txt".into(), preview.source_id, Vec::new(), true).unwrap();
+            assert_eq!(fs::read_to_string(child.join("folder/file.txt")).unwrap(), if source == &old { "old\n" } else { "new\n" });
+            assert_eq!(run_git_capture(&child, &["rev-parse", "HEAD"]), child_head);
+            assert_eq!(run_git_capture(&child, &["show-ref"]), child_refs);
+            assert_eq!(run_git_capture(&child, &["rev-parse", ":folder/sibling.txt"]), sibling_index);
+            assert_eq!(fs::read_to_string(child.join("folder/sibling.txt")).unwrap(), "child unstaged\n");
+            assert_eq!(fs::read_to_string(child.join("folder/untracked.txt")).unwrap(), "child untracked\n");
+            assert_eq!(fs::read(root.join(".git/index")).unwrap(), parent_index);
+            assert_eq!(run_git_capture(&root, &["show-ref"]), parent_refs);
+            assert_eq!(run_git_capture(&root, &["symbolic-ref", "HEAD"]), parent_branch);
+            assert_eq!(fs::read_to_string(root.join("outside.txt")).unwrap(), "parent unstaged\n");
+        }
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(source).unwrap();
+    }
+
+    #[test]
     fn individual_file_restore_rejects_gitlinks_and_contents_inside_submodules() {
         let (root, path, _, head) = individual_restore_fixture("submodule-boundary");
         run_git(&root, &["update-index", "--add", "--cacheinfo", &format!("160000,{head},dep")]);
@@ -17779,7 +17827,7 @@ mod tests {
 
         // Case 1: no local "feature" branch exists yet — must be created,
         // tracking origin/feature, and checked out attached (not detached).
-        let created = checkout_remote_tracking_branch(repo_path.clone(), "origin/feature".into()).unwrap();
+        let created = tauri::async_runtime::block_on(checkout_remote_tracking_branch(repo_path.clone(), "origin/feature".into(), None)).unwrap();
         assert_eq!(created.branch, "feature");
         assert_eq!(created.upstream, "origin/feature");
         assert_eq!(created.revision, feature_oid);
@@ -17798,7 +17846,7 @@ mod tests {
             .filter_map(|item| item.ok()).find(|(branch, _)| branch.name().unwrap() != Some("feature"))
             .and_then(|(branch, _)| branch.name().unwrap().map(str::to_string)).expect("the clone's default branch");
         run_git(&repository, &["switch", &default_branch]);
-        let reused = checkout_remote_tracking_branch(repo_path.clone(), "origin/feature".into()).unwrap();
+        let reused = tauri::async_runtime::block_on(checkout_remote_tracking_branch(repo_path.clone(), "origin/feature".into(), None)).unwrap();
         assert!(!reused.created, "an existing, already-tracking local branch must be reused, not recreated");
         assert_eq!(Repository::open(&repository).unwrap().head().unwrap().shorthand(), Some("feature"));
 
@@ -17814,8 +17862,8 @@ mod tests {
         run_git(&repository, &["branch", "unlinked", "feature"]);
         let before_head = run_git_capture(&repository, &["symbolic-ref", "--short", "HEAD"]);
         let before_oid = run_git_capture(&repository, &["rev-parse", "unlinked"]);
-        let error = checkout_remote_tracking_branch(repo_path.clone(), "origin/unlinked".into())
-            .expect_err("an existing local branch without an upstream must require an explicit user decision");
+        let error = tauri::async_runtime::block_on(checkout_remote_tracking_branch(repo_path.clone(), "origin/unlinked".into(), None))
+            .expect_err("an existing local branch without an upstream must require an explicit user decision").message;
         assert!(error.contains("unlinked") && error.contains("has no upstream") && error.contains("not changed"), "error should explain the ambiguous local branch without changing it: {error}");
         assert_eq!(run_git_capture(&repository, &["symbolic-ref", "--short", "HEAD"]), before_head, "HEAD must stay on the original branch");
         assert_eq!(run_git_capture(&repository, &["rev-parse", "unlinked"]), before_oid, "the unlinked local branch must not move");
@@ -17832,8 +17880,8 @@ mod tests {
         run_git(&repository, &["branch", "other", "feature"]);
         run_git(&repository, &["branch", "--set-upstream-to=origin/feature", "other"]);
         let before_oid = run_git_capture(&repository, &["rev-parse", "other"]);
-        let error = checkout_remote_tracking_branch(repo_path, "origin/other".into())
-            .expect_err("a local branch with a different, real upstream must never be silently repointed");
+        let error = tauri::async_runtime::block_on(checkout_remote_tracking_branch(repo_path, "origin/other".into(), None))
+            .expect_err("a local branch with a different, real upstream must never be silently repointed").message;
         assert!(error.contains("other") && error.contains("already tracks"), "error should name the conflicting local branch and its real upstream: {error}");
         assert_eq!(run_git_capture(&repository, &["rev-parse", "other"]), before_oid, "the conflicting local branch must not move");
         assert_eq!(Repository::open(&repository).unwrap().find_branch("other", BranchType::Local).unwrap().upstream().unwrap().name().unwrap(), Some("origin/feature"), "the conflicting local branch's upstream must stay exactly as it was");

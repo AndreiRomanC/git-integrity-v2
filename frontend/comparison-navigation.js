@@ -49,12 +49,12 @@
         const position = model.selected.indexOf(c.id);
         // Keep the comparison side in its own slot; selecting never moves the commit metadata.
         return `<div class="folder-history-row ${position >= 0 ? 'compare-selected' : ''}" data-history-row="${escape(c.id)}"><button type="button" class="folder-history-commit" data-history-select="${escape(c.id)}" aria-pressed="${position >= 0}" title="Click to select · Ctrl/Cmd-click a second commit${onContextMenu ? ' · right-click to compare' : ''}"><span class="folder-history-side" ${position < 0 ? 'aria-hidden="true"' : ''}>${position >= 0 ? position === 0 ? 'LEFT' : 'RIGHT' : ''}</span><strong title="${escape(c.subject || 'No message')}">${escape(c.subject || 'No message')}</strong><code class="folder-history-sha" title="${escape(c.id)}">${escape(c.id.slice(0, 8))}</code><time class="folder-history-date">${escape(c.date)}</time><span class="folder-history-author" title="${escape(c.author)}">${escape(c.author)}</span></button>${selectionOnly ? '' : `<button type="button" data-history-pick="${escape(c.id)}" data-side="left" title="Use as left snapshot">Set left</button><button type="button" data-history-pick="${escape(c.id)}" data-side="right" title="Use as right snapshot">Set right</button>`}</div>`;
-      }).join('') || `<p class="empty-state">${model.loading ? 'Reading folder history…' : model.error ? 'Could not read history. Refresh to retry.' : model.more ? 'No matching commits in this page. Load older to continue.' : 'No matching commits in the loaded history.'}</p>`;
+      }).join('') || `<p class="empty-state">${model.loading ? `Reading ${model.itemKind || 'folder'} history…` : model.error ? 'Could not read history. Refresh to retry.' : model.more ? 'No matching commits in this page. Load older to continue.' : 'No matching commits in the loaded history.'}</p>`;
       selectedNote.textContent = model.selected.length ? `${model.selected.map(id => id.slice(0, 8)).join(' → ')} · ${model.selected.length}/2 selected` : `Ctrl/Cmd-click two commits${onContextMenu ? ', then Compare selected or right-click' : ' to compare'}.`;
       compareSelected.disabled = model.loading || model.selected.length !== 2;
       clearSelected.hidden = !selectionOnly && !model.selected.length;
       clearSelected.disabled = !model.selected.length;
-      note.textContent = model.loading ? 'Reading a page of folder history…' : model.error
+      note.textContent = model.loading ? `Reading a page of ${model.itemKind || 'folder'} history…` : model.error
         ? `History unavailable: ${model.error}. Refresh to retry; selected revisions are unchanged.`
         : `${model.commits.length} commits loaded · ${model.offset} repository commits checked · ${model.more ? 'Older history available' : 'End of history'}${model.head ? ` · history rooted at ${model.head.slice(0, 8)}` : ''}`;
       note.title = note.textContent;
@@ -136,9 +136,9 @@
     search.addEventListener('input', render);
     more.addEventListener('click', () => load(true)); refresh.addEventListener('click', () => load());
     return {
-      activate(context, path) {
-        if (model?.context === context && model.path === path) return;
-        model = { context, repositoryPath: context.repositoryPath, path, left: WORKTREE, right: 'HEAD', commits: [], selected: [], offset: 0, head: null, more: false, loading: false, error: '' };
+      activate(context, path, itemKind = 'folder') {
+        if (model?.context === context && model.path === path && model.itemKind === itemKind) return;
+        model = { context, repositoryPath: context.repositoryPath, path, itemKind, left: WORKTREE, right: 'HEAD', commits: [], selected: [], offset: 0, head: null, more: false, loading: false, error: '' };
         search.value = ''; render(); load();
       },
       snapshot() { return model ? {...model, search:search.value, left:left?.value || model.left, right:right?.value || model.right} : null; },
