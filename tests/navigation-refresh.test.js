@@ -67,6 +67,44 @@ test('an external branch change requires explicit recovery, never applies status
   await assert.rejects(p, /changed outside/); assert.equal(h.calls.length, 1);
   assert.equal(h.c.states()[0].phase, 'error'); assert.equal(h.applied.length, 0);
 });
+test('Clean defers root and child verification without I/O, then resumes in the refreshed context', async () => {
+  const h = controller(), end = h.c.beginUpdate('/repo');
+  for (const t of [target, { ...target, repositoryPath: '/repo/modules/a', expectedHead: null }]) {
+    assert.deepEqual(await h.c.ensure(t), { deferred: true });
+    assert.deepEqual(await h.c.ensure(t), { deferred: true });
+  }
+  assert.equal(h.calls.length, 0); assert.equal(h.c.states().length, 2);
+  assert.ok(h.c.states().every(job => job.phase === 'updating'));
+  h.reopen(); end(); end();
+  assert.equal(h.c.states().length, 0); assert.equal(h.c.isUpdating('/repo'), false);
+  const p = h.c.ensure({ ...target, generation: 2, expectedHead: { head_oid: 'after-clean', branch: 'main' } });
+  await tick(); h.calls[0].resolve({ fresh: true, head_oid: 'after-clean', branch: 'main' });
+  assert.deepEqual(await p, { refreshed: false }); assert.ok(!h.events.includes('failed'));
+});
+for (const fails of [false, true]) test(`in-flight probe overlapping our checkout is deferred, even if it ${fails ? 'fails' : 'sees detached HEAD'}`, async () => {
+  const h = controller(), p = h.c.ensure(target); await tick();
+  const end = h.c.beginUpdate('/repo');
+  if (fails) h.calls[0].reject(new Error('index unavailable during update'));
+  else h.calls[0].resolve({ fresh: false, head_oid: 'temporary-checkout', branch: '' });
+  assert.deepEqual(await p, { deferred: true }); assert.equal(h.applied.length, 0);
+  assert.equal(h.c.states()[0].phase, 'updating'); end();
+  const retry = h.c.ensure(target); await tick(); h.calls[1].resolve(snapshot(true)); await retry;
+  assert.equal(h.calls.length, 2); assert.ok(!h.events.includes('failed'));
+});
+test('late status from before our mutation cannot publish after it completes', async () => {
+  const h = controller(), p = h.c.ensure(target); await tick();
+  h.calls[0].resolve(snapshot(false)); await tick();
+  const end = h.c.beginUpdate('/repo'); end();
+  h.calls[1].resolve([{ path: 'pre-clean.c' }]);
+  assert.deepEqual(await p, { obsolete: true }); assert.equal(h.applied.length, 0);
+});
+test('update scopes remain active until the last owner finishes and do not defer other repositories', async () => {
+  const h = controller(), first = h.c.beginUpdate('/repo'), second = h.c.beginUpdate('/repo');
+  first(); first(); assert.equal(h.c.isUpdating('/repo'), true);
+  const p = h.c.ensure({ ...target, owner: '/other', repositoryPath: '/other' });
+  await tick(); h.calls[0].resolve(snapshot(true)); await p;
+  second(); assert.equal(h.c.isUpdating('/repo'), false);
+});
 test('a changed child HEAD forces fresh status even while its previous snapshot is young', async () => {
   const h = controller(), child = { ...target, repositoryPath: '/repo/dep', expectedHead: null };
   const first = h.c.ensure(child); await tick(); h.calls[0].resolve(snapshot(true)); await tick();
@@ -131,6 +169,14 @@ test('navigation errors preserve the old folder frame', async () => {
   const h = viewHarness(), p = h.c.fetchAndRenderDirectory('folder', 1, { force: true, keepVisible: true });
   h.reads[0].reject(new Error('permission')); await p;
   assert.equal(h.state.entries, h.old); assert.equal(h.refs.fileList.innerHTML, 'existing rows');
+});
+test('deferred navigation keeps cached rows or a filesystem listing without a Git directory read', async () => {
+  for (const cached of [true, false]) {
+    const h = viewHarness(cached), p = h.c.loadNavigableDirectory('folder', 1, { force: true });
+    h.verification.resolve({ deferred: true }); await p;
+    assert.equal(h.reads.length, 0);
+    assert.equal(h.state.entries[0].name, cached ? 'old' : 'disk');
+  }
 });
 test('central mutation barrier covers pending or failed navigation verification', () => {
   assert.match(app, /MUTATING_COMMANDS\.has\(command\) && state\.navigationStatusPending/);

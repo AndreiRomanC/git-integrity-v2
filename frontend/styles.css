@@ -1073,6 +1073,15 @@ body:not(.commander-mode) .main-layout.details-empty-state:not(.details-collapse
 .submodule-details .entry-heading .entry-preview { width: 30px; height: 30px; margin: 0; font-size: 17px; grid-row: 1 / 3; }
 .submodule-details .entry-heading h2 { margin: 0; font-size: 14px; }
 .submodule-details .entry-heading .entry-path { grid-column: 2; }
+.submodule-location { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.submodule-location[hidden] { display: none; }
+.submodule-location code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a0b4c5; font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; user-select: text; letter-spacing: 0; }
+.submodule-location .location-copy, .submodule-menu > header .submodule-location .location-copy { flex: 0 0 24px; width: 24px; height: 24px; padding: 4px; margin: 0; border: 0; border-radius: 4px; background: transparent; color: #9cb3c7; }
+.submodule-location .location-copy:hover { background: #25415a; color: #e4f0fa; }
+.submodule-location .location-copy:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.submodule-location .ui-icon { width: 15px; height: 15px; }
+.submodule-menu > header .version-identity { flex: 1; overflow: hidden; margin-right: 10px; }
+.submodule-menu > header .submodule-location { display: flex; letter-spacing: 0; }
 .submodule-version-summary { margin-top: 10px; padding: 8px 9px; border: 1px solid #2d4050; border-radius: 6px; background: #101c26; }
 .submodule-version-summary-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; }
 .submodule-version-summary-head > span { color: #9aafc0; font-size: 10px; }

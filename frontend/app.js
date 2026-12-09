@@ -4076,15 +4076,17 @@ function syncNavigationRefreshNotice() {
   const notice = $('#navigationRefreshNotice');
   if (!notice) return;
   const error = jobs.find(job => job.phase === 'error');
+  const ownUpdate = navigationRefresh.isUpdating(state.repository?.path);
   const updating = jobs.filter(job => job.phase === 'refreshing');
   const elapsed = updating.length ? Math.max(0, Math.floor((Date.now() - Math.min(...updating.map(job => job.refreshStartedAt))) / 1000)) : 0;
   const feedbackDelay = updating.length ? Math.max(0, 350 - (Date.now() - Math.min(...updating.map(job => job.refreshStartedAt)))) : 0;
-  notice.hidden = !error && (!updating.length || feedbackDelay > 0);
+  notice.hidden = !error && !ownUpdate && (!updating.length || feedbackDelay > 0);
   notice.classList.toggle('refresh-failed', !!error);
   notice.title = error
     ? `Git status not verified (${anonymizeForLog(error.target.repositoryPath)}). Previous data remain visible. ${error.error}`
+    : ownUpdate ? 'Repository update in progress. Existing data remain available; status will be verified after the operation finishes.'
     : `Checking local Git status · ${elapsed} s. Previously displayed status is not yet verified; Git changes are unavailable until this finishes.`;
-  notice.querySelector('span').textContent = error ? 'Status not verified' : 'Checking Git status…';
+  notice.querySelector('span').textContent = error ? 'Status not verified' : ownUpdate ? 'Updating repository…' : 'Checking Git status…';
   notice.querySelector('button').hidden = !error;
   const entry = refs.details?.displayedEntry;
   const pending = state.view === 'explorer' && refs.details?.displayedRepositoryPath === state.repository?.path &&
@@ -4097,6 +4099,7 @@ function syncNavigationRefreshNotice() {
 }
 
 function entryDetailsProgressText(entry, now = Date.now()) {
+  if (navigationRefresh.isUpdating(state.repository?.path)) return 'Repository update in progress · details will refresh afterwards';
   if (entry.details_error) return 'Details could not be verified. Select this item again to retry.';
   const elapsed = Math.max(0, Math.floor((now - (entry.details_wait_started ?? now)) / 1000));
   const phase = entry.details_phase === 'waiting_status' ? 'Waiting for repository status verification'
@@ -4140,7 +4143,7 @@ async function loadNavigableDirectory(path, requestId, options) {
   const { result, error } = await verification;
   if (!current()) return;
   if (error) return; // Keep the navigable snapshot and the explicit Retry notice.
-  if (result?.obsolete) return;
+  if (result?.obsolete || result?.deferred) return;
   if (!result?.refreshed && !options.force && directoryCache.has(path)) return;
   await fetchAndRenderDirectory(path, requestId, { ...options, force: true, keepVisible: true, explorerOnly: true });
 }
@@ -4203,7 +4206,7 @@ async function openDirectory(path, options = {}) {
   if (changedContext) { resetFooterForContextChange(); clearDetails('Select a file or folder'); }
   const requestId = ++explorerRequestSeq;
 
-  if (state.statusReady && !options.force && !options.invalidateGit) {
+  if (navigationRefresh.isUpdating(state.repository.path) || (state.statusReady && !options.force && !options.invalidateGit)) {
     const boundary = submoduleBoundaryFor(path);
     state.activeSubmodule = boundary ? { path: boundary, statusReady: true } : null;
     return loadNavigableDirectory(path, requestId, options);
@@ -4305,6 +4308,7 @@ async function openSubmoduleMenu(entry, x, y) {
   refs.submoduleMenu.querySelector('.version-history-picker').hidden = true;
   placeSubmoduleMenu({ ...submoduleMenuSize, left: x, top: y });
   refs.submoduleMenuName.textContent = entry.name; refs.currentSubmoduleVersion.textContent = 'Loading…';
+  GitDrillDownSubmoduleLocation.render($('#submoduleMenuLocation'), GitDrillDownSubmoduleLocation.localPath(submoduleMenuRepositoryPath, entry.relative_path), 'Local path', copyText);
   refs.submoduleVersionSearch.value = '';
   refs.submoduleVersions.innerHTML = '<div class="version-loading"><i class="spinner"></i>Reading branches, tags and commits…</div>';
   if (!invoke) {
@@ -4564,12 +4568,12 @@ async function selectEntry(path, options = {}) {
   if (['deleted', 'deleted-folder', 'deleted-submodule'].includes(state.selectedEntry?.kind)) {
     const deletedEntry = { ...state.selectedEntry, item_count: null, last_commit_id: undefined };
     renderEntryDetails(deletedEntry);
-    if (invoke) (options.navigationVerified ? Promise.resolve() : ensureNavigationStatus(path, { entry: true })).then(() => {
-      if (!stillCurrent()) return null;
+    if (invoke) (options.navigationVerified ? Promise.resolve() : ensureNavigationStatus(path, { entry: true })).then(verification => {
+      if (!stillCurrent() || verification?.deferred || verification?.obsolete) return verification;
       return invoke('entry_last_commit', { repositoryPath, relativePath: path });
     })
       .then(last => {
-        if (!stillCurrent()) return;
+        if (!stillCurrent() || last?.deferred || last?.obsolete) return;
         const section = $('#entryLastCommitSection'); if (!section) return;
         section.innerHTML = renderEntryLastCommitInner({ ...deletedEntry, last_commit_id: last?.id ?? null, last_commit_subject: last?.subject ?? null, last_commit_author: last?.author ?? null, last_commit_date: last?.date ?? null });
       })
@@ -4621,7 +4625,7 @@ async function selectEntry(path, options = {}) {
         const verification = await ensureNavigationStatus(path, { entry: true });
         waitingForStatus = false;
         clearTimeout(inspectionTimer); inspectionTimer = null;
-        if (!stillCurrent() || verification?.obsolete) return;
+        if (!stillCurrent() || verification?.obsolete || verification?.deferred) return;
         if (verification?.refreshed) {
           await fetchAndRenderDirectory(state.currentPath, explorerRequestSeq, { force: true, keepVisible: true, explorerOnly: true });
           return; // The repaint continues the still-selected entry with fresh data.
@@ -4918,7 +4922,7 @@ function renderEntryDetails(entry) {
     ? `${contextActionSectionHtml('Open / inspect', submoduleOpenActions, 'open-section')}${contextActionSectionHtml('History / version', submoduleHistoryActions)}${contextActionSectionHtml('Local work', submoduleWorkActions)}${contextActionSectionHtml('Remote sync', submoduleSyncActions)}${contextActionSectionHtml('Recovery / danger', submoduleDangerActions, 'danger-section')}`
     : `${contextActionSectionHtml('', `${editAction}${navigationActions}${folderActions}${fileRestoreAction}${commitAction}${deletedRestoreAction}${fileGitActions}${deleteAction}`)}`;
   refs.details.innerHTML = `<div class="entry-details ${entry.kind === 'submodule' ? 'submodule-details' : ''}"><div class="entry-heading"><div class="entry-preview ${esc(entry.kind)}">${entry.kind === 'submodule' ? '◇' : entry.kind === 'folder' ? '▰' : '▤'}</div>
-    <h2>${esc(entry.name)}</h2><div class="entry-path">${esc(entry.relative_path)}</div></div>${entry.kind === 'submodule' ? `<div class="submodule-badges"><span class="submodule-badge">◇ Git submodule</span>${submoduleCheckoutBadgeHtml(entry)}</div>` : ''}
+    <h2>${esc(entry.name)}</h2>${entry.kind === 'submodule' ? '<span class="entry-path" data-submodule-location></span>' : `<div class="entry-path">${esc(entry.relative_path)}</div>`}</div>${entry.kind === 'submodule' ? `<div class="submodule-badges"><span class="submodule-badge">◇ Git submodule</span>${submoduleCheckoutBadgeHtml(entry)}</div>` : ''}
     ${pending ? `<div class="entry-details-loading ${entry.details_error ? 'failed' : ''}" role="status">${entry.details_error ? '' : '<i class="spinner"></i> '}<span data-entry-progress>${esc(entryDetailsProgressText(entry))}</span><small>${entry.details_error ? 'Actions remain unavailable.' : entry.details_inspection ? 'Read-only local information. Changes and Git actions remain unverified.' : 'You can keep browsing. Git actions remain unavailable until verification completes.'}</small></div>` : ''}
     ${submoduleVersionSummaryHtml(entry)}
     ${changeBanner}
@@ -4930,6 +4934,7 @@ function renderEntryDetails(entry) {
     ${entry.submodule_unpushed_commits?.length ? `<div class="submodule-push-banner"><i></i><span>${entry.submodule_unpushed_commits.length} commit${entry.submodule_unpushed_commits.length === 1 ? '' : 's'} not yet pushed to its own remote:</span></div><div class="submodule-unpushed-list">${entry.submodule_unpushed_commits.map(commit => `<div class="submodule-unpushed-commit"><strong>${commitSubjectHtml(commit.subject)}</strong><small>${esc(commit.id.slice(0, 8))} · ${esc(commit.author)} · ${esc(commit.date)}</small></div>`).join('')}</div>` : entry.submodule_push_status ? `<div class="submodule-push-banner"><i></i><span>${esc(entry.submodule_push_status)}</span></div>` : ''}</div>` : ''}
     ${entry.kind === 'submodule' ? `<div class="detail-section"><h3>SUBMODULE COMMIT (actual change)</h3><div class="detail-grid"><span>Commit</span><strong>${checkoutPending ? entry.details_inspection ? 'Unavailable locally' : waiting : entry.submodule_commit_id ? `<a href="#" class="commit-server-link" data-commit-id="${esc(entry.submodule_commit_id)}" data-submodule-path="${esc(entry.relative_path)}" title="Open this commit on the submodule's own server">${esc(entry.submodule_commit_id.slice(0, 8))} ↗</a>` : 'No commit'}</strong>${entry.submodule_commit_tags?.length ? `<span>Tags</span><strong class="spec-list">${tagListHtml(entry.submodule_commit_tags)}</strong>` : ''}<span>Message</span><strong>${commitSubjectHtml(entry.submodule_commit_subject || '—')}</strong>${specDetailRows(entry.submodule_commit_subject, ...(entry.submodule_commit_tags || []))}<span>Author</span><strong>${esc(entry.submodule_commit_author || '—')}</strong><span>Date</span><strong>${esc(entry.submodule_commit_date || '—')}</strong></div></div>` : ''}
     <div class="detail-section" id="entryLastCommitSection">${renderEntryLastCommitInner(entry)}</div></div>`;
+  if (entry.kind === 'submodule') GitDrillDownSubmoduleLocation.render(refs.details.querySelector('[data-submodule-location]'), GitDrillDownSubmoduleLocation.localPath(state.repository?.path, entry.relative_path), 'Local path', copyText);
   refs.details.querySelectorAll('[data-detail-action]').forEach(button => {
     if (pending) {
       button.disabled = true; button.title = entry.details_error ? 'Details unavailable — select again to retry' : 'Checking current Git details';
@@ -8140,9 +8145,11 @@ async function openGraphBranchCompare(branchName, rightRef = '') {
 async function refreshAfterGraphCommitAction(repositoryPath) {
   directoryCache.clear();
   if (state.submoduleGraph && state.submoduleGraph.repository.path === repositoryPath) {
-    await openSubmoduleGraph({ relative_path: state.submoduleGraph.relativePath, name: state.submoduleGraph.name });
+    const previous = state.submoduleGraph;
+    await openSubmoduleGraph({ relative_path: previous.relativePath, name: previous.name });
+    return state.submoduleGraph !== previous;
   } else {
-    await loadRepository(repositoryPath, { keepPath: true });
+    return loadRepository(repositoryPath, { keepPath: true });
   }
 }
 
@@ -8178,6 +8185,34 @@ async function checkoutGraphCommit(commitId) {
   } catch (error) { handleError(error); }
 }
 
+async function refreshCleanContext(owner, target) {
+  if (state.repository?.path !== owner) return false;
+  if (state.submoduleGraph?.repository.path === target) return refreshAfterGraphCommitAction(target);
+  // The user may have left the mutated child's graph while Clean was running.
+  // Reload the open project, never switch the application into that child.
+  const graph = state.submoduleGraph;
+  const verified = await loadRepository(owner, { keepPath: true });
+  if (verified && graph && state.submoduleGraph === graph && state.view === 'graph')
+    await openSubmoduleGraph({ relative_path: graph.relativePath, name: graph.name }, { refresh: true });
+  return verified;
+}
+
+async function finishCleanNavigation(endUpdate, owner, verified) {
+  endUpdate();
+  if (state.repository?.path !== owner) return;
+  if (!verified) {
+    // The operation may have changed HEAD even when it failed. Do not trust the
+    // previous snapshot, or describe it as an external checkout. Refresh recovers.
+    state.statusReady = false;
+    return;
+  }
+  if (state.view !== 'explorer') return;
+  await openDirectory(state.currentPath, { preserveSelection: true });
+  const entry = refs.details?.displayedEntry;
+  if (entry?.details_loading && state.selectedEntry?.relative_path === entry.relative_path)
+    await selectEntry(entry.relative_path);
+}
+
 async function restoreExactCheckpointFromGraphCommit(commitId, branch = '') {
   const context = activeRepositoryContext();
   if (!context.path) return;
@@ -8188,13 +8223,21 @@ async function restoreExactCheckpointFromGraphCommit(commitId, branch = '') {
   );
   if (!ok) return;
   if (!invoke) { status(`Preview: restore exact checkpoint ${shortId}`); return; }
+  const owner = state.repository.path, endUpdate = navigationRefresh.beginUpdate(owner);
+  let verified = false;
   try {
     status(`Restoring exact checkpoint ${shortId}; updating submodules can take many minutes on large repositories…`, 'busy');
     await invoke(branch ? 'restore_exact_checkpoint_branch' : 'restore_exact_checkpoint', { repositoryPath: context.path, commitId, ...(branch ? { branch } : {}) });
-    await refreshAfterGraphCommitAction(context.path);
+    verified = await refreshCleanContext(owner, context.path);
     const message = branch ? `Workspace restored to ${shortId} on branch ${branch}.` : `Workspace restored exactly to checkpoint ${shortId} (detached HEAD).`;
-    status(message); showOperationToast(message, 'success');
-  } catch (error) { handleError(error); }
+    if (verified) { status(message); showOperationToast(message, 'success'); }
+    else showCompletedActionRefreshFailure(message, 'Repository status could not be reloaded. Use Refresh repository before making further changes.');
+  } catch (error) {
+    if (state.repository?.path === owner) {
+      try { verified = await refreshCleanContext(owner, context.path); } catch (_) { /* preserve operation error */ }
+    }
+    handleError(error);
+  } finally { await finishCleanNavigation(endUpdate, owner, verified); }
 }
 
 function cleanUpstreamMenuItems(context, branchRefs) {
@@ -8221,19 +8264,22 @@ async function cleanBranchFromUpstream(selection) {
     { title: 'Replace branch from upstream · destructive', danger: true, okLabel: 'Fetch, replace & clean' }
   );
   if (!ok || !stillSelected() || !invoke) return;
+  const owner = state.repository.path, endUpdate = navigationRefresh.beginUpdate(owner);
+  let verified = false;
   try {
     status(`Fetching ${selection.upstream}, then cleaning ${selection.branch}; submodule updates may take many minutes…`, 'busy');
     const result = await invoke('clean_branch_from_upstream', { repositoryPath: selection.path, branch: selection.branch, upstream: selection.upstream, expectedHead: selection.head });
-    if (activeRepositoryContext().path === selection.path) await refreshAfterGraphCommitAction(selection.path);
+    if (state.repository?.path === owner) verified = await refreshCleanContext(owner, selection.path);
     const message = `${result.branch} replaced from ${result.upstream} at ${result.revision.slice(0, 8)}. Still on ${result.branch}; no Push performed.`;
-    status(message); showOperationToast(message, 'success');
+    if (verified) { status(message); showOperationToast(message, 'success'); }
+    else showCompletedActionRefreshFailure(message, 'Repository status could not be reloaded. Use Refresh repository before making further changes.');
   } catch (error) {
     // A failed recursive update can leave a partially restored/detached workspace.
-    if (activeRepositoryContext().path === selection.path) {
-      try { await refreshAfterGraphCommitAction(selection.path); } catch (_) { /* report the original operation error */ }
+    if (state.repository?.path === owner) {
+      try { verified = await refreshCleanContext(owner, selection.path); } catch (_) { /* report the original operation error */ }
     }
     handleError(error);
-  }
+  } finally { await finishCleanNavigation(endUpdate, owner, verified); }
 }
 
 function branchResetSelectionMatches(selection) {

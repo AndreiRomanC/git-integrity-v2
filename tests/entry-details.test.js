@@ -182,8 +182,9 @@ function renderHarness() {
     set innerHTML(html) { this.html = html; buttons = [...html.matchAll(/<button[^>]*data-detail-action="([^"]+)"[^>]*>/g)].map(match => ({
       disabled: /\sdisabled(?:\s|>)/.test(match[0]), dataset: { detailAction: match[1] },
       setAttribute(name, value) { this[name] = value; }, addEventListener(type, fn) { this.click = fn; } })); },
-    querySelectorAll: selector => selector === '[data-detail-action]' ? buttons : [] };
-  const sandbox = { refs: { details }, SubmoduleStateModel: { presentation: () => ({ short: 'Tracked, clean', actionable: false }) },
+    querySelector: () => null, querySelectorAll: selector => selector === '[data-detail-action]' ? buttons : [] };
+  const sandbox = { refs: { details }, state: { repository: {path:'/repo'} },
+    navigationRefresh: {isUpdating: () => false}, GitDrillDownSubmoduleLocation: require('../frontend/submodule-location'), copyText() {}, SubmoduleStateModel: { presentation: () => ({ short: 'Tracked, clean', actionable: false }) },
     esc: value => String(value), entryGitSummary: () => 'Tracked, clean', formatSize: () => '0 B', formatModified: () => 'date',
     submoduleBoundaryFor: () => null, renderPersonalNoteSection: () => '', commitSubjectHtml: value => value,
     syncNavigationRefreshNotice() {}, specDetailRows: () => '', tagListHtml: () => '', untrackedItemLabel: () => 'Untracked', handleDetailAction() { throw new Error('An unverified action must not execute'); } };

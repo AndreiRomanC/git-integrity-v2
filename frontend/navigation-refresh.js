@@ -8,6 +8,25 @@
   'use strict';
   function create({ invoke, current, changed = () => {}, refreshed = () => {}, log = () => {} }) {
     const jobs = new Map();
+    // Clean owns temporary checkouts until its final display refresh, including
+    // recovery after failure. Browsing must not inspect those intermediate HEADs.
+    const updates = new Map(), epochs = new Map();
+    const isUpdating = owner => (updates.get(owner)?.size || 0) > 0;
+    function beginUpdate(owner) {
+      const token = {};
+      if (!updates.has(owner)) updates.set(owner, new Set());
+      updates.get(owner).add(token);
+      epochs.set(owner, (epochs.get(owner) || 0) + 1);
+      changed();
+      return () => {
+        if (!updates.get(owner)?.delete(token)) return;
+        if (isUpdating(owner)) return;
+        updates.delete(owner);
+        for (const [id, job] of jobs) if (job.target.owner === owner && job.phase === 'updating') jobs.delete(id);
+        for (const [id, value] of verifiedHeads) if (value.target.owner === owner) verifiedHeads.delete(id);
+        changed();
+      };
+    }
     // Identity only, not another status cache. An externally checked-out child
     // must not reuse a still-young status snapshot from its previous HEAD.
     const verifiedHeads = new Map();
@@ -23,10 +42,21 @@
       for (const [oldId, value] of verifiedHeads) if (!current(value.target)) verifiedHeads.delete(oldId);
       const job = { target, phase: 'checking', error: '', promise: null, refreshStartedAt: null };
       const started = Date.now();
+      const epoch = epochs.get(target.owner) || 0;
+      const interrupted = () => epoch !== (epochs.get(target.owner) || 0);
+      const deferred = () => {
+        job.phase = 'updating'; changed(); log('deferred_update', target, Date.now() - started);
+        return { deferred: true };
+      };
       jobs.set(id, job);
       job.promise = Promise.resolve().then(async () => {
+        if (!current(target)) return { obsolete: true };
+        if (isUpdating(target.owner)) return deferred();
+        if (interrupted()) return { obsolete: true };
         const before = await invoke('navigation_status', { repositoryPath: target.repositoryPath });
         if (!current(target)) return { obsolete: true };
+        if (isUpdating(target.owner)) return deferred();
+        if (interrupted()) return { obsolete: true };
         if (target.expectedHead && !sameHead(before, target.expectedHead)) {
           throw new Error('The repository branch or HEAD changed outside the app. Use Refresh repository before continuing.');
         }
@@ -41,11 +71,15 @@
           repositoryPath: target.repositoryPath, headOid: before.head_oid, branch: before.branch, forceFresh,
         });
         if (!current(target)) return { obsolete: true };
+        if (isUpdating(target.owner)) return deferred();
+        if (interrupted()) return { obsolete: true };
         await refreshed(target, changes);
         verifiedHeads.set(id, { target, head: before });
         log('completed', target, Date.now() - started);
         return { refreshed: true };
       }).catch(error => {
+        if (current(target) && isUpdating(target.owner)) return deferred();
+        if (interrupted() || !current(target)) return { obsolete: true };
         if (current(target)) {
           job.phase = 'error'; job.error = String(error?.message || error);
           log('failed', target, Date.now() - started);
@@ -56,7 +90,7 @@
         // Do not release its write barrier if status finishes first. Errors
         // from that companion read are reported by the caller, not hidden.
         if (completeWith) await Promise.allSettled([completeWith]);
-        if (job.phase !== 'error' || !current(target)) {
+        if (!['error', 'updating'].includes(job.phase) || !current(target) || (job.phase === 'updating' && !isUpdating(target.owner))) {
           if (jobs.get(id) === job) jobs.delete(id);
         }
         changed();
@@ -65,7 +99,7 @@
       return job.promise;
     }
     return {
-      ensure,
+      ensure, beginUpdate, isUpdating,
       states: () => [...jobs.values()].filter(job => current(job.target)),
       retry: () => { for (const [id, job] of jobs) if (job.phase === 'error') jobs.delete(id); changed(); },
     };

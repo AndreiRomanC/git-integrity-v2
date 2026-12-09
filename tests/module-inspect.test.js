@@ -7,9 +7,9 @@ const vm = require('node:vm');
 const main = { kind: 'branch', name: 'main', revision: 'a'.repeat(40) };
 const release = { kind: 'tag', name: 'release', revision: 'b'.repeat(40) };
 function node() {
-  return { dataset: {}, value: '', parentElement: {}, classList: { toggle() {} }, style: { setProperty() {} },
+  return { dataset: {}, value: '', parentElement: {}, classList: { toggle() {}, add() {} }, style: { setProperty() {} },
     addEventListener(name, callback) { this[name] = callback; }, querySelector() { return null; }, querySelectorAll() { return []; },
-    append() {}, setAttribute() {}, focus() {} };
+    append() {}, replaceChildren() {}, setAttribute() {}, focus() {} };
 }
 function harness() {
   const nodes = new Map();
@@ -18,8 +18,8 @@ function harness() {
   find('.version-history-picker').querySelector = () => find('select');
   const dialog = { ...node(), querySelector: find, querySelectorAll: key => key === '[data-version-filter]' ? tabs : [],
     addEventListener() {}, showModal() { this.open = true; }, close() { this.open = false; } };
-  const ctx = vm.createContext({ document: { createElement: node }, LANE_WIDTH: 30, drawGraphOverlay() {} });
-  for (const file of ['graph-model.js', 'submodule-versions.js', 'inspect-network.js', 'module-inspect.js']) {
+  const ctx = vm.createContext({ document: { createElement: node }, copyText() {}, LANE_WIDTH: 30, drawGraphOverlay() {} });
+  for (const file of ['graph-model.js', 'submodule-versions.js', 'inspect-network.js', 'submodule-location.js', 'module-inspect.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend', file), 'utf8'), ctx);
   }
   const calls = [], used = [], pairs = [], detailCalls = [];

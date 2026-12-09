@@ -9,6 +9,9 @@ const branches = fs.readFileSync(path.join(__dirname, '../src-tauri/src/reposito
 function harness() {
   const confirmations = [], calls = [], messages = [];
   const c = { activeRepositoryContext: () => ({path: '/repo', name: 'repo'}),
+    state: { repository: { path: '/repo' } },
+    navigationRefresh: { beginUpdate: () => () => {}, isUpdating: () => false },
+    refreshCleanContext: async () => true, finishCleanNavigation: async () => {},
     customConfirm: async (...args) => { confirmations.push(args); return true; },
     invoke: async (...args) => { calls.push(args); }, refreshAfterGraphCommitAction: async () => {},
     status() {}, showOperationToast: message => messages.push(message), handleError: error => messages.push(String(error)),

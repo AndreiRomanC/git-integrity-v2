@@ -1,5 +1,5 @@
 // Remote presentation only. The caller owns Browse, comparison and the Add form.
-function createModuleInspector(dialog, { readHistory, readDetails, download, useRevision, compare }) {
+function createModuleInspector(dialog, { readHistory, readDetails, download, useRevision, compare, copyLocation = copyText }) {
   const find = selector => dialog.querySelector(selector);
   const rows = find('.version-list'), search = find('.version-search'), more = find('#inspectMore');
   const graph = find('[data-version-map]'), scope = find('#inspectScope'), status = find('#inspectStatus');
@@ -250,6 +250,7 @@ function createModuleInspector(dialog, { readHistory, readDetails, download, use
     session = { source, anchor: null, tab: 'branch', layout: 'list',
       pages: new Map(), metadata: new Map(), selected: [], visible: [] };
     find('#inspectTitle').textContent = source.repo.full_name;
+    GitDrillDownSubmoduleLocation.render(find('#inspectLocation'), GitDrillDownSubmoduleLocation.remoteUrl(source.repo), 'Repository URL', copyLocation);
     search.value = ''; dialog.showModal(); rows.parentElement.scrollTop = 0; refreshRefs(); search.focus();
   } };
 }

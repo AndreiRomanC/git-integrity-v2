@@ -7,12 +7,15 @@ function harness() {
   const active = {path:'/parent/module', currentBranch:'my-main', headOid:'a'.repeat(40), headDetached:false,
     branches:[{name:'my-main', remote:false, upstream:'company/main'}, {name:'other',remote:false,upstream:'origin/main'}]};
   const calls = [], confirmations = [], refresh = [];
-  const c = {repoOpenGeneration:4, activeRepositoryContext:()=>active, status(){}, showOperationToast(){}, handleError(e){calls.push(['error',String(e)]);},
+  const c = {state: { repository: { path: '/parent' }, statusReady: true, view: 'graph' }, refs: {},
+    navigationRefresh: require('../frontend/navigation-refresh').create({invoke() {throw Error('Unexpected Git read');}, current: () => true}),
+    showCompletedActionRefreshFailure(message, error) { calls.push(['refresh-error',error]); },
+    repoOpenGeneration:4, activeRepositoryContext:()=>active, status(){}, showOperationToast(){}, handleError(e){calls.push(['error',String(e)]);},
     customConfirm:async (...args)=>{confirmations.push(args);return true;},
     invoke:async (cmd,args)=>{calls.push([cmd,args]);return {branch:args.branch,upstream:args.upstream,revision:'b'.repeat(40)};},
-    refreshAfterGraphCommitAction:async path=>refresh.push(path)};
+    refreshCleanContext:async (owner,path)=>{refresh.push(path);return true;}};
   vm.createContext(c);
-  for (const name of ['cleanUpstreamMenuItems','cleanBranchFromUpstream']) vm.runInContext(app.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n}`))[0],c);
+  for (const name of ['finishCleanNavigation','cleanUpstreamMenuItems','cleanBranchFromUpstream','restoreExactCheckpointFromGraphCommit']) vm.runInContext(app.match(new RegExp(`(?:async )?function ${name}\\([^]*?\\n}`))[0],c);
   return {c,active,calls,confirmations,refresh};
 }
 test('red action uses configured upstream, including differently named branch and remote', async () => {
@@ -83,4 +86,51 @@ test('new command is registered and uses the centralized mutation guard', () => 
   assert.match(app.split(']);')[0],/'clean_branch_from_upstream'/);
   const rust=fs.readFileSync(require('node:path').join(__dirname,'../src-tauri/src/lib.rs'),'utf8');
   assert.match(rust,/repository::branches::clean_branch_from_upstream/);
+});
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function gate() { let resolve, reject; const promise = new Promise((a,b) => {resolve=a; reject=b;}); return {promise,resolve,reject}; }
+for (const fails of [false, true]) test(`Clean keeps navigation deferred through ${fails ? 'partial-failure recovery' : 'success refresh'}, then resumes`, async () => {
+  const {c,active} = harness(), write = gate(), reload = gate();
+  const target = {owner:'/parent',repositoryPath:'/parent',generation:4};
+  let resumed = 0, selected = 0;
+  c.invoke = () => write.promise;
+  c.refreshCleanContext = () => reload.promise;
+  c.state.view = 'explorer'; c.state.currentPath = 'modules/a'; c.state.selectedEntry = {relative_path:'modules/a'};
+  c.refs.details = {displayedEntry:{relative_path:'modules/a',details_loading:true}};
+  c.openDirectory = async (path,options) => { assert.equal(c.navigationRefresh.isUpdating('/parent'),false); assert.equal(path,'modules/a'); assert.equal(options.preserveSelection,true); resumed++; };
+  c.selectEntry = async () => selected++;
+  const p = c.cleanUpstreamMenuItems(active,[{kind:'local_branch',name:'my-main'}])[0].run(); await tick();
+  assert.equal(c.navigationRefresh.isUpdating('/parent'),true);
+  assert.deepEqual(await c.navigationRefresh.ensure(target),{deferred:true});
+  // Browsing another folder/graph during Clean must not skip the final refresh.
+  active.path = '/parent';
+  if (fails) write.reject(new Error('submodule update failed'));
+  else write.resolve({branch:'my-main',upstream:'company/main',revision:'abc12345'});
+  await tick(); assert.equal(c.navigationRefresh.isUpdating('/parent'),true);
+  assert.equal(resumed,0); reload.resolve(true); await p;
+  assert.equal(c.navigationRefresh.isUpdating('/parent'),false);
+  assert.equal(c.navigationRefresh.states().length,0); assert.equal(resumed,1); assert.equal(selected,1);
+});
+test('a failed post-Clean reload leaves write status unverified, without claiming external checkout', async () => {
+  const {c,active} = harness();
+  c.refreshCleanContext = async () => false;
+  await c.cleanUpstreamMenuItems(active,[{kind:'local_branch',name:'my-main'}])[0].run();
+  assert.equal(c.state.statusReady,false); assert.equal(c.navigationRefresh.isUpdating('/parent'),false);
+});
+test('clean checkout also refreshes partial failures before releasing navigation', async () => {
+  const {c,active,calls,refresh} = harness();
+  c.invoke = async () => { assert.equal(c.navigationRefresh.isUpdating('/parent'),true); throw Error('checkout interrupted'); };
+  await c.restoreExactCheckpointFromGraphCommit('abc12345', 'local');
+  assert.deepEqual(refresh,[active.path]); assert.match(calls[0][1],/checkout interrupted/);
+  assert.equal(c.navigationRefresh.isUpdating('/parent'),false);
+});
+
+for (const childGraph of [false,true]) test(`post-Clean refresh preserves the parent project when child graph is ${childGraph ? 'still open' : 'closed'}`, async () => {
+  const {c}=harness(), opened=[];
+  c.state.submoduleGraph=childGraph ? {repository:{path:'/parent/module'},relativePath:'module',name:'module'} : null;
+  c.refreshAfterGraphCommitAction=async path=>{opened.push(['graph',path]);return true;};
+  c.loadRepository=async path=>{opened.push(['project',path]);return true;};
+  vm.runInContext(app.match(/async function refreshCleanContext\([^]*?\n}/)[0],c);
+  assert.equal(await c.refreshCleanContext('/parent','/parent/module'),true);
+  assert.deepEqual(opened,childGraph ? [['graph','/parent/module']] : [['project','/parent']]);
 });
