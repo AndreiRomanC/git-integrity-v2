@@ -175,3 +175,7 @@ polarion_read
 polarion_workspace
 inspect_index_lock
 recover_index_lock
+preview_local_deletion
+restore_selected_from_head
+scan_local_cleanup
+trash_local_items

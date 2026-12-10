@@ -31,6 +31,9 @@ pub struct LocalDirectoryDifference {
     left_bytes: u64,
     right_bytes: u64,
     reviewable: bool,
+    left_git_state: Option<String>,
+    right_git_state: Option<String>,
+    candidate_reason: String,
     left_fingerprint: Option<String>,
     right_fingerprint: Option<String>,
 }
@@ -154,6 +157,23 @@ fn path_string(root: &Path, relative: &Path) -> String {
     root.join(relative).to_string_lossy().into_owned()
 }
 
+// When the user explicitly includes nested repositories in a folder comparison,
+// their files must use their own index, never the parent's tracking state.
+fn nested_tracking(root: &Path, items: &ItemMap, enabled: bool) -> BTreeMap<PathBuf, super::review::GitLabels> {
+    if !enabled { return BTreeMap::new(); }
+    items.values().filter_map(|(relative, kind)| {
+        let absolute = root.join(relative);
+        (matches!(kind, ItemKind::Directory) && absolute.join(".git").exists())
+            .then(|| (relative.clone(), super::review::GitLabels::new(&absolute)))
+    }).collect()
+}
+fn tracking_state(root: &Path, relative: &Path, labels: &super::review::GitLabels, nested: &BTreeMap<PathBuf, super::review::GitLabels>) -> String {
+    for parent in relative.parent().into_iter().flat_map(Path::ancestors) {
+        if let Some(owner) = nested.get(parent) { return owner.state(&root.join(relative)); }
+    }
+    labels.state(&root.join(relative))
+}
+
 fn compare_local_directories_inner(left_path: String, right_path: String, ignore_submodules: bool) -> Result<LocalDirectoryComparison, String> {
     let left_root = existing_directory(&left_path)?;
     let right_root = existing_directory(&right_path)?;
@@ -161,6 +181,8 @@ fn compare_local_directories_inner(left_path: String, right_path: String, ignore
     if contains_git_metadata(&left_root) || contains_git_metadata(&right_root) {
         return Err("Git metadata (.git) is protected in Local Drive".into());
     }
+    let left_git = super::review::GitLabels::new(&left_root);
+    let right_git = super::review::GitLabels::new(&right_root);
     let mut left = BTreeMap::new();
     let mut right = BTreeMap::new();
     // A submodule boundary declared by either tree protects the corresponding
@@ -170,6 +192,8 @@ fn compare_local_directories_inner(left_path: String, right_path: String, ignore
     configured_submodules.extend(configured_submodule_keys(&right_root));
     collect_items(&left_root, &left_root, &mut left, ignore_submodules, &configured_submodules)?;
     collect_items(&right_root, &right_root, &mut right, ignore_submodules, &configured_submodules)?;
+    let left_nested = nested_tracking(&left_root, &left, !ignore_submodules);
+    let right_nested = nested_tracking(&right_root, &right, !ignore_submodules);
     let ignored_prefixes = if ignore_submodules {
         left.iter().chain(right.iter()).filter_map(|(key, (_, kind))| matches!(kind, ItemKind::Submodule).then_some(key.clone())).collect::<BTreeSet<_>>()
     } else { BTreeSet::new() };
@@ -255,6 +279,9 @@ fn compare_local_directories_inner(left_path: String, right_path: String, ignore
             right_path: right_record.map(|record| path_string(&right_root, &record.0)),
             item_kind: item_kind.into(), status: status.into(), left_bytes, right_bytes, reviewable,
             left_fingerprint, right_fingerprint,
+            left_git_state: left_record.map(|record| tracking_state(&left_root, &record.0, &left_git, &left_nested)),
+            right_git_state: right_record.map(|record| tracking_state(&right_root, &record.0, &right_git, &right_nested)),
+            candidate_reason: super::review::reason(relative).into(),
         });
     }
     Ok(LocalDirectoryComparison {
@@ -530,4 +557,21 @@ mod tests {
         assert_eq!(result.entries[0].status, "type-conflict");
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn folder_comparison_uses_nested_repository_tracking_when_submodules_are_included() {
+    let root = std::env::temp_dir().join(format!("gdd-nested-tracking-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let left = root.join("left"); let right = root.join("right");
+    fs::create_dir_all(&left).unwrap(); fs::create_dir_all(&right).unwrap();
+    git2::Repository::init(&left).unwrap(); git2::Repository::init(&right).unwrap();
+    let nested = git2::Repository::init(left.join("nested")).unwrap();
+    fs::write(left.join("nested/owned.c"), "nested tracked").unwrap();
+    fs::write(left.join("nested/new.c"), "nested untracked").unwrap();
+    let mut index = nested.index().unwrap(); index.add_path(Path::new("owned.c")).unwrap(); index.write().unwrap();
+    let result = compare_local_directories_inner(left.to_string_lossy().into(), right.to_string_lossy().into(), false).unwrap();
+    assert_eq!(result.entries.iter().find(|e| e.relative_path == "nested/owned.c").unwrap().left_git_state.as_deref(), Some("tracked"));
+    assert_eq!(result.entries.iter().find(|e| e.relative_path == "nested/new.c").unwrap().left_git_state.as_deref(), Some("untracked"));
+    drop(index); drop(nested); fs::remove_dir_all(root).unwrap();
 }

@@ -1994,3 +1994,47 @@ dialog form { padding: 28px; text-align: center; }dialog h2 { margin: 0 0 10px; 
 .git-compare-controls small { font-size: 8px; font-weight: 500; letter-spacing: normal; color: #d5b474; }
 .git-compare-controls .pending-revisions, .submodule-compare-toolbar .pending-revisions { border-color: #a8874d; }
 .git-revision-toolbar input:focus-visible, .revision-input-row .revision-copy:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.change-row-wrap.item-selected { background: #193247; box-shadow: inset 3px 0 #75b0d7; }
+.change-row-wrap:focus-visible { outline: 1px solid #75b0d7; outline-offset: -1px; }
+#workingTreeSelectedCount { color: #b7d4e9; margin-left: 10px; white-space: nowrap; }
+.local-entry-markers { display: flex; gap: 5px; align-items: center; min-height: 0; }
+.local-entry-markers:empty { display: none; }
+.local-git-badge { font: 10px system-ui, sans-serif; font-weight: 500; color: #9db1c3; white-space: nowrap; }
+.local-git-badge.untracked { color: #7ec5b1; }
+.local-git-badge.candidate { color: #d3b77f; }
+.local-git-badge.ignored { color: #9aa4b0; }
+.local-drive-pane [data-drive-selection] { margin-left: 10px; font-size: 10px; color: #a7bfd2; }
+.history-head-badge { display: inline-block; font-size: 10px; font-weight: 650; color: #bfe7f3; margin-right: 5px; }
+.compare-ref-names { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; color: #a8c9dd; font-size: 10px; letter-spacing: 0; text-transform: none; margin-left: 8px; }
+.compare-ref-names[hidden] { display: none; }
+.cleanup-dialog { width: min(940px,calc(100vw - 32px)); max-height: calc(100vh - 40px); padding: 0; color: var(--text); background: #111b24; border: 1px solid #465969; border-radius: 9px; }
+.cleanup-dialog[open] { display: flex; flex-direction: column; }
+.cleanup-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.cleanup-dialog > header div { min-width: 0; }
+.cleanup-dialog h2 { font-size: 18px; margin: 0 0 6px; }
+.cleanup-dialog > header code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9ab0c2; font-size: 11px; }
+.cleanup-dialog > p { padding: 0 20px; font-size: 12px; color: #a8b7c5; }
+.cleanup-list { overflow: auto; min-height: 100px; padding: 0 20px; }
+.cleanup-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #283746; }
+.cleanup-row > span { flex: 1; min-width: 0; }
+.cleanup-row code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.cleanup-row small { display: block; margin-top: 4px; color: #9aabbb; font-size: 11px; }
+.cleanup-dialog > footer { display: flex; align-items: center; gap: 15px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.cleanup-dialog > footer span { flex: 1; color: #9fb3c5; font-size: 11px; }
+.cleanup-dialog button { border: 1px solid #405669; border-radius: 5px; background: #182b3a; color: #cfdfec; padding: 7px 10px; }
+.cleanup-dialog button:disabled { opacity: .45; }
+.cleanup-dialog::backdrop { background: #0008; }
+.cleanup-dialog > header > div { flex: 1; }
+.cleanup-dialog button { width: auto; flex: none; }
+.cleanup-dialog > header > button { width: 30px; height: 30px; padding: 0; border: 0; background: transparent; font-size: 21px; }
+.cleanup-dialog > footer { flex: none; }
+.cleanup-dialog > footer span { min-width: 0; line-height: 1.5; }
+.cleanup-dialog [data-cleanup-more] { display: block; margin: 12px auto; }
+/* Context menus inside native dialogs keep the same compact sizing. */
+dialog .floating-action-menu button { height: auto; margin: 0; border-radius: 0; }
+.change-row-wrap.item-selected:hover { background: #193247; }
+.cleanup-dialog button { margin: 0; }
+.cleanup-dialog > p { padding-top: 10px; padding-bottom: 10px; }
+.git-compare-controls .compare-ref-names, .submodule-compare-toolbar .compare-ref-names { color: #a8c9dd; font-size: 10px; }
+.branch-ref-compare label > span:first-child, .submodule-compare-toolbar label > span:first-child { display: flex; align-items: center; min-width: 0; height: 12px; white-space: nowrap; }
+.branch-ref-compare .compare-ref-names, .submodule-compare-toolbar .compare-ref-names { flex: 1; min-width: 0; line-height: 12px; }

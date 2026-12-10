@@ -31,7 +31,7 @@ function fixture(count = 75) {
   refs.changes.querySelectorAll = selector => selector === '[data-change-path]' ? inputs : selector === '[data-stash-path]' ? buttons : rows;
   const state = { repository: { path: '/fixture', head_detached: false }, currentPath: '', changesScope: 'global',
     changes: Array.from({ length: count }, (_, i) => change(`src/file_${i}.c`)) };
-  const context = { state, refs, $, commitWriteRunning: false, drawerPolarionReferences: null, lastAppliedDefaultCommitMessage: '',
+  const context = { workingTreeSelection: {update() {}}, state, refs, $, commitWriteRunning: false, drawerPolarionReferences: null, lastAppliedDefaultCommitMessage: '',
     knownSubmodulePaths() { metrics.submoduleScans++; return ['modules/a', 'modules/a/nested']; },
     syncDrawerPolarionReferences() { metrics.polarionSyncs++; }, updateChangeBadge() { metrics.badges++; },
     detachedHeadWorkMessage: () => 'Create or switch to a branch',

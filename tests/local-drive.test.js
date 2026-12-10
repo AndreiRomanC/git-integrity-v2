@@ -498,3 +498,24 @@ test('following new Explorer folders keeps the left pane and rejects a late olde
   assert.equal(dom.panes.left.querySelector('[data-drive-path]').textContent,'/workspace');
   assert.deepEqual(calls.map(c=>[c.command,c.args.path]),[['list_local_directory','/repo/older'],['list_local_directory','/repo/latest']]);
 });
+
+test('Folder Compare multiselect preserves right-click group and copies only selected paths', async()=>{
+ const dom=fakeLocalDriveDom(),calls=[],menus=[];let confirmations=0;
+ const entries=['a.bak','b.txt','c.txt'].map(name=>({name,path:'/repo/'+name,kind:'file',size:1,modified:0,git_state:'untracked',candidate_reason:name.endsWith('bak')?'Backup or recovery filename':''}));
+ const workspace=create({root:dom.root,document:{querySelector:()=>null,addEventListener(){}},contextMenu:(_,items)=>menus.push(items),confirm:async()=>{confirmations++;return true;},invoke:async(command,args)=>{
+  calls.push({command,args});if(command==='list_local_directory')return{path:args.path,parent:args.path==='/repo'?'/other':'/',entries:args.path==='/repo'?entries:[]};if(command==='copy_local_item')return{};throw Error(command);
+ }});
+ await workspace.activate('/repo');const buttons=entries.map((_,i)=>({dataset:{driveEntry:String(i)},classList:classList(),setAttribute(){}}));dom.panes.right.entryButtons=buttons;
+ const click=(i,ctrlKey=false,type='click')=>dom.listeners[type]({ctrlKey,preventDefault(){},target:{closest:selector=>selector==='[data-drive-side]'?dom.panes.right:selector==='[data-drive-entry]'?buttons[i]:null}});
+ click(0);click(2,true);click(2,false,'contextmenu');const menu=menus[0];assert.match(menu[0].header,/2 selected/);await menu.find(item=>item.label?.startsWith('Copy')).run();
+ assert.equal(confirmations,1);assert.deepEqual(calls.filter(c=>c.command==='copy_local_item').map(c=>c.args.sourcePath),['/repo/a.bak','/repo/c.txt']);
+ assert.match(dom.panes.right.querySelector('[data-drive-list]').innerHTML,/untracked/);assert.match(dom.panes.right.querySelector('[data-drive-list]').innerHTML,/Backup/);
+});
+test('Folder Compare deletion cancellation does not mutate or rescan',async()=>{
+ const dom=fakeLocalDriveDom(),calls=[];const workspace=create({root:dom.root,document:{querySelector:()=>null,addEventListener(){}},confirm:async()=>false,invoke:async(command,args)=>{
+  calls.push({command,args});if(command==='list_local_directory')return{path:args.path,parent:'/other',entries:args.path==='/repo'?[{name:'a.txt',path:'/repo/a.txt',kind:'file'}]:[]};if(command==='preview_local_deletion')return[{path:'/repo/a.txt',fingerprint:'v1'}];throw Error(command);
+ }});await workspace.activate('/repo');const button={dataset:{driveEntry:'0'},classList:classList(),setAttribute(){}};dom.panes.right.entryButtons=[button];
+ dom.listeners.click({target:{closest:s=>s==='[data-drive-side]'?dom.panes.right:s==='[data-drive-entry]'?button:null}});
+ const shortcut={dataset:{driveShortcut:'trash'}};dom.listeners.click({target:{closest:s=>s==='[data-drive-shortcut]'?shortcut:null}});await new Promise(r=>setImmediate(r));
+ assert.deepEqual(calls.map(c=>c.command),['list_local_directory','list_local_directory','preview_local_deletion']);
+});

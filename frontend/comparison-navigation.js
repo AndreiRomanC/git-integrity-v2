@@ -44,11 +44,11 @@
         root.querySelector('[data-history-options]').innerHTML = '<option value="HEAD">Current committed snapshot</option>' + model.commits.map(c => `<option value="${escape(c.id)}">${escape(c.date)} · ${escape(c.subject)}</option>`).join('');
       }
       const query = search.value.trim().toLowerCase();
-      const visible = model.commits.filter(c => `${c.id} ${c.subject} ${c.author} ${c.date}`.toLowerCase().includes(query));
+      const visible = model.commits.filter(c => `${c.is_head ? 'HEAD ' : ''}${c.id} ${c.subject} ${c.author} ${c.date}`.toLowerCase().includes(query));
       rows.innerHTML = visible.map(c => {
         const position = model.selected.indexOf(c.id);
         // Keep the comparison side in its own slot; selecting never moves the commit metadata.
-        return `<div class="folder-history-row ${position >= 0 ? 'compare-selected' : ''}" data-history-row="${escape(c.id)}"><button type="button" class="folder-history-commit" data-history-select="${escape(c.id)}" aria-pressed="${position >= 0}" title="Click to select · Ctrl/Cmd-click a second commit${onContextMenu ? ' · right-click to compare' : ''}"><span class="folder-history-side" ${position < 0 ? 'aria-hidden="true"' : ''}>${position >= 0 ? position === 0 ? 'LEFT' : 'RIGHT' : ''}</span><strong title="${escape(c.subject || 'No message')}">${escape(c.subject || 'No message')}</strong><code class="folder-history-sha" title="${escape(c.id)}">${escape(c.id.slice(0, 8))}</code><time class="folder-history-date">${escape(c.date)}</time><span class="folder-history-author" title="${escape(c.author)}">${escape(c.author)}</span></button>${selectionOnly ? '' : `<button type="button" data-history-pick="${escape(c.id)}" data-side="left" title="Use as left snapshot">Set left</button><button type="button" data-history-pick="${escape(c.id)}" data-side="right" title="Use as right snapshot">Set right</button>`}</div>`;
+        return `<div class="folder-history-row ${position >= 0 ? 'compare-selected' : ''}" data-history-row="${escape(c.id)}"><button type="button" class="folder-history-commit" data-history-select="${escape(c.id)}" aria-pressed="${position >= 0}" title="Click to select · Ctrl/Cmd-click a second commit${onContextMenu ? ' · right-click to compare' : ''}"><span class="folder-history-side" ${position < 0 ? 'aria-hidden="true"' : ''}>${position >= 0 ? position === 0 ? 'LEFT' : 'RIGHT' : ''}</span><strong title="${escape(c.subject || 'No message')}">${c.is_head ? '<span class="history-head-badge">HEAD</span> ' : ''}${escape(c.subject || 'No message')}</strong><code class="folder-history-sha" title="${escape(c.id)}">${escape(c.id.slice(0, 8))}</code><time class="folder-history-date">${escape(c.date)}</time><span class="folder-history-author" title="${escape(c.author)}">${escape(c.author)}</span></button>${selectionOnly ? '' : `<button type="button" data-history-pick="${escape(c.id)}" data-side="left" title="Use as left snapshot">Set left</button><button type="button" data-history-pick="${escape(c.id)}" data-side="right" title="Use as right snapshot">Set right</button>`}</div>`;
       }).join('') || `<p class="empty-state">${model.loading ? `Reading ${model.itemKind || 'folder'} history…` : model.error ? 'Could not read history. Refresh to retry.' : model.more ? 'No matching commits in this page. Load older to continue.' : 'No matching commits in the loaded history.'}</p>`;
       selectedNote.textContent = model.selected.length ? `${model.selected.map(id => id.slice(0, 8)).join(' → ')} · ${model.selected.length}/2 selected` : `Ctrl/Cmd-click two commits${onContextMenu ? ', then Compare selected or right-click' : ' to compare'}.`;
       compareSelected.disabled = model.loading || model.selected.length !== 2;
@@ -56,9 +56,9 @@
       clearSelected.disabled = !model.selected.length;
       note.textContent = model.loading ? `Reading a page of ${model.itemKind || 'folder'} history…` : model.error
         ? `History unavailable: ${model.error}. Refresh to retry; selected revisions are unchanged.`
-        : `${model.commits.length} commits loaded · ${model.offset} repository commits checked · ${model.more ? 'Older history available' : 'End of history'}${model.head ? ` · history rooted at ${model.head.slice(0, 8)}` : ''}`;
+        : `${model.commits.filter(c => !c.synthetic_head).length} commits loaded · ${model.offset} repository commits checked · ${model.more ? 'Older history available' : 'End of history'}${model.head ? ` · history rooted at ${model.head.slice(0, 8)}` : ''}`;
       note.title = note.textContent;
-      if (selectionOnly && !model.loading && !model.error) note.textContent = `${model.commits.length} commits · ${model.more ? 'Older history available' : 'End of history'}${model.head ? ` · History at ${model.head.slice(0, 8)}` : ''}`;
+      if (selectionOnly && !model.loading && !model.error) note.textContent = `${model.commits.filter(c => !c.synthetic_head).length} commits · ${model.more ? 'Older history available' : 'End of history'}${model.head ? ` · History at ${model.head.slice(0, 8)}` : ''}`;
       more.hidden = !model.more; more.disabled = refresh.disabled = !!model.loading;
     }
     async function load(append = false) {
@@ -69,7 +69,10 @@
         if (!invoke) throw new Error('History is available in the desktop application.');
         const page = await invoke('restore_path_history', { repositoryPath: mine.repositoryPath, relativePath: mine.path, headId: append ? mine.head : null, offset: append ? mine.offset : 0 });
         if (model !== mine) return;
-        mine.commits = append ? [...mine.commits, ...page.commits] : page.commits;
+        const history = append ? [...mine.commits.filter(c => !c.synthetic_head), ...page.commits] : page.commits;
+        // HEAD is a snapshot of this path even when its last touching commit is older.
+        const head = history.find(c => c.id === page.head_id);
+        mine.commits = page.head_id ? [{ ...(head || {id:page.head_id,subject:'Current committed version',author:'',date:'',synthetic_head:true}), is_head:true }, ...history.filter(c => c.id !== page.head_id)] : history;
         mine.selected = mine.selected.filter(id => mine.commits.some(c => c.id === id));
         mine.head = page.head_id; mine.offset = page.next_offset; mine.more = page.has_more;
       } catch (error) { if (model === mine) mine.error = String(error); }

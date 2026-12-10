@@ -25,6 +25,7 @@ mod process_control;
 mod check_links;
 pub mod index_lock;
 pub mod settings;
+pub mod working_tree_selection;
 #[cfg(test)]
 use stash::{abort_stash_conflict, drop_stash, list_stashes, list_submodule_stashes, pop_stash, restore_stash_paths, stash_changes, stash_entry_files, stash_file};
 #[cfg(test)]

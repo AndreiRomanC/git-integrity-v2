@@ -57,9 +57,10 @@
     const maxAlignedEditorRows = 12_000;
     const maxDiffPreviewRows = 5_000;
     const folderRowPageSize = 1_000;
+    const selections = global.ItemSelection || (typeof require === 'function' ? require('./item-selection.js') : null);
     const sides = {
-      left: { path: '', parent: null, entries: [], selectedPath: '', loading: false, generation: 0 },
-      right: { path: '', parent: null, entries: [], selectedPath: '', loading: false, generation: 0 },
+      left: { path: '', parent: null, entries: [], selectedPath: '', selection:selections.create(), loading: false, generation: 0 },
+      right: { path: '', parent: null, entries: [], selectedPath: '', selection:selections.create(), loading: false, generation: 0 },
     };
     const editor = {
       dialog: documentRef?.querySelector('#localDriveEditorDialog'),
@@ -136,6 +137,8 @@
       leftRoot: '', rightRoot: '', entries: [], selectedPath: '', loading: false, mode: 'compare', visibleLimit: folderRowPageSize,
       generation: 0, previewGeneration: 0, resolved: new Set(), skipped: new Set(),
     };
+    const folderSelection=selections.create();
+    const cleanup=global.LocalCleanup?.create({invoke,confirm:ask,notify,document:documentRef,onMutation:async paths=>{options.onMutation?.(paths);await Promise.all(['left','right'].filter(side=>sides[side].path).map(side=>load(side,sides[side].path,{preserveRows:true})));}});
     let active = false;
     let initializedRepository = '';
     let activeSide = 'right';
@@ -144,11 +147,14 @@
     let lastFolderMergeClick = { path: '', time: 0 };
 
     function paneFor(side) { return root?.querySelector(`[data-drive-side="${side}"]`); }
-    function selectedEntry(side = activeSide) { return sides[side].entries.find(entry => entry.path === sides[side].selectedPath) || null; }
+    function selectedEntries(side=activeSide) { return sides[side].entries.filter(entry=>sides[side].selection.has(entry.path)); }
+    function visiblePaths(side) { const query=filter.trim().toLowerCase();return sides[side].entries.filter(entry=>!query||entry.name.toLowerCase().includes(query)).map(entry=>entry.path); }
+    function selectedEntry(side = activeSide) { return sides[side].entries.find(entry => entry.path === sides[side].selectedPath && sides[side].selection.has(entry.path)) || selectedEntries(side)[0] || null; }
     function otherSide(side = activeSide) { return side === 'left' ? 'right' : 'left'; }
     function icon(entry) { return entry.kind === 'folder' ? '▰' : entry.kind === 'symlink' ? '↗' : '▤'; }
 
     function comparisonPair() {
+      if (selectedEntries('left').length > 1 || selectedEntries('right').length > 1) return null;
       const left = selectedEntry('left');
       const right = selectedEntry('right');
       if (left?.kind === 'file' && right?.kind === 'file') return { left, right };
@@ -171,9 +177,10 @@
         // every action still repeats the same guard before touching disk.
         if (button) button.setAttribute('aria-disabled', String(operationBusy || unavailable));
       };
-      setAvailability('compare', !comparisonPair() || sides.left.loading || sides.right.loading || !diffEngine);
-      setAvailability('view', selected?.kind !== 'file');
-      setAvailability('edit', selected?.kind !== 'file');
+      setAvailability('compare', selectedEntries('left').length > 1 || selectedEntries('right').length > 1 || !comparisonPair() || sides.left.loading || sides.right.loading || !diffEngine);
+      const multiple=selectedEntries().length>1;
+      setAvailability('view', multiple || selected?.kind !== 'file');
+      setAvailability('edit', multiple || selected?.kind !== 'file');
       setAvailability('copy', !selected || selected.kind === 'symlink' || !destination.path || sides.left.loading || sides.right.loading);
       setAvailability('move', !selected || !destination.path || sides.left.loading || sides.right.loading);
       setAvailability('mkdir', !sides[activeSide].path || sides[activeSide].loading);
@@ -191,8 +198,10 @@
       const pane = paneFor(side);
       pane?.querySelectorAll('[data-drive-entry]').forEach(button => {
         const entry = sides[side].entries[Number(button.dataset.driveEntry)];
-        button.classList.toggle('selected', entry?.path === sides[side].selectedPath);
+        button.classList.toggle('selected', sides[side].selection.has(entry?.path));
+        button.setAttribute?.('aria-selected',String(sides[side].selection.has(entry?.path)));
       });
+      const count=pane?.querySelector('[data-drive-selection]'); if(count)count.textContent=selectedEntries(side).length?`${selectedEntries(side).length} selected`:'';
       renderCommandState();
     }
 
@@ -215,13 +224,15 @@
       }
       const query = filter.trim().toLowerCase();
       const entries = model.entries.filter(entry => !query || entry.name.toLowerCase().includes(query));
+      model.selection.sync(model.path,entries.map(entry=>entry.path));
       const parent = model.parent ? '<button type="button" class="local-drive-entry parent-entry" data-drive-up="1" title="Parent folder"><span class="entry-icon">↰</span><span class="local-drive-entry-copy"><strong>..</strong></span><span class="local-drive-entry-kind">parent</span><span></span></button>' : '';
       const rows = entries.map(entry => {
         const index = model.entries.indexOf(entry);
         const detail = entry.kind === 'file' ? formatBytes(entry.size) : entry.kind;
-        return `<button type="button" class="local-drive-entry ${entry.path === model.selectedPath ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}"><span class="entry-icon ${escapeHtml(entry.kind)}">${icon(entry)}</span><span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
+        return `<button type="button" class="local-drive-entry ${model.selection.has(entry.path) ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}"><span class="entry-icon ${escapeHtml(entry.kind)}">${icon(entry)}</span><span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong><small class="local-entry-markers">${entry.git_state && !['tracked','not-repository'].includes(entry.git_state) ? `<b class="local-git-badge ${escapeHtml(entry.git_state)}" title="Git tracking state; independent of the folder comparison">${escapeHtml(entry.git_state)}</b>` : ''}${entry.candidate_reason ? `<b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.startsWith('Backup') ? 'Backup' : 'Possibly generated'}</b>` : ''}</small></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
       }).join('');
       list.innerHTML = parent + rows || '<div class="local-drive-empty">This folder is empty.</div>';
+      renderSelection(side);
     }
 
     function render() {
@@ -237,7 +248,7 @@
       const generation = ++model.generation;
       model.loading = true;
       if (!preserveRows) {
-        model.selectedPath = '';
+        model.selectedPath = ''; model.selection.clear();
         renderSide(side);
       }
       renderCommandState();
@@ -300,72 +311,43 @@
       finally { operationBusy = false; renderCommandState(); }
     }
 
-    async function copySelected() {
-      const sourceSide = activeSide;
-      const destinationSide = otherSide(sourceSide);
-      const source = selectedEntry(sourceSide);
-      const destination = sides[destinationSide];
-      if (!source || source.kind === 'symlink' || !destination.path || operationBusy || sides.left.loading || sides.right.loading) return;
-      operationBusy = true; renderCommandState();
-      if (!await ask(`From: ${source.path}\n\nTo: ${destination.path}\n\nExisting items are never overwritten.`, { title: 'Copy to the other pane', okLabel: 'Copy' })) { operationBusy = false; renderCommandState(); return; }
+    async function transferSelected(kind) {
+      const sourceSide=activeSide,destinationSide=otherSide(sourceSide),sources=selectedEntries(sourceSide);
+      const sourceRoot=sides[sourceSide].path,destination=sides[destinationSide].path;
+      if(!sources.length||!destination||operationBusy||sides.left.loading||sides.right.loading)return;
+      operationBusy=true;renderCommandState();let completed=0,attempted=false;
       try {
-        const result = await invoke('copy_local_item', { sourcePath: source.path, destinationDirectory: destination.path });
-        notify(`Copied ${result.files} file${result.files === 1 ? '' : 's'} (${formatBytes(result.bytes)})`);
-        await load(destinationSide, destination.path, { preserveRows: true });
-        options.onMutation?.([result.destination]);
-      } catch (error) {
-        await Promise.all([
-          load(sourceSide, sides[sourceSide].path, { preserveRows: true }),
-          load(destinationSide, destination.path, { preserveRows: true }),
-        ]);
-        notify(String(error), 'error');
+        if(!await ask(`${sources.map(s=>s.path).slice(0,12).join('\n')}${sources.length>12?'\n…':''}\n\nTo: ${destination}\n\n${kind==='copy'?'Copy':'Move'} ${sources.length} selected items. Existing items are never overwritten.`,{title:kind==='copy'?'Copy selection':'Move selection',okLabel:kind==='copy'?'Copy':'Move'}))return;
+        if(sides[sourceSide].path!==sourceRoot||sides[destinationSide].path!==destination)throw Error('Folder changed; select the items again.');
+        for(const source of sources) { attempted=true; await invoke(kind==='copy'?'copy_local_item':'move_local_item',{sourcePath:source.path,destinationDirectory:destination});completed++; }
+        notify(`${completed} selected items ${kind==='copy'?'copied':'moved'}.`);
+      } catch(error) {notify(`${completed} completed; stopped. ${String(error)}`,'error');}
+      finally {
+        if(attempted)options.onMutation?.([sourceRoot,destination]);
+        if(attempted)await Promise.all([[sourceSide,sourceRoot],[destinationSide,destination]].filter(([side,path])=>sides[side].path===path).map(([side,path])=>load(side,path,{preserveRows:true})));
+        operationBusy=false;renderCommandState();
       }
-      finally { operationBusy = false; renderCommandState(); }
     }
-
-    async function moveSelected() {
-      const sourceSide = activeSide;
-      const destinationSide = otherSide(sourceSide);
-      const source = selectedEntry(sourceSide);
-      const destination = sides[destinationSide];
-      if (!source || !destination.path || operationBusy || sides.left.loading || sides.right.loading) return;
-      operationBusy = true; renderCommandState();
-      if (!await ask(`From: ${source.path}\n\nTo: ${destination.path}\n\nExisting items are never overwritten.`, { title: 'Move to the other pane', okLabel: 'Move' })) { operationBusy = false; renderCommandState(); return; }
+    function copySelected(){return transferSelected('copy');}
+    function moveSelected(){return transferSelected('move');}
+    async function deletePaths(paths, title='Delete selected items', after=null) {
+      if(!paths.length||operationBusy)return;operationBusy=true;renderCommandState();
+      let removed=[];
       try {
-        const result = await invoke('move_local_item', { sourcePath: source.path, destinationDirectory: destination.path });
-        notify(`Moved “${source.name}” to ${destination.path}`);
-        await Promise.all([
-          load(sourceSide, sides[sourceSide].path, { preserveRows: true }),
-          load(destinationSide, destination.path, { preserveRows: true }),
-        ]);
-        options.onMutation?.([source.path, result.destination]);
-      } catch (error) {
-        await Promise.all([
-          load(sourceSide, sides[sourceSide].path, { preserveRows: true }),
-          load(destinationSide, destination.path, { preserveRows: true }),
-        ]);
-        notify(String(error), 'error');
+        const targets=await invoke('preview_local_deletion',{paths});
+        if(!await ask(`${paths.slice(0,12).join('\n')}${paths.length>12?'\n…':''}\n\nMove these ${paths.length} explicitly selected items to Trash / Recycle Bin? Git deletion is not staged automatically.`,{title,danger:true,okLabel:`Move ${paths.length} to Trash`}))return;
+        const result=await invoke('trash_local_items',{targets});removed=result.removed;
+        notify(`${removed.length} moved to Trash.${result.failed.length?` Stopped: ${result.failed.join(' · ')}`:''}`,result.failed.length?'error':'ready');
+      }catch(error){notify(String(error),'error');}
+      finally {
+        if(removed.length){options.onMutation?.(removed);await Promise.all(['left','right'].filter(side=>sides[side].path).map(side=>load(side,sides[side].path,{preserveRows:true})));await after?.();}
+        operationBusy=false;renderCommandState();
       }
-      finally { operationBusy = false; renderCommandState(); }
     }
-
-    async function moveSelectedToTrash() {
-      const model = sides[activeSide];
-      const entry = selectedEntry();
-      if (!entry || model.loading || operationBusy) return;
-      operationBusy = true; renderCommandState();
-      if (!await ask(`${entry.path}\n\nThe item will be moved to Trash/Recycle Bin. This does not run git rm or create a commit.`, { title: 'Delete local item', danger: true, okLabel: 'Move to Trash' })) { operationBusy = false; renderCommandState(); return; }
-      try {
-        await invoke('trash_local_item', { path: entry.path });
-        notify(`Moved “${entry.name}” to Trash/Recycle Bin`);
-        const changedPath = entry.path;
-        await load(activeSide, model.path, { preserveRows: true });
-        options.onMutation?.([changedPath]);
-      } catch (error) { notify(String(error), 'error'); }
-      finally { operationBusy = false; renderCommandState(); }
-    }
+    function moveSelectedToTrash(){return deletePaths(selectedEntries().map(entry=>entry.path));}
 
     async function openTextFile(editing) {
+      if (selectedEntries().length !== 1) return;
       const entry = selectedEntry();
       if (!entry || entry.kind !== 'file' || !editor.dialog || operationBusy) return;
       editor.filePath = entry.path;
@@ -928,7 +910,9 @@
         ? `${escapeHtml(entry.item_kind || 'file')}${entry.item_kind === 'file' ? ` · ${formatBytes(bytes)}` : ''}`
         : side === 'left' ? 'missing on left' : 'missing on right';
       const label = exists ? entry.relative_path : '—';
-      return `<div class="local-folder-side ${side} ${className}"><span>${side.toUpperCase()}</span><strong>${escapeHtml(label)}</strong><small>${detail}</small></div>`;
+      const gitState=entry[`${side}_git_state`];
+      const badges=exists ? `${gitState && !['tracked','not-repository'].includes(gitState)?` · <b class="local-git-badge ${escapeHtml(gitState)}" title="Git tracking state">${escapeHtml(gitState)}</b>`:''}${entry.candidate_reason?` · <b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.startsWith('Backup')?'Backup':'Possibly generated'}</b>`:''}` : '';
+      return `<div class="local-folder-side ${side} ${className}"><span>${side.toUpperCase()}</span><strong>${escapeHtml(label)}</strong><small>${detail}${badges}</small></div>`;
     }
 
     function folderRowActions(entry, compareOnly) {
@@ -970,13 +954,14 @@
     function renderFolderMerge() {
       if (!folderMerge.dialog) return;
       const compareOnly = folderMerge.mode === 'compare';
+      folderSelection.sync(`${folderMerge.leftRoot}|${folderMerge.rightRoot}`,folderMerge.entries.map(e=>e.relative_path));
       const counts = folderMerge.countsModel || { same: 0, modified: 0, left_only: 0, right_only: 0, conflicts: 0, ignored_submodules: 0 };
       folderMerge.dialog.classList.toggle('compare-mode', compareOnly);
       if (folderMerge.title) folderMerge.title.textContent = compareOnly ? 'Compare folders' : 'Guided folder merge';
       folderMerge.compareMode?.classList.toggle('active', compareOnly);
       folderMerge.guidedMode?.classList.toggle('active', !compareOnly);
       if (folderMerge.directionWrap) folderMerge.directionWrap.hidden = compareOnly;
-      if (folderMerge.queueHint) folderMerge.queueHint.textContent = compareOnly ? 'Double-click a text file to open its aligned comparison' : 'Choose a direction; every write is confirmed';
+      if (folderMerge.queueHint) folderMerge.queueHint.textContent = compareOnly ? 'Ctrl/Cmd-click to select · right-click for actions · double-click to compare' : 'Choose a direction; every write is confirmed';
       if (folderMerge.counts) folderMerge.counts.innerHTML = [
         ['same', counts.same, 'Identical omitted'], ['modified', counts.modified, 'Modified'],
         ['left-only', counts.left_only, 'Only on left'], ['right-only', counts.right_only, 'Only on right'],
@@ -988,7 +973,7 @@
       }
       const visibleQueue = queue.slice(0, folderMerge.visibleLimit);
       if (folderMerge.rows) folderMerge.rows.innerHTML = visibleQueue.map(entry => {
-        const selected = entry.relative_path === folderMerge.selectedPath;
+        const selected = compareOnly ? folderSelection.has(entry.relative_path) : entry.relative_path === folderMerge.selectedPath;
         const resolved = folderMerge.resolved.has(entry.relative_path) || folderMerge.skipped.has(entry.relative_path);
         return `<div role="button" tabindex="0" class="local-folder-row ${escapeHtml(entry.status)} ${selected ? 'selected' : ''} ${resolved ? 'resolved' : ''}" data-folder-merge-entry="${escapeHtml(entry.relative_path)}" title="${escapeHtml(entry.relative_path)}">${folderSideCell(entry, 'left')}<div class="local-folder-row-center"><b>${folderStatusGlyph(entry)}</b>${folderRowActions(entry, compareOnly)}</div>${folderSideCell(entry, 'right')}</div>`;
       }).join('') + (queue.length > visibleQueue.length
@@ -1027,7 +1012,7 @@
       if (folderMerge.direction) folderMerge.direction.disabled = folderMerge.loading;
       if (folderMerge.ignoreSubmodules) folderMerge.ignoreSubmodules.disabled = folderMerge.loading;
       if (folderMerge.stateNode && !folderMerge.loading) folderMerge.stateNode.textContent = compareOnly
-        ? 'Read-only comparison · selecting a row never changes either folder.'
+        ? `${folderSelection.values().length} selected · Changes require an explicit action and confirmation.`
         : pending ? 'Every copy or replacement requires an explicit confirmation.' : 'Review complete. Rescan to verify both structures.';
     }
 
@@ -1192,6 +1177,7 @@
     function closeFolderMerge() {
       folderMerge.generation++;
       folderMerge.previewGeneration++;
+      folderSelection.clear();
       folderMerge.loading = false;
       folderMerge.dialog?.close();
     }
@@ -1216,20 +1202,38 @@
       if (side && entryButton) {
         const entry = sides[side].entries[Number(entryButton.dataset.driveEntry)];
         sides[side].selectedPath = entry?.path || '';
+        sides[side].selection.select(entry?.path,event,visiblePaths(side));
         renderSelection(side);
         return;
       }
       const action = event.target.closest('[data-drive-action]')?.dataset.driveAction;
+      if (side && action === 'scan' && !operationBusy && !sides[side].loading) cleanup?.open(sides[side].path);
       if (side && action === 'choose') choose(side);
       else if (side && action === 'refresh' && sides[side].path) load(side, sides[side].path);
       const shortcut = event.target.closest('[data-drive-shortcut]')?.dataset.driveShortcut;
       if (shortcut) runShortcut(shortcut);
     });
 
+    root?.addEventListener('contextmenu',event=>{
+      const pane=event.target.closest('[data-drive-side]'),button=event.target.closest('[data-drive-entry]');
+      if(!pane||!button||operationBusy)return;const side=pane.dataset.driveSide;
+      const entry=sides[side].entries[Number(button.dataset.driveEntry)];if(!entry)return;
+      activeSide=side;sides[side].selectedPath=entry.path;sides[side].selection.context(entry.path,visiblePaths(side));renderSelection(side);renderActivePane();
+      const snapshot=selectedEntries(side).map(e=>e.path).join('\n'),count=selectedEntries(side).length,path=sides[side].path;
+      const run=fn=>()=>{if(activeSide===side&&sides[side].path===path&&selectedEntries(side).map(e=>e.path).join('\n')===snapshot)return fn();};
+      options.contextMenu?.(event,[{header:`${count} selected · ${side}`},
+        {label:`Copy ${count} to other pane…`,disabled:!sides[otherSide(side)].path,run:run(copySelected)},
+        {label:`Move ${count} to other pane…`,disabled:!sides[otherSide(side)].path,run:run(moveSelected)},
+        {label:`Delete ${count} selected…`,danger:true,run:run(moveSelectedToTrash)},
+        {label:'Scan this folder for backups / generated files…',run:()=>cleanup?.open(path)},
+      ].map((item,index)=>({id:`drive-selection-${index}`,...item})));
+    });
+
     root?.addEventListener('dblclick', event => {
       const pane = event.target.closest('[data-drive-side]');
       if (!pane) return;
       const side = pane.dataset.driveSide;
+      if(event.ctrlKey||event.metaKey||event.shiftKey)return;
       activeSide = side;
       if (event.target.closest('[data-drive-up]')) {
         if (sides[side].parent) load(side, sides[side].parent);
@@ -1243,7 +1247,8 @@
     });
 
     documentRef?.addEventListener('keydown', event => {
-      if (!active || root?.hidden || editor.dialog?.open || comparison.dialog?.open || folderMerge.dialog?.open || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName)) return;
+      if (!active || root?.hidden || documentRef?.querySelector('dialog.cleanup-dialog[open]') || editor.dialog?.open || comparison.dialog?.open || folderMerge.dialog?.open || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target?.tagName)) return;
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='a'){event.preventDefault();const paths=visiblePaths(activeSide);sides[activeSide].selection.selectAll(paths);renderSelection(activeSide);return;}
       const shortcuts = { F2: 'compare', F3: 'view', F4: 'edit', F5: 'copy', F6: 'move', F7: 'mkdir', F8: 'trash', F9: 'folder-compare', F10: 'folder-merge' };
       if (shortcuts[event.key]) {
         event.preventDefault();
@@ -1431,9 +1436,10 @@
       const row = event.target.closest('[data-folder-merge-entry]');
       if (!row) return;
       const now = Date.now();
-      const isDoubleClick = lastFolderMergeClick.path === row.dataset.folderMergeEntry && now - lastFolderMergeClick.time < 750;
+      const isDoubleClick = !event.ctrlKey && !event.metaKey && !event.shiftKey && lastFolderMergeClick.path === row.dataset.folderMergeEntry && now - lastFolderMergeClick.time < 750;
       lastFolderMergeClick = { path: row.dataset.folderMergeEntry, time: now };
       folderMerge.selectedPath = row.dataset.folderMergeEntry;
+      if(folderMerge.mode==='compare')folderSelection.select(folderMerge.selectedPath,event,folderMerge.entries.map(e=>e.relative_path));
       const entry = selectedFolderMergeEntry();
       if (folderMerge.mode === 'merge' && folderMerge.direction) {
         if (entry?.status === 'left-only') folderMerge.direction.value = 'left-to-right';
@@ -1446,7 +1452,22 @@
         reviewFolderMergeEntry();
       }
     });
+    folderMerge.rows?.addEventListener('contextmenu',event=>{
+      const row=event.target.closest('[data-folder-merge-entry]');if(!row||folderMerge.mode!=='compare'||folderMerge.loading||operationBusy)return;
+      folderSelection.context(row.dataset.folderMergeEntry,folderMerge.entries.map(e=>e.relative_path));renderFolderMerge();
+      const selected=folderMerge.entries.filter(e=>folderSelection.has(e.relative_path));
+      const leftRoot=folderMerge.leftRoot,rightRoot=folderMerge.rightRoot;
+      const current=()=>folderMerge.dialog.open&&folderMerge.leftRoot===leftRoot&&folderMerge.rightRoot===rightRoot;
+      options.contextMenu?.(event,[{header:`${selected.length} selected · Folder comparison`},...['left','right'].map(side=>{
+        const root=side==='left'?leftRoot:rightRoot;
+        const entries=selected.filter(e=>!['ignored-submodule','unsupported'].includes(e.status)&&e.status!==(side==='left'?'right-only':'left-only'));
+        // A selected folder already includes its descendants. Never delete them twice.
+        const paths=entries.filter(e=>!entries.some(parent=>parent!==e&&parent.item_kind==='folder'&&e.relative_path.startsWith(parent.relative_path+'/'))).map(e=>nativeChildPath(root,e.relative_path));
+        return {label:`Delete ${paths.length} selected from ${side}…`,danger:true,disabled:!paths.length,detail:root,run:()=>{if(current())return deletePaths(paths,`Delete selected from ${side}`,scanFolderMerge);}};
+      })].map((item,index)=>({id:`folder-selection-${index}`,...item})));
+    });
     folderMerge.rows?.addEventListener('dblclick', event => {
+      if(event.ctrlKey||event.metaKey||event.shiftKey)return;
       const row = event.target.closest('[data-folder-merge-entry]');
       if (!row) return;
       folderMerge.selectedPath = row.dataset.folderMergeEntry;

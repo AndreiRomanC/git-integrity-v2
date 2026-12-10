@@ -492,3 +492,20 @@ test('explicit Folder Compare follows Explorer even after restoring a different 
     }
   }
 });
+
+test('file and folder history exposes pinned HEAD even when it did not touch the path', async()=>{
+ for(const kind of ['file','folder']){
+  const h=historyHarness();h.history.activate({repositoryPath:'/repo'},kind==='file'?'src/a.c':'src',kind);
+  h.pending[0].resolve(page('older-touch',true,'exact-head'));await tick();
+  assert.match(h.get('rows').innerHTML,/HEAD/);assert.equal(h.history.snapshot().commits[0].id,'exact-head');
+  h.get('rows').handlers.click(selectHistoryEvent('older-touch',{ctrlKey:true}));
+  h.get('rows').handlers.click(selectHistoryEvent('exact-head',{metaKey:true}));h.get('compare-selected').handlers.click();
+  assert.deepEqual(h.history.selection(),{left:'older-touch',right:'exact-head'});
+  const more=h.history.load(true);assert.equal(h.pending[1].args.offset,500);h.pending[1].resolve(page('earlier',false,'exact-head'));await more;
+  assert.equal(h.history.snapshot().commits.filter(c=>c.id==='exact-head').length,1);
+ }
+});
+test('HEAD that touched the path is labelled once and preserves its real metadata',async()=>{
+ const h=historyHarness();h.history.activate({repositoryPath:'/repo'},'src/a.c','file');h.pending[0].resolve(page('head',false,'head'));await tick();
+ const commits=h.history.snapshot().commits;assert.equal(commits.length,1);assert.equal(commits[0].is_head,true);assert.equal(commits[0].synthetic_head,undefined);assert.equal(commits[0].subject,'Complete long message');
+});

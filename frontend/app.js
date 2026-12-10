@@ -11,7 +11,7 @@ window.GitDrillDownStartup?.preparing();
 // One list here, checked once, covers every call site — present and future —
 // without relying on each new mutating action to add its own copy.
 const MUTATING_COMMANDS = new Set([
-  'stage_files', 'unstage_files', 'stage_all', 'commit_files', 'commit_staged', 'commit_path', 'recover_index_lock',
+  'restore_selected_from_head', 'trash_local_items', 'stage_files', 'unstage_files', 'stage_all', 'commit_files', 'commit_staged', 'commit_path', 'recover_index_lock',
   'remove_git_path', 'delete_local_path', 'switch_branch', 'checkout_remote_tracking_branch', 'create_branch', 'create_branch_at_commit', 'checkout_commit', 'rename_branch', 'delete_branch',
   'stash_changes', 'stash_file', 'pop_stash', 'drop_stash', 'restore_stash_paths', 'abort_stash_conflict',
   'restore_file', 'restore_remote_file', 'restore_folder', 'restore_exact_checkpoint', 'restore_exact_checkpoint_branch', 'clean_branch_from_upstream', 'reset_current_branch', 'add_submodule', 'init_submodule', 'switch_submodule_version', 'reset_submodule', 'reset_submodule_branch_to_upstream', 'change_submodule_url',
@@ -822,6 +822,7 @@ const localDriveWorkspace = globalThis.LocalDriveWorkspace?.create({
   confirm: (message, options) => customConfirm(message, options),
   prompt: (message, defaultValue, options) => customPrompt(message, defaultValue, options),
   onMutation: paths => refreshGitAfterLocalDriveMutation(paths).catch(error => handleError(error)),
+  contextMenu: showFloatingMenu,
 });
 
 // Capture sources before opening the picker; navigation must not change what
@@ -2113,7 +2114,7 @@ function flatCompareRowHtml(row, datasetName) {
 const comparisonAuthorCache = createComparisonAuthorCache((command, args) => invoke(command, args));
 const comparisonFolderFilter = createComparisonFolderFilter(() => renderCommander());
 const comparisonSessions = ComparisonSession.createStore();
-const comparisonSessionFields = ['comparisonContext','compareMode','gitCompareMode','commanderPath','commanderRows','commanderFocus',
+const comparisonSessionFields = ['compareRefLabels','comparisonContext','compareMode','gitCompareMode','commanderPath','commanderRows','commanderFocus',
   'commanderComparisonResult','commanderComparisonError','commanderExportSnapshot','workspaceCompareAuthorContext',
   'branchCompareLeftRef','branchCompareRightRef','branchCompareLeftRevision','branchCompareRightRevision','branchCompareDraft','remoteRef',
   'compareFlatMode','compareFlatFilter','subCompareFlatMode','subCompareFlatFilter','submoduleCompare','submoduleCompareDraft'];
@@ -2131,6 +2132,9 @@ function syncComparisonRevisionTools(submodule = false) {
   for (const side of ['left','right']) {
     const name = side === 'left' ? 'Left' : 'Right';
     const revision = ComparisonSession.copyRevision(result, side, draft[side], draft['applied' + name], loading);
+    const branchLabel = $(`#${submodule ? 'subCompare' : 'branchCompare'}${name}BranchNames`);
+    const names = (submodule ? compare?.refLabels : state.compareRefLabels)?.[draft[side].trim()] || [];
+    if(branchLabel) {branchLabel.textContent=names.join(' · ');branchLabel.title=names.length ? `Branch refs at this commit when selected: ${names.join(', ')}` : '';branchLabel.hidden=!names.length;}
     const button = $(`#${submodule ? 'subCompare' : 'branchCompare'}Copy${name}`);
     if (button) { button.disabled = !revision; button.dataset.revision = revision;
       button.title = revision ? `Copy compared ${side} commit: ${revision}` : 'Compare this revision first to copy its full commit SHA'; }
@@ -7849,7 +7853,7 @@ function showFloatingMenu(event, items) {
     const classes = ['floating-menu-button', item.kind ? `menu-${item.kind}` : '', item.danger ? 'menu-danger' : ''].filter(Boolean).join(' ');
     return `<button type="button" class="${esc(classes)}" data-action="${esc(item.id)}" ${item.disabled ? 'disabled' : ''}><strong>${esc(item.label)}</strong>${item.detail ? `<small>${esc(item.detail)}</small>` : ''}</button>`;
   }).join('');
-  document.body.appendChild(menu);
+  (event.currentTarget?.closest?.('dialog[open]') || event.target?.closest?.('dialog[open]') || document.body).appendChild(menu);
   menu.style.left = `${Math.max(8, Math.min(event.clientX, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8))}px`;
   menu.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
@@ -8084,17 +8088,19 @@ async function handleGraphCommitCompareSelection(commitId) {
 
 async function openGraphRevisionCompare(leftRef, rightRef = '') {
   const context = activeRepositoryContext();
+  const refLabels = Object.fromEntries([leftRef,rightRef].map(ref=>[ref,graphBranchRefsForCommit(ref).map(item=>item.name)]));
   if (!context.path || !leftRef || !rightRef) return;
   if (context.isSubmodule) {
     const entry = { kind: 'submodule', name: context.name, relative_path: context.relativePath };
-    return openSubmoduleCompareFromEntry(entry, { leftRef, rightRef });
+    return openSubmoduleCompareFromEntry(entry, { leftRef, rightRef, refLabels });
   }
-  return openRepositoryRevisionCompare(leftRef, rightRef);
+  return openRepositoryRevisionCompare(leftRef, rightRef, '', '', null, refLabels);
 }
 
-async function openRepositoryRevisionCompare(leftRef, rightRef, path = '', focus = '', comparisonContext = null) {
+async function openRepositoryRevisionCompare(leftRef, rightRef, path = '', focus = '', comparisonContext = null, refLabels = null) {
   rememberComparisonSession();
   if (!state.repository?.path || !leftRef || !rightRef) return;
+  state.compareRefLabels = refLabels;
   if (comparisonContext) state.comparisonContext = comparisonContext;
   else setCompareOrigin(path);
   state.comparisonSession = (state.comparisonSession || 0) + 1;
@@ -9006,6 +9012,50 @@ function changeDisplayState(change, submoduleRoots = new Set(knownSubmodulePaths
   return change.staged ? 'Staged' : 'Modified';
 }
 
+const workingTreeSelection = WorkingTreeSelection.create({
+  selection: ItemSelection.create(), container: refs.changes,
+  context: () => ({path:state.repository?.path,head:state.repository?.head_oid,generation:repoOpenGeneration,scope:state.changesScope === 'folder' ? state.currentPath : ''}),
+  menu:showFloatingMenu, action:(...args)=>applyWorkingTreeSelection(...args).catch(handleError),
+  summary:count=>{ const node=$('#workingTreeSelectedCount'); if(node) {node.textContent=count ? `${count} selected` : '';node.hidden=!count;} },
+});
+async function applyWorkingTreeSelection(kind, paths, context, current) {
+  if (!invoke || !paths.length || !current()) return;
+  const valid = () => current() && state.repository?.path === context.path && repoOpenGeneration === context.generation && state.repository.head_oid === context.head;
+  let targets;
+  const list = paths.slice(0,12).join('\n') + (paths.length > 12 ? `\n… and ${paths.length-12} more` : '');
+  if (kind === 'trash') {
+    targets = await invoke('preview_local_deletion',{paths:paths.map(path=>GitDrillDownSubmoduleLocation.localPath(context.path,path))});
+    if (!valid()) return;
+    if (!await customConfirm(`${list}\n\nMove these ${paths.length} selected items to Trash / Recycle Bin? Git deletion is not staged automatically.`,{title:'Delete selected files',danger:true,okLabel:`Move ${paths.length} to Trash`})) return;
+  } else if (kind === 'restore' && !await customConfirm(`${list}\n\nReplace only these ${paths.length} files and their staged content with HEAD? Local edits to these files will be discarded. New files without a HEAD version cannot be restored; use Delete for those.`,{title:'Restore selected from HEAD',danger:true,okLabel:`Restore ${paths.length} files`})) return;
+  if (!valid()) return;
+  await flushPendingTogglesNow({skipReload:true},'the previous Stage/Unstage operation');
+  if (!valid()) return;
+  const refresh = async () => {
+    directoryCache.clear();
+    await requestRepositoryStatusRefresh(context.path,{reason:'working-tree-selection',folder:state.currentPath,repaintFolder:state.view==='explorer',isValid:()=>state.repository?.path===context.path && repoOpenGeneration===context.generation});
+  };
+  const staging = kind === 'stage' || kind === 'unstage';
+  try {
+    if (kind === 'stage' || kind === 'unstage') {
+      const result = await runStagingOperation(async()=>{
+        try { return await invoke(kind === 'stage' ? 'stage_files' : 'unstage_files',{path:context.path,files:paths}); }
+        finally { await refresh(); }
+      });
+      const skipped = result?.skipped_dirty_submodules?.length || 0;
+      status(skipped ? `${skipped} submodule(s) have internal edits; open them to stage their files.` : `${kind === 'stage' ? 'Staged' : 'Unstaged'} the selected files.`);
+    } else if (kind === 'restore') {
+      const count = await invoke('restore_selected_from_head',{repositoryPath:context.path,expectedHead:context.head,paths});
+      status(`Restored ${count} selected files from HEAD.`);
+    } else {
+      const result = await invoke('trash_local_items',{targets});
+      status(`${result.removed.length} moved to Trash.${result.failed.length ? ` Stopped: ${result.failed.join(' · ')}` : ''}`,result.failed.length ? 'error' : 'ready');
+    }
+  } finally {
+    if (!staging) await refresh();
+  }
+}
+
 function renderChanges() {
   syncDrawerPolarionReferences();
   updateChangeBadge();
@@ -9018,7 +9068,7 @@ function renderChanges() {
   refs.changesSummary.textContent = scopedChanges.length ? `${scopedChanges.length} changed item${scopedChanges.length === 1 ? '' : 's'}` : `No changes in ${scope ? `/${scope}` : 'the repository'}`;
   $('#stageAllButton').disabled = state.consoleCommandRunning || scopedChanges.length === 0;
   $('#unstageAllButton').disabled = state.consoleCommandRunning || !scopedChanges.some(change => change.staged);
-  refs.changes.innerHTML = scopedChanges.map(change => `<div class="change-row-wrap diffable" data-change-compare-path="${esc(change.path)}" title="Double-click to compare working tree with the Git index"><div class="change-row"><input type="checkbox" data-change-path="${esc(change.path)}" aria-label="Stage ${esc(change.path)}" ${state.consoleCommandRunning ? 'disabled' : ''} ${change.staged ? 'checked' : ''}>
+  refs.changes.innerHTML = scopedChanges.map(change => `<div class="change-row-wrap diffable" role="option" tabindex="0" aria-selected="false" data-change-compare-path="${esc(change.path)}" title="Ctrl/Cmd-click to select multiple · right-click for actions · double-click to compare"><div class="change-row"><input type="checkbox" data-change-path="${esc(change.path)}" aria-label="Stage ${esc(change.path)}" ${state.consoleCommandRunning ? 'disabled' : ''} ${change.staged ? 'checked' : ''}>
     <span class="status-code">${esc(change.status)}</span><span class="change-path">${esc(change.path)}</span><span class="change-state">${esc(changeDisplayState(change, submoduleRoots))}</span></div>
     <button class="stash-file-btn" data-stash-path="${esc(change.path)}" title="Set aside just this file in its own repository's stash. Parent projects and submodules have separate stash lists.">⇕ Stash</button></div>`).join('') || `<div class="empty-change">No changes inside /${esc(scope)}</div>`;
   refs.changes.querySelectorAll('[data-stash-path]').forEach(button => button.addEventListener('click', () => stashOneFile(button.dataset.stashPath)));
@@ -9039,6 +9089,7 @@ function renderChanges() {
     input.addEventListener('click', event => event.stopPropagation());
     input.addEventListener('change', () => toggleStage(input.dataset.changePath, input.checked));
   });
+  workingTreeSelection.update(scopedChanges,submoduleRoots);
   const staged = scopedChanges.filter(change => change.staged).length;
   const detached = Boolean(state.repository?.head_detached);
   refs.selectionText.textContent = detached

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) mod merge;
+pub(crate) mod review;
 
 #[derive(Serialize)]
 pub struct LocalDriveEntry {
@@ -14,6 +15,9 @@ pub struct LocalDriveEntry {
     kind: String,
     size: u64,
     modified: u64,
+    git_state: String,
+    candidate_reason: String,
+    fingerprint: String,
 }
 
 #[derive(Serialize)]
@@ -93,7 +97,8 @@ fn safe_new_folder_name(name: &str) -> Result<&str, String> {
 
 fn list_local_directory_inner(path: String) -> Result<LocalDriveDirectory, String> {
     let requested = require_absolute(&path)?;
-    existing_directory(&path)?;
+    let canonical = existing_directory(&path)?;
+    let git_labels = review::GitLabels::new(&canonical);
     let mut entries = Vec::new();
     for item in fs::read_dir(&requested).map_err(|error| format!("Cannot read '{}': {error}", requested.display()))? {
         let item = item.map_err(|error| error.to_string())?;
@@ -107,6 +112,9 @@ fn list_local_directory_inner(path: String) -> Result<LocalDriveDirectory, Strin
             kind: kind.into(),
             size: if metadata.is_file() { metadata.len() } else { 0 },
             modified,
+            git_state: git_labels.state(&canonical.join(item.file_name())),
+            candidate_reason: if metadata.is_file() { review::reason(&item_path).into() } else { String::new() },
+            fingerprint: review::fingerprint(&metadata),
         });
     }
     entries.sort_by_cached_key(|entry| (entry.kind != "folder", entry.name.to_lowercase()));
