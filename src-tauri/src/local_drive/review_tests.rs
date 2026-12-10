@@ -209,3 +209,21 @@ fn review_unmerged_index_entry_is_not_reported_as_untracked() {
     index.add(&entry).unwrap(); index.write().unwrap();
     assert_eq!(GitLabels::new(&f.0).state(&f.0.join("conflicted.c")), "conflict");
 }
+
+#[test]
+fn review_original_and_canonical_paths_share_the_same_git_owner() {
+    let f = Fixture::new(); let repo = git2::Repository::init(&f.0).unwrap();
+    let file = f.file("tracked.c");
+    let mut index = repo.index().unwrap(); index.add_path(Path::new("tracked.c")).unwrap(); index.write().unwrap();
+    let canonical = fs::canonicalize(&f.0).unwrap();
+    let labels = GitLabels::new(&f.0);
+    assert_eq!(labels.state(Path::new(&file)), "tracked", "input={:?}, workdir={:?}, canonical={:?}", f.0, repo.workdir(), canonical);
+    assert_eq!(labels.state(&canonical.join("tracked.c")), "tracked");
+    assert_eq!(labels.state(&f.0.join("not-created.c")), "untracked");
+    assert_eq!(labels.state(&canonical.join("not-created.c")), "untracked");
+    let nested = f.0.join("ordinary-folder"); fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("a.c"), "tracked").unwrap(); index.add_path(Path::new("ordinary-folder/a.c")).unwrap(); index.write().unwrap();
+    let scoped = GitLabels::new(&nested);
+    assert_eq!(scoped.state(&nested.join("a.c")), "tracked");
+    assert_eq!(scoped.state(&fs::canonicalize(&nested).unwrap().join("a.c")), "tracked");
+}

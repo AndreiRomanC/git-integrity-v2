@@ -14,25 +14,13 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Verify Clean never copies build inputs into Git metadata
+      - name: Verify comparison filters and CSV selection
         shell: pwsh
-        env:
-          CARGO_TARGET_DIR: .build-windows
-          CARGO_INCREMENTAL: "0"
         run: |
-          cargo test --release --manifest-path src-tauri/Cargo.toml --lib repository::branches::tests::all_clean_entrypoints_leave_no_build_input_copies_in_recursive_git_metadata -- --exact --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Clean source-backup regression check failed; executable will not be published." }
+          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js
+          if ($LASTEXITCODE -ne 0) { throw "Comparison filter/export frontend regression checks failed." }
 
-      - name: Verify native Publish on Windows (local fixtures only)
-        shell: pwsh
-        env:
-          CARGO_TARGET_DIR: .build-windows
-          CARGO_INCREMENTAL: "0"
-        run: |
-          cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib repository::publish_diagnostics::tests:: -- --test-threads=1
-          if ($LASTEXITCODE -ne 0) { throw "Native push diagnostics or process-lifecycle regression." }
-
-      - name: Verify native merge, Settings and Inspect cache on Windows
+      - name: Compile library regression tests once
         shell: pwsh
         env:
           CARGO_TARGET_DIR: .build-windows
@@ -48,6 +36,40 @@ jobs:
             }
           })
           if ($tests.Count -ne 1 -or -not (Test-Path -LiteralPath $tests[0])) { throw "Expected one compiled library test executable from Cargo." }
+          "GDD_TEST_BINARY=$($tests[0])" >> $env:GITHUB_ENV
+
+      - name: Verify local folder Git labels on Windows
+        shell: pwsh
+        run: |
+          & $env:GDD_TEST_BINARY local_drive:: --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "Local folder tracking/cleanup regression checks failed." }
+
+      - name: Verify Clean never copies build inputs into Git metadata
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: .build-windows
+          CARGO_INCREMENTAL: "0"
+        run: |
+          & $env:GDD_TEST_BINARY repository::branches::tests::all_clean_entrypoints_leave_no_build_input_copies_in_recursive_git_metadata --exact --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "Clean source-backup regression check failed; executable will not be published." }
+
+      - name: Verify native Publish on Windows (local fixtures only)
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: .build-windows
+          CARGO_INCREMENTAL: "0"
+        run: |
+          & $env:GDD_TEST_BINARY repository::publish_diagnostics::tests:: --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "Native push diagnostics or process-lifecycle regression." }
+
+      - name: Verify native merge, Settings and Inspect cache on Windows
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: .build-windows
+          CARGO_INCREMENTAL: "0"
+        run: |
+          $tests = @($env:GDD_TEST_BINARY)
+          if ($tests.Count -ne 1 -or -not (Test-Path -LiteralPath $tests[0])) { throw "Missing compiled regression tests." }
           & $tests[0] merge --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Native merge regression checks failed." }
           & $tests[0] repository::settings::tests --test-threads=1
@@ -60,12 +82,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Comparison CSV save regression checks failed." }
           & $tests[0] snapshot_export --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Filtered snapshot export regression checks failed." }
-
-      - name: Verify comparison filters and CSV selection
-        shell: pwsh
-        run: |
-          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js
-          if ($LASTEXITCODE -ne 0) { throw "Comparison filter/export frontend regression checks failed." }
 
       - name: Build portable executable
         shell: pwsh

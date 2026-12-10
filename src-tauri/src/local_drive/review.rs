@@ -83,12 +83,20 @@ pub(super) fn reason(path: &Path) -> &'static str {
 pub(super) struct GitLabels {
     repo: Option<git2::Repository>,
     index: Option<git2::Index>,
+    workdir: Option<PathBuf>,
+    input_root: PathBuf,
+    canonical_input_root: Option<PathBuf>,
 }
 impl GitLabels {
     pub(super) fn new(path: &Path) -> Self {
         let repo = git2::Repository::discover(path).ok();
         let index = repo.as_ref().and_then(|repo| repo.index().ok());
-        Self { repo, index }
+        // libgit2 may return C:/... while directory enumeration uses the
+        // canonical \\?\ prefix (and TEMP can use an 8.3 alias). Resolve each
+        // root once, never once per file, so strip_prefix compares one spelling.
+        let workdir = repo.as_ref().and_then(|repo| repo.workdir()).and_then(|root| fs::canonicalize(root).ok());
+        let canonical_input_root = fs::canonicalize(path).ok();
+        Self { repo, index, workdir, input_root: path.to_path_buf(), canonical_input_root }
     }
     pub(super) fn state(&self, path: &Path) -> String {
         if contains_git_metadata(path) {
@@ -97,9 +105,15 @@ impl GitLabels {
         let Some(repo) = &self.repo else {
             return "not-repository".into();
         };
-        let (Some(root), Some(index)) = (repo.workdir(), &self.index) else {
+        let (Some(root), Some(index)) = (self.workdir.as_deref(), &self.index) else {
             return "unavailable".into();
         };
+        let translated;
+        let path = if path.starts_with(root) { path }
+        else if let (Ok(suffix), Some(base)) = (path.strip_prefix(&self.input_root), self.canonical_input_root.as_ref()) {
+            translated = base.join(suffix);
+            &translated
+        } else { return "unavailable".into(); };
         let Ok(relative) = path.strip_prefix(root) else {
             return "unavailable".into();
         };
