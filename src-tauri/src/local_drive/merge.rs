@@ -571,7 +571,8 @@ fn folder_comparison_uses_nested_repository_tracking_when_submodules_are_include
     fs::write(left.join("nested/new.c"), "nested untracked").unwrap();
     let mut index = nested.index().unwrap(); index.add_path(Path::new("owned.c")).unwrap(); index.write().unwrap();
     let result = compare_local_directories_inner(left.to_string_lossy().into(), right.to_string_lossy().into(), false).unwrap();
-    assert_eq!(result.entries.iter().find(|e| e.relative_path == "nested/owned.c").unwrap().left_git_state.as_deref(), Some("tracked"));
-    assert_eq!(result.entries.iter().find(|e| e.relative_path == "nested/new.c").unwrap().left_git_state.as_deref(), Some("untracked"));
+    let find = |name: &str| result.entries.iter().find(|e| e.relative_path.replace('\\', "/") == format!("nested/{name}")).unwrap();
+    assert_eq!(find("owned.c").left_git_state.as_deref(), Some("tracked"));
+    assert_eq!(find("new.c").left_git_state.as_deref(), Some("untracked"));
     drop(index); drop(nested); fs::remove_dir_all(root).unwrap();
 }

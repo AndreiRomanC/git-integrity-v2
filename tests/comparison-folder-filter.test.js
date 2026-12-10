@@ -120,3 +120,33 @@ test('suggestion deletion is persistent, never activates a filter, and deleted d
     ({root}=mount());assert.equal(find(root,'Add folder filter “dem”'),undefined);
   } finally {global.document=original;}
 });
+
+
+test('parent includes all depths; child selection narrows it while siblings combine',()=>{
+  const rows=['dem/root','dem/config/a','dem/config/deep/b','dem/generated/c','dem/other/d','fim/src/e','elsewhere/config/f'].map(p=>row(p));
+  assert.deepEqual(paths(view(rows,['dem']).rows),rows.slice(0,5).map(r=>r.relative_path));
+  assert.deepEqual(paths(view(rows,['dem','config']).rows),['dem/config/a','dem/config/deep/b']);
+  assert.deepEqual(paths(view(rows,['config','dem']).rows),['dem/config/a','dem/config/deep/b']);
+  assert.deepEqual(paths(view(rows,['dem','config','generated']).rows),['dem/config/a','dem/config/deep/b','dem/generated/c']);
+  assert.deepEqual(paths(view(rows,['dem','config','fim']).rows),['dem/config/a','dem/config/deep/b','fim/src/e']);
+  assert.deepEqual(paths(view(rows,['dem','fim']).rows),rows.slice(0,6).map(r=>r.relative_path));
+});
+
+test('hierarchy uses full population before search/type/author and does not broaden when results are empty',()=>{
+  const rows=[row('dem/a','file','modified'),row('dem/config/b','file','remote-only'),row('other/config/c')];
+  assert.deepEqual(view(rows,['dem','config'],{filter:'modified'}).rows,[]);
+  assert.deepEqual(view(rows,['dem','config'],{query:'dem/a'}).rows,[]);
+  assert.deepEqual(view(rows,['dem','config'],{}, {mode:'direct',paths:new Set(['dem/a'])}).rows,[]);
+});
+
+test('explicit nested paths, Windows separators and reversed endpoints keep descendant scope',()=>{
+  const rows=[row('work/dem/config/x/y/file'),row('work/dem/other/file'),row('work/dem/config.txt'),row('work/fim/config/file')];
+  const terms=['dem','work\\dem\\config'];
+  assert.deepEqual(paths(view(rows,terms).rows),['work/dem/config/x/y/file']);
+  assert.deepEqual(paths(view(rows.map(r=>({...r,local:r.remote,remote:r.local})),terms).rows),['work/dem/config/x/y/file']);
+});
+
+ test('an explicit child with no differences does not fall back to its broad parent',()=>{
+ const rows=[row('dem/root'),row('dem/other/f')];
+ assert.deepEqual(view(rows,['dem','dem/config']).rows,[]);
+ });

@@ -124,6 +124,7 @@ pub fn run() {
             repository::export_submodule_compare_snapshots,
             repository::snapshot_export::export_snapshots,
             repository::comparison_csv::export_comparison_csv,
+            repository::comparison_export::comparison_export_commits,
             repository::compare_github_module_revisions_directory,
             repository::compare_github_module_revisions_file_list,
             repository::compare_github_module_revision_file,

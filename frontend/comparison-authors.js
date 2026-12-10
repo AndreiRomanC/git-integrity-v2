@@ -124,7 +124,8 @@ async function loadComparisonLeafScope(scope, load, retry = false) {
 // union unrelated children's authors to call a folder a "Shared file".
 function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query = '', filter = 'all', folderTerms = []} = {}) {
   const keywords = flat ? folderTerms.map(term => term.trim().replace(/\\/g, '/').toLowerCase()).filter(Boolean) : [];
-  const visible = row => (filter === 'all' || row.status === filter) && (!keywords.length || comparisonFolderMatches(row, keywords)) && (!query ||
+  const folderMatches = comparisonFolderMatcher(leafRows || [], keywords);
+  const visible = row => (filter === 'all' || row.status === filter) && folderMatches(row) && (!query ||
     [row.name, ...comparisonRowPaths(row)].filter(Boolean).join(' ').toLowerCase().includes(query));
   const candidates = (leafRows || []).filter(visible);
   const matching = candidates.filter(row => comparisonAuthorMatches(row, model));
@@ -145,16 +146,60 @@ function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query
       ((row.local?.kind === 'folder' || row.remote?.kind === 'folder' || row.local?.kind === 'submodule' || row.remote?.kind === 'submodule') && descendants.has(path))));
   return {rows, candidates, matching, descendants};
 }
-// Match folders on either endpoint, including a submodule's own directory.
-// A filename containing a keyword does not make its parent folder qualify.
-function comparisonFolderMatches(row, keywords) {
+// Build folder relationships from the full comparison population BEFORE author,
+// type or search filters. Thus changing those filters cannot broaden a parent.
+function comparisonFolders(row) {
   const sides = [row.local, row.remote].filter(Boolean);
   const entries = [{relative_path:row.relative_path, kind:sides.some(side => ['folder','submodule'].includes(side.kind)) ? 'folder' : 'file'}, ...sides];
-  return entries.some(entry => {
+  return [...new Set(entries.map(entry => {
     const path = (entry.relative_path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-    const folder = ['folder','submodule'].includes(entry.kind) ? path : path.slice(0, Math.max(0, path.lastIndexOf('/')));
-    return keywords.some(term => folder.includes(term));
-  });
+    return ['folder','submodule'].includes(entry.kind) ? path : path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  }))];
+}
+function comparisonFolderMatcher(rows, terms) {
+  if (!terms.length) return () => true;
+  const roots = terms.map(() => new Set()), owners = new Map();
+  for (const row of rows) for (const folder of comparisonFolders(row)) {
+    terms.forEach((term, index) => {
+      const start = folder.indexOf(term.replace(/\/+$/, ''));
+      if (start < 0) return;
+      const end = folder.indexOf('/', start + term.replace(/\/+$/, '').length);
+      roots[index].add(end < 0 ? folder : folder.slice(0, end));
+    });
+  }
+  roots.forEach((paths,index) => { for (const path of paths) {
+    if (!owners.has(path)) owners.set(path,new Set()); owners.get(path).add(index);
+  }});
+  const parents = terms.map(() => new Set());
+  roots.forEach((paths,child) => { for (const path of paths) {
+    const parts = path.split('/'); parts.pop();
+    while (parts.length) {
+      for (const parent of owners.get(parts.join('/')) || []) if (child !== parent) parents[child].add(parent);
+      parts.pop();
+    }
+  }});
+  // Explicit subpaths still narrow their parent when the child has no diff.
+  terms.forEach((child, ci) => terms.forEach((parent, pi) => {
+    if (ci !== pi && (child.startsWith(parent + '/') || child.includes('/' + parent + '/'))) parents[ci].add(pi);
+  }));
+  const reaches = (from, target, seen = new Set()) => {
+    if (from === target) return true;
+    if (seen.has(from)) return false; seen.add(from);
+    return [...parents[from]].some(parent => reaches(parent,target,seen));
+  };
+  // Repeated keywords in contradictory directory orders are ambiguous. Keep
+  // those groups independent; explicit relative paths disambiguate them.
+  const cleanParents = parents.map((set,child) => new Set([...set].filter(parent => !reaches(parent,child))));
+  const refined = new Set(cleanParents.flatMap(set => [...set]));
+  const cache = new Map(), within = (path,root) => path === root || path.startsWith(root + '/');
+  function effective(index) {
+    if (cache.has(index)) return cache.get(index);
+    const ancestors = [...cleanParents[index]].flatMap(effective);
+    const paths = [...roots[index]].filter(path => !cleanParents[index].size || ancestors.some(root => within(path,root)));
+    cache.set(index,paths); return paths;
+  }
+  const selectedRoots = terms.flatMap((_,index) => refined.has(index) ? [] : effective(index));
+  return row => comparisonFolders(row).some(folder => selectedRoots.some(root => within(folder,root)));
 }
 function comparisonAuthorMode(model) {
   return model?.mode || (model?.selected ? 'touched' : 'all');

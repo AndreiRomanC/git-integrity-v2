@@ -106,6 +106,11 @@ impl GitLabels {
         if relative.as_os_str().is_empty() {
             return "repository".into();
         }
+        // The Git index always stores "/"-separated paths. Rebuild from a
+        // normalized string so every lookup below compares like with like,
+        // not just the prefix search that already normalized separately.
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        let relative = Path::new(&normalized);
         if let Some(entry) = index.get_path(relative, 0) {
             return if entry.mode == 0o160000 {
                 "submodule"

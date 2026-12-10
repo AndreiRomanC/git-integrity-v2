@@ -6,6 +6,7 @@ use std::io::Write;
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum SnapshotSource {
+    SelectedRevision { repository_path: String, revision: String, paths: Vec<String> },
     Revision { repository_path: String, submodule_path: Option<String>, revision: String, relative_path: String },
     Blob { repository_path: String, oid: String, name: String },
     Local { path: String },
@@ -70,6 +71,36 @@ fn export_one(source: &SnapshotSource, destination: &Path) -> Result<(), String>
     fs::create_dir(destination).map_err(|e| e.to_string())?;
     match source {
         SnapshotSource::Missing => absent(destination),
+        SnapshotSource::SelectedRevision { repository_path, revision, paths } => {
+            validate_path(repository_path)?;
+            if revision.len() != 40 { return Err("Select exact compared commits before exporting".into()); }
+            let repo = Repository::open(repository_path).map_err(|e| e.message().to_string())?;
+            let oid = Oid::from_str(revision).map_err(|e| e.message().to_string())?;
+            let tree = repo.find_commit(oid).and_then(|c| c.tree()).map_err(|e| e.message().to_string())?;
+            let mut seen = HashSet::new();
+            for path in paths {
+                let relative = safe_relative_path(path)?;
+                if relative.as_os_str().is_empty() || relative.components().any(|part| !is_safe_export_entry_name(&part.as_os_str().to_string_lossy())) {
+                    return Err("Unsafe selected export path".into());
+                }
+                if !seen.insert(relative.clone()) { continue; }
+                let entry = tree.get_path(&relative).map_err(|e| format!("Cannot export selected path {path}: {}", e.message()))?;
+                let target = destination.join(&relative);
+                fs::create_dir_all(target.parent().ok_or("Invalid export path")?).map_err(|e| e.to_string())?;
+                match entry.kind() {
+                    Some(ObjectType::Blob) => write_new(&target, repo.find_blob(entry.id()).map_err(|e| e.message().to_string())?.content())?,
+                    Some(ObjectType::Commit) | Some(ObjectType::Tree) => {
+                        // A row representing a gitlink or folder conversion does
+                        // not authorize exporting unfiltered descendants.
+                        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                        let marker = if entry.kind() == Some(ObjectType::Commit) { ".gitdrilldown-gitlink" } else { ".gitdrilldown-tree" };
+                        write_new(&target.join(marker), format!("{}\n",entry.id()).as_bytes())?;
+                    }
+                    _ => return Err("Unsupported selected Git entry".into()),
+                }
+            }
+            Ok(())
+        },
         SnapshotSource::Blob { repository_path, oid, name } => {
             if !is_safe_export_entry_name(name) { return Err("Unsafe export filename".into()); }
             validate_path(repository_path)?;
@@ -134,7 +165,7 @@ pub(super) fn export_snapshots_inner(name: String, sources: Vec<SnapshotSource>,
                 let (path, _) = revision_source(repository_path, submodule_path, relative_path)?;
                 Some(fs::canonicalize(path).map_err(|e| e.to_string())?)
             }
-            SnapshotSource::Blob { repository_path, .. } => {
+            SnapshotSource::SelectedRevision { repository_path, .. } | SnapshotSource::Blob { repository_path, .. } => {
                 validate_path(repository_path)?;
                 Some(fs::canonicalize(repository_path).map_err(|e| e.to_string())?)
             }
@@ -144,11 +175,19 @@ pub(super) fn export_snapshots_inner(name: String, sources: Vec<SnapshotSource>,
             return Err("Choose a destination outside the source folder/repository so export cannot modify or copy itself".into());
         }
     }
+    let selected = sources.iter().all(|source| matches!(source, SnapshotSource::SelectedRevision { .. }));
     let root = unique_submodule_snapshot_root(&destination, &name, "snapshot", if sources.len() == 2 { "pair" } else { "single" })?;
     let result = (|| {
         for (index, source) in sources.iter().enumerate() {
-            let label = if sources.len() == 1 { "snapshot" } else if index == 0 { "left" } else { "right" };
+            let label = if sources.len() == 1 { "snapshot" } else if selected { if index == 0 { "old" } else { "new" } } else if index == 0 { "left" } else { "right" };
             export_one(source, &root.join(label))?;
+        }
+        if selected {
+            let context = sources.iter().enumerate().map(|(index, source)| match source {
+                SnapshotSource::SelectedRevision { revision, paths, .. } => format!("{} commit: {} · {} selected paths", if index == 0 { "Old" } else { "New" }, revision, paths.len()),
+                _ => String::new(),
+            }).collect::<Vec<_>>().join("\n");
+            return write_new(&root.join("README.txt"), format!("Git DrillDown filtered differences\n{context}\nOld = comparison left; New = comparison right.\nOnly displayed List items were exported, at their repository-relative paths. Absent sides have no file.\nSubmodule rows contain .gitdrilldown-gitlink revision markers; folder conversion rows contain .gitdrilldown-tree markers. No unfiltered descendants are copied.\nGit symlink blobs are plain target-text files, never followed. No checkout or source modification was performed.\n").as_bytes());
         }
         write_new(&root.join("README.txt"), b"Git DrillDown snapshot export\nNo checkout, staging, restore, commit or push was performed.\nText comparisons contain the loaded text, not HTML or diff markers.\nLocal folders are copied at export time; avoid editing them during export. Git metadata is excluded.\nGit snapshots contain exact tracked blobs; nested submodules are represented by .gitdrilldown-gitlink SHA markers, not cloned. Git symlink blobs are exported as plain target-text files, not followed.\nA .gitdrilldown-absent marker means the path did not exist on that side.\n")
     })();
@@ -322,4 +361,47 @@ mod tests {
         assert!(fixture.export(vec![SnapshotSource::Local { path: source.to_string_lossy().into() }]).is_err());
         assert_eq!(fs::read_dir(fixture.0.join("out")).unwrap().count(), 0);
     }
+    fn selected(repo: &Path, sha: Oid, paths: &[&str]) -> SnapshotSource {
+        SnapshotSource::SelectedRevision { repository_path:repo.to_string_lossy().into(), revision:sha.to_string(), paths:paths.iter().map(|p|p.to_string()).collect() }
+    }
+    #[test]
+    fn selected_export_contains_only_requested_differences_at_original_paths() {
+        let fixture = Fixture::new(); let path = fixture.0.join("repo");
+        let repo = Repository::init(&path).unwrap();
+        let old = commit(&repo,"old\r\n",None); let new = commit(&repo,"new\r\n",Some(old));
+        fs::write(path.join("outside.txt"),"uncommitted").unwrap();
+        let out = fixture.export(vec![selected(&path,old,&["folder/file.txt"]),selected(&path,new,&["folder/file.txt","module"])]).unwrap();
+        assert_eq!(fs::read(out.join("old/folder/file.txt")).unwrap(),b"old\r\n");
+        assert_eq!(fs::read(out.join("new/folder/file.txt")).unwrap(),b"new\r\n");
+        assert!(!out.join("old/module").exists());
+        assert_eq!(fs::read_to_string(out.join("new/module/.gitdrilldown-gitlink")).unwrap(),format!("{old}\n"));
+        for side in ["old","new"] {
+            assert!(!out.join(side).join("outside.txt").exists());
+            assert!(!out.join(side).join("folder/empty.txt").exists());
+            assert!(!out.join(side).join(".git").exists());
+        }
+        assert_eq!(repo.head().unwrap().target(),Some(new));
+        assert_eq!(fs::read_to_string(path.join("outside.txt")).unwrap(),"uncommitted");
+        assert!(fs::read_to_string(out.join("README.txt")).unwrap().contains(&old.to_string()));
+    }
+    #[test]
+    fn selected_export_empty_side_and_folder_conversion_do_not_expand_scope() {
+        let fixture = Fixture::new(); let path = fixture.0.join("repo");
+        let repo = Repository::init(&path).unwrap(); let head = commit(&repo,"one",None);
+        let out = fixture.export(vec![selected(&path,head,&[]),selected(&path,head,&["folder"])]).unwrap();
+        assert_eq!(fs::read_dir(out.join("old")).unwrap().count(),0);
+        assert!(out.join("new/folder/.gitdrilldown-tree").exists());
+        assert!(!out.join("new/folder/file.txt").exists());
+    }
+    #[test]
+    fn selected_export_rejects_bad_paths_and_cleans_partial_output() {
+        let fixture = Fixture::new(); let path = fixture.0.join("repo");
+        let repo = Repository::init(&path).unwrap(); let head = commit(&repo,"one",None);
+        for bad in ["../escape",".git/config","missing"] {
+            assert!(fixture.export(vec![selected(&path,head,&["folder/file.txt",bad])]).is_err());
+            assert_eq!(fs::read_dir(fixture.0.join("out")).unwrap().count(),0);
+        }
+        assert!(export_snapshots_inner("x".into(),vec![selected(&path,head,&["folder/file.txt"])],path.to_string_lossy().into()).is_err());
+    }
+
 }

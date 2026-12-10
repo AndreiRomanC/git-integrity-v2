@@ -42,7 +42,7 @@ test('quotes, commas, semicolons, line breaks and diacritics survive as single c
 test('spreadsheet expressions and numeric-looking IDs are exported as literal text',()=>{
   for(const value of ['=HYPERLINK("x")',' +cmd','-cmd','@SUM(1,2)','\t=1','\n=1','\u0000=1','1234567890123456789012345678901234567890','1e40']) {
     const data=parse(Csv.build({...report([row(value)]),left:value}))[0];
-    assert.equal(data.Path,"'"+value);assert.equal(data['Left commit'],"'"+value);
+    assert.equal(data.Path,"'"+value);assert.equal(data['Compared old commit'],"'"+value);
   }
 });
 
@@ -51,11 +51,11 @@ test('one-sided items, aliases, submodule SHAs and working-tree labels retain en
   const renamed=row('new-name');renamed.local.relative_path='old-name';
   const unit=row('modules/unit','modified','submodule');unit.local.revision='c'.repeat(40);unit.remote.revision='d'.repeat(40);
   const data=parse(Csv.build({...report([added,removed,renamed,unit]),left:'Working tree (HEAD at comparison: abc)'}));
-  assert.equal(data[0].Change,'Right only');assert.equal(data[0]['Left path'],'');assert.equal(data[0]['Left type'],'Absent');
-  assert.equal(data[1].Change,'Left only');assert.equal(data[1]['Right path'],'');
-  assert.equal(data[2]['Left path'],'old-name');assert.equal(data[2]['Right path'],'new-name');
-  assert.equal(data[3]['Left submodule commit'],unit.local.revision);assert.equal(data[3]['Right submodule commit'],unit.remote.revision);
-  assert.match(data[0]['Left commit'],/^Working tree/);
+  assert.equal(data[0].Change,'Added');assert.equal(data[0]['Old path'],'');assert.equal(data[0]['Old type'],'Absent');
+  assert.equal(data[1].Change,'Deleted');assert.equal(data[1]['New path'],'');
+  assert.equal(data[2]['Old path'],'old-name');assert.equal(data[2]['New path'],'new-name');
+  assert.equal(data[3]['Old commit'],unit.local.revision);assert.equal(data[3]['New commit'],unit.remote.revision);
+  assert.match(data[0]['Compared old commit'],/^Working tree/);
 });
 
 test('merge reports distinguish the selected integrator from file contributors and do not load more history',()=>{
@@ -64,7 +64,7 @@ test('merge reports distinguish the selected integrator from file contributors a
   assert.equal(data['Author filter'],'Author changes + merges: Andrei');assert.equal(data['Contributors'],'Maria');
   assert.match(data['Included because'],/Brought in by this author’s merge, compared with its first parent/);assert.match(data['Evidence commits'],/merge-id/);
   assert.ok(!Object.hasOwn(data,'History metadata'));
-  assert.equal(Object.keys(data).length,20);
+  assert.equal(Object.keys(data).length,21);
   const incomplete=parse(Csv.build({...report([row('f')]),model:{...model,authors:null}}))[0];
   assert.equal(incomplete['Contributors'],'Not loaded');
   const unloaded=parse(Csv.build(report([row('f')])))[0];assert.ok(!Object.hasOwn(unloaded,'History metadata'));assert.equal(unloaded['Contributors'],'Not loaded');
@@ -78,7 +78,7 @@ test('export freezes the displayed CSV before the save dialog, ignores double cl
   const pending=b.click();assert.equal(b.disabled,true);await Promise.resolve();assert.equal(saved.length,1);await b.click();assert.equal(saved.length,1);
   control.set({...report([row('second')]),left:'different'},true);assert.equal(b.disabled,true);
   finish('/out.csv');await pending;assert.equal(b.disabled,false);assert.deepEqual(finished,[['/out.csv',1]]);
-  assert.deepEqual(parse(saved[0]).map(r=>r.Path),['first']);assert.equal(parse(saved[0])[0]['Left commit'],'a'.repeat(40));
+  assert.deepEqual(parse(saved[0]).map(r=>r.Path),['first']);assert.equal(parse(saved[0])[0]['Compared old commit'],'a'.repeat(40));
 });
 
 test('empty, hidden, failed or pending filtered results cannot export partial or stale rows',async()=>{
@@ -140,9 +140,9 @@ test('CSV marks non-submodules explicitly and distinguishes absence from unavail
   const ordinary=row('src/file.c'),folder=row('src','modified','folder'),module=row('module','modified','submodule');
   const removed={...row('old-module','local-only','submodule'),remote:null};removed.local.revision='e'.repeat(40);
   const rows=parse(Csv.build(report([ordinary,folder,module,removed])));
-  for(const item of rows.slice(0,2))assert.equal(item['Left submodule commit'],'N/A');
-  assert.equal(rows[2]['Left submodule commit'],'Unknown');
-  assert.equal(rows[3]['Left submodule commit'],'e'.repeat(40));assert.equal(rows[3]['Right submodule commit'],'Absent');
+  assert.equal(rows[0]['Old commit'],'Unavailable');assert.equal(rows[1]['Old commit'],'N/A');
+  assert.equal(rows[2]['Old commit'],'Unavailable');
+  assert.equal(rows[3]['Old commit'],'e'.repeat(40));assert.equal(rows[3]['New commit'],'Absent');
   assert.ok(!Object.keys(rows[0]).some(k=>/snapshot|metadata/i.test(k)));
 });
 
@@ -170,4 +170,47 @@ test('CSV keeps conversion files after author and folder filtering with the same
  assert.match(data[0]['Included because'],/Added as part of this folder change/);
  assert.equal(data[0]['Evidence commits'],'a81e0e0f1234567890 · 2026-11-17');
  assert.equal(data[0]['Folder filters'],'errm_common');
+});
+
+
+test('item commits are separate from compared endpoints and contributor evidence',()=>{
+  const data=report([row('dem/file'),row('dem/module','modified','submodule')]);
+  data.rows[1].local.revision='c'.repeat(40);data.rows[1].remote.revision='d'.repeat(40);
+  const enriched=Csv.withMetadata(data,[{old:{commit:'old-file',note:'Last file change'},new:{commit:'new-file',note:'Last file change'}},
+    {old:{commit:'parent-wrong'},new:{commit:'parent-wrong'}}]);
+  const records=parse(Csv.build(enriched));
+  assert.equal(records[0]['Old commit'],'old-file');assert.equal(records[0]['New commit'],'new-file');
+  assert.equal(records[0]['Compared old commit'],data.left);assert.equal(records[0]['Compared new commit'],data.right);
+  assert.equal(records[1]['Old commit'],'c'.repeat(40));assert.equal(records[1]['New commit'],'d'.repeat(40));
+  assert.ok(Object.keys(records[0]).every(key=>!(/left|right/i.test(key))));
+  assert.deepEqual(Csv.metadataRequest(data).items,[{old_path:'dem/file',new_path:'dem/file'},{old_path:'dem/module',new_path:'dem/module'}]);
+  assert.throws(()=>Csv.withMetadata(data,[]),/does not match/);
+});
+
+test('metadata enrichment freezes rows, endpoints and folder filters across navigation',async()=>{
+  const b=button();let resolve,seen,saved;
+  const control=Csv.controller(b,{enrich:async report=>{seen=report;await new Promise(r=>resolve=r);return Csv.withMetadata(report,[{old:{commit:'old'},new:{commit:'new'}}]);},
+    save:async csv=>{saved=parse(csv);return 'out.csv';},success(){},cancel:()=>assert.fail(),failure:error=>assert.fail(error)});
+  const first={...report([row('dem/config/f')]),folderTerms:['dem','config']};
+  control.set(first,true);const pending=b.click();
+  control.set(report([row('elsewhere')]),true);first.folderTerms.push('changed');
+  assert.deepEqual(seen.folderTerms,['dem','config']);resolve();await pending;
+  assert.equal(saved[0].Path,'dem/config/f');assert.equal(saved[0]['Old commit'],'old');
+  assert.equal(saved[0]['Folder filters'],'dem; config');
+});
+
+test('download exports exactly the filtered list with old/new paths and absent sides',()=>{
+  const added={...row('dem/config/add','remote-only'),local:null},deleted={...row('dem/config/delete','local-only'),remote:null};
+  const rows=[row('dem/root'),added,deleted,row('dem/config/deep/file'),row('fim/config/skip')];
+  const visible=H.comparisonViewRows([],rows,null,{flat:true,folderTerms:['dem','config'],query:'',filter:'all'}).rows;
+  const data={...report(visible),folderTerms:['dem','config']};
+  assert.deepEqual(visible.map(r=>r.relative_path),['dem/config/add','dem/config/delete','dem/config/deep/file']);
+  const sources=Csv.downloadSources(data);
+  assert.deepEqual(sources[0].paths,['dem/config/delete','dem/config/deep/file']);
+  assert.deepEqual(sources[1].paths,['dem/config/add','dem/config/deep/file']);
+  assert.equal(sources[0].revision,data.left);assert.equal(sources[1].revision,data.right);
+  assert.ok(sources.every(s=>s.kind==='selected-revision'));
+  assert.deepEqual(parse(Csv.build(data)).map(r=>r.Path),visible.map(r=>r.relative_path));
+  assert.equal(Csv.downloadSources({...data,rows:[]}),null);
+  assert.equal(Csv.downloadSources({...data,left:'main'}),null);
 });

@@ -68,9 +68,9 @@ function createComparisonFolderFilter(onChange, storage) {
       const chip = element('span', 'comparison-folder-chip');
       chip.classList.toggle('active', active.has(term));
       const label = element('label', 'comparison-folder-toggle');
-      label.title = `Folder path contains “${term}”`;
+      label.title = `Folder or descendant matches “${term}”`;
       const toggle = element('input'); toggle.type = 'checkbox'; toggle.checked = active.has(term);
-      toggle.setAttribute('aria-label', `Folder path contains “${term}”`);
+      toggle.setAttribute('aria-label', `Folder or descendant matches “${term}”`);
       toggle.addEventListener('change', () => {
         toggle.checked ? active.add(term) : active.delete(term);
         chip.classList.toggle('active', toggle.checked);
@@ -89,7 +89,7 @@ function createComparisonFolderFilter(onChange, storage) {
   function initialize() {
     root = element('div', 'comparison-folder-filter');
     root.setAttribute('role', 'group'); root.setAttribute('aria-label', 'Folder filters, List only');
-    root.title = 'List only · folder path contains any checked keyword · filenames are not matched';
+    root.title = 'List only · includes all descendants; selected subfolders narrow their parent; separate folders combine';
     root.append(element('span', 'comparison-folder-label', 'Folders'));
     chips = element('div', 'comparison-folder-chips'); root.append(chips);
     picker = element('div', 'comparison-folder-picker');

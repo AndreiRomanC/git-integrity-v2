@@ -879,9 +879,14 @@ $('#compareDownload')?.addEventListener('click', async event => {
 });
 $('#gitCompareDownload')?.addEventListener('click', async event => {
   const snapshot = state.commanderExportSnapshot;
-  if (!snapshot || state.commanderComparisonLoading) return;
-  await downloadSnapshots(snapshot.name, snapshot.sources, event.currentTarget);
-  $('#gitCompareDownload').disabled = !state.commanderExportSnapshot || !!state.commanderComparisonLoading;
+  if (!snapshot || state.commanderComparisonLoading || state.commanderComparisonError) return;
+  if (state.compareFlatMode && !commanderComparisonSpec().workspace) {
+    const report = comparisonCsvExports.git.snapshot();
+    const sources = ComparisonCsv.downloadSources(report);
+    if (!sources) return status('Wait for the filtered List to finish, or select matching items.', 'error');
+    await downloadSnapshots(snapshot.name, sources, event.currentTarget);
+  } else await downloadSnapshots(snapshot.name, snapshot.sources, event.currentTarget);
+  renderCommander();
 });
 
 function handleError(error) {
@@ -2213,6 +2218,12 @@ async function saveComparisonCsv(csv) {
 const comparisonCsvExports = Object.fromEntries([['git','gitCompareCsv'],['submodule','subCompareCsv']].map(([mode,id]) => [mode,
   ComparisonCsv.controller($('#'+id), {
     save:saveComparisonCsv,
+    enrich:async report => {
+      if (!invoke) return report;
+      status(`Reading item commits for ${report.rows.length} displayed items…`, 'busy');
+      const metadata = await invoke('comparison_export_commits', ComparisonCsv.metadataRequest(report));
+      return ComparisonCsv.withMetadata(report,metadata);
+    },
     // Search is debounced. Flush only when its field is ahead of the rendered List.
     prepare:report => { if (report && report.query !== refs.search.value.trim().toLowerCase()) renderCommander(); },
     success:(path,count) => status(`CSV exported: ${count} displayed items · ${path}`),
@@ -2537,7 +2548,7 @@ function renderCommander() {
   if (!state.repository) return;
   renderComparisonLocation();
   const download = $('#gitCompareDownload');
-  if (download) download.disabled = !state.commanderExportSnapshot || !!state.commanderComparisonLoading || !!download.dataset.exporting;
+  if (download) download.disabled = !state.commanderExportSnapshot || !!state.commanderComparisonLoading || !!state.commanderComparisonError || !!download.dataset.exporting;
   const localDrive = state.compareMode === 'local-drive';
   const submoduleMode = state.compareMode === 'submodule';
   const historyMode = state.compareMode === 'history';
@@ -2614,13 +2625,21 @@ function renderCommander() {
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
   comparisonDiagnostics.capture({channel:historyMode ? 'folder-history' : spec.workspace ? 'workspace' : 'git',
     snapshot:resolved, context:authorContext, model:authorModel, scopeRows, view, options:viewOptions, blocked:scopeMessage});
-  comparisonCsvExports.git.set(!scopeMessage && resolved ? {
+  const exportReport = !scopeMessage && resolved ? {
     rows, model:authorModel, repository:resolved.repository_path || spec.repositoryPath,
     path:resolved.relative_path ?? state.commanderPath,
     left:branchCompareMode ? resolved.left_revision : `Working tree (HEAD at comparison: ${resolved.local_revision || 'unavailable'})`,
     right:resolved.right_revision || resolved.remote_revision,
     folderTerms, query, changeFilter:state.compareFlatFilter,
-  } : null, flatMode);
+  } : null;
+  comparisonCsvExports.git.set(exportReport, flatMode);
+  if (download) {
+    const filtered = flatMode && branchCompareMode;
+    if (filtered) download.disabled = !ComparisonCsv.ready(exportReport) || !!download.dataset.exporting;
+    download.title = filtered ? 'Download only the displayed differences · all active filters included · Old / New folders'
+      : 'Download both complete folder snapshots';
+    download.setAttribute('aria-label', filtered ? 'Download displayed differences' : 'Download both folder snapshots');
+  }
 
   const remoteBranches = (comparisonBranches() || []).filter(branch => branch.remote);
   refs.remoteRef.innerHTML = remoteBranches.map(branch => `<option value="${esc(branch.name)}" ${branch.name === state.remoteRef ? 'selected' : ''}>${esc(branch.name)}</option>`).join('') || '<option value="">No remote refs</option>';
@@ -2778,7 +2797,7 @@ function renderSubmoduleCompare() {
     : compare?.externalFullName ? 'External module from Browse. Choose left and right revisions, then Compare.' : compare ? 'Choose left and right revisions, then Compare.' : 'Select a submodule and choose Compare submodule.';
   if (refs.subCompareDownload) {
     const ready = Boolean(!compare?.loading && !compare?.error && (compare?.submodulePath || compare?.externalRepositoryName) && compare?.leftRevision && compare?.rightRevision);
-    refs.subCompareDownload.disabled = !ready;
+    refs.subCompareDownload.disabled = !ready || !!refs.subCompareDownload.dataset.exporting;
     refs.subCompareDownload.title = ready
       ? `Export ${revisionDisplay(compare.leftRevision)} and ${revisionDisplay(compare.rightRevision)} to folders on disk`
       : 'Compare two submodule revisions first';
@@ -2817,11 +2836,17 @@ function renderSubmoduleCompare() {
     context:{repositoryPath:state.repository.path, submodulePath:compare?.submodulePath,
       repositoryName:compare?.externalRepositoryName, leftRevision:compare?.leftRevision, rightRevision:compare?.rightRevision},
     options:viewOptions, blocked:scopeMessage});
-  comparisonCsvExports.submodule.set(!scopeMessage && compare?.leftRevision && compare?.rightRevision ? {
+  const exportReport = !scopeMessage && compare?.leftRevision && compare?.rightRevision ? {
     rows, model:authorModel, repository:compare.repositoryPath || compare.externalFullName || compare.submodulePath,
     path:compare.relativePath ?? state.commanderPath, left:compare.leftRevision, right:compare.rightRevision,
     folderTerms, query, changeFilter:state.subCompareFlatFilter,
-  } : null, state.subCompareFlatMode);
+  } : null;
+  comparisonCsvExports.submodule.set(exportReport, state.subCompareFlatMode);
+  if (state.subCompareFlatMode && refs.subCompareDownload) {
+    refs.subCompareDownload.disabled = !ComparisonCsv.ready(exportReport) || !!refs.subCompareDownload.dataset.exporting;
+    refs.subCompareDownload.title = 'Download only the displayed differences · all active filters included · Old / New folders';
+    refs.subCompareDownload.setAttribute('aria-label','Download displayed differences');
+  }
 
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.subCompareFlatFilter !== 'all' || folderTerms.length > 0);
   const upRow = state.commanderPath && !state.subCompareFlatMode ? `<button class="commander-row commander-grid up-row" data-commander-up="1">
@@ -2999,6 +3024,15 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '', o
 
 async function exportSubmoduleCompareSnapshots() {
   const compare = state.submoduleCompare;
+  if (state.subCompareFlatMode) {
+    if (compare?.loading || compare?.error) return;
+    const report = comparisonCsvExports.submodule.snapshot();
+    const sources = ComparisonCsv.downloadSources(report);
+    if (!sources) return status('Wait for the filtered List to finish, or select matching items.', 'error');
+    await downloadSnapshots(compare.name, sources, refs.subCompareDownload);
+    renderSubmoduleCompare();
+    return;
+  }
   const external = Boolean(compare?.externalOwner && compare?.externalRepositoryName);
   if (!compare?.submodulePath && !external) return status('Select a submodule first.', 'error');
   const leftRef = compare.leftRevision || compare.leftRef;
