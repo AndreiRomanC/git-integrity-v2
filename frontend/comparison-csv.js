@@ -5,7 +5,7 @@
     'Old commit', 'New commit', 'Contributors',
     'Included because', 'Evidence commits', 'Repository', 'Folder scope', 'Compared old commit', 'Compared new commit',
     'Author filter', 'Folder filters', 'Search', 'Change filter', 'Exported at (UTC)', 'Item commit details'];
-  const modeName = mode => ({all:'All differences',direct:'Author changes',touched:'Author changes',introduced:'Author changes + merges',merged:'Merges only',shared:'Shared files'})[mode] || 'All differences';
+  const modeName = mode => ({all:'Any author',direct:'Author changes',touched:'Author changes',introduced:'Author changes + merges',merged:'Merges only',shared:'Shared files'})[mode] || 'Any author';
   const label = author => author ? `${author.name || author.email || author.key || ''}${author.name && author.email ? ` <${author.email}>` : ''}` : '';
   const statusName = status => ({'local-only':'Deleted','remote-only':'Added','modified':'Modified','type-changed':'Type changed','same':'Same'})[status] || status || '';
   function cell(value) {
@@ -54,19 +54,19 @@
     yield '\ufeffsep=,'; yield headers.map(cell).join(',');
     for (const [index,row] of report.rows.entries()) {
       const item = report.itemCommits?.[index];
-      const contributors = authors.comparisonAuthorContributors(row, model);
-      const evidence = ['direct','touched','introduced','merged'].includes(mode) ? authors.comparisonAuthorEvidence(row, model)
+      const contributors = row.status === 'same' ? [] : authors.comparisonAuthorContributors(row, model);
+      const evidence = row.status === 'same' ? [] : ['direct','touched','introduced','merged'].includes(mode) ? authors.comparisonAuthorEvidence(row, model)
         : authors.comparisonContributorEvidence(row, model);
       const reason = ['direct','touched','introduced','merged'].includes(mode)
         ? [...new Set(evidence.map(e => { const d = authors.comparisonChangeDescription(e); return d.title + (d.note ? '. ' + d.note : ''); }))].join('; ')
-        : mode === 'shared' ? 'Touched by at least two recorded authors' : 'Compared versions differ';
+        : mode === 'shared' ? 'Touched by at least two recorded authors' : row.status === 'same' ? 'Identical in the compared versions' : 'Compared versions differ';
       const values = [row.relative_path || row.name, statusName(row.status), row.local?.relative_path || (row.local ? row.relative_path : ''),
         row.remote?.relative_path || (row.remote ? row.relative_path : ''), row.local?.kind || 'Absent', row.remote?.kind || 'Absent',
         itemCommit(row.local,item?.old), itemCommit(row.remote,item?.new),
-        contributors.map(label).join('; ') || (contributorState === 'Loaded' ? 'Not identified' : contributorState), reason,
+        contributors.map(label).join('; ') || (row.status === 'same' ? 'N/A (identical)' : contributorState === 'Loaded' ? 'Not identified' : contributorState), reason,
         [...new Set(evidence.map(e => { const repository = e.parent_repository || e.repository_path; return e.commit + (e.date ? ` · ${e.date}` : '') + (repository && repository !== report.repository ? ` (${repository})` : ''); }))].join('; '),
         report.repository, report.path || '/', report.left, report.right, authorFilter,
-        (report.folderTerms || []).join('; '), report.query || '', report.changeFilter === 'all' ? 'Any change type' : statusName(report.changeFilter),
+        (report.folderTerms || []).join('; '), report.query || '', report.changeFilter === 'all' ? 'All differences' : report.changeFilter === 'all-files' ? 'All files' : statusName(report.changeFilter),
         exportedAt, `Old: ${item?.old?.note || (!row.local ? 'Absent' : row.local.kind === 'submodule' ? 'Recorded submodule revision' : 'Not analyzed')} · New: ${item?.new?.note || (!row.remote ? 'Absent' : row.remote.kind === 'submodule' ? 'Recorded submodule revision' : 'Not analyzed')}`];
       yield values.map(cell).join(',');
     }

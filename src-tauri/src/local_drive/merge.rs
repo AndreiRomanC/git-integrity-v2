@@ -167,11 +167,11 @@ fn nested_tracking(root: &Path, items: &ItemMap, enabled: bool) -> BTreeMap<Path
             .then(|| (relative.clone(), super::review::GitLabels::new(&absolute)))
     }).collect()
 }
-fn tracking_state(root: &Path, relative: &Path, labels: &super::review::GitLabels, nested: &BTreeMap<PathBuf, super::review::GitLabels>) -> String {
+fn tracking_state(root: &Path, relative: &Path, directory: bool, labels: &super::review::GitLabels, nested: &BTreeMap<PathBuf, super::review::GitLabels>) -> String {
     for parent in relative.parent().into_iter().flat_map(Path::ancestors) {
-        if let Some(owner) = nested.get(parent) { return owner.state(&root.join(relative)); }
+        if let Some(owner) = nested.get(parent) { return if directory { owner.directory_state(&root.join(relative)) } else { owner.state(&root.join(relative)) }; }
     }
-    labels.state(&root.join(relative))
+    if directory { labels.directory_state(&root.join(relative)) } else { labels.state(&root.join(relative)) }
 }
 
 fn compare_local_directories_inner(left_path: String, right_path: String, ignore_submodules: bool) -> Result<LocalDirectoryComparison, String> {
@@ -279,8 +279,8 @@ fn compare_local_directories_inner(left_path: String, right_path: String, ignore
             right_path: right_record.map(|record| path_string(&right_root, &record.0)),
             item_kind: item_kind.into(), status: status.into(), left_bytes, right_bytes, reviewable,
             left_fingerprint, right_fingerprint,
-            left_git_state: left_record.map(|record| tracking_state(&left_root, &record.0, &left_git, &left_nested)),
-            right_git_state: right_record.map(|record| tracking_state(&right_root, &record.0, &right_git, &right_nested)),
+            left_git_state: left_record.map(|record| tracking_state(&left_root, &record.0, matches!(record.1, ItemKind::Directory), &left_git, &left_nested)),
+            right_git_state: right_record.map(|record| tracking_state(&right_root, &record.0, matches!(record.1, ItemKind::Directory), &right_git, &right_nested)),
             candidate_reason: super::review::reason(relative).into(),
         });
     }

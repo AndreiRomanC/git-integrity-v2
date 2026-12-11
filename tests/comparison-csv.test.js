@@ -25,11 +25,11 @@ test('CSV exports exactly the displayed intersection of folder, author, change-t
   const author={key:'a',name:'Andrei',email:'a@test',paths:rows.slice(0,4).map(r=>r.relative_path),direct_paths:rows.slice(0,4).map(r=>r.relative_path),evidence:{}};
   for(const path of author.paths)author.evidence[path]=[{commit:'proof',parent:'base',kind:'file-change',direct:true,side:'right'}];
   const cache=H.createComparisonAuthorCache(async()=>[author]);const model=cache.get({repositoryPath:'/repo',leftRevision:'a',rightRevision:'b'});await cache.load(model);cache.select(model,'a','direct');
-  const options={flat:true,folderTerms:['dem'],query:'.c',filter:'modified'};
+  const options={flat:true,folderTerms:['work/dem'],query:'.c',filter:'modified'};
   const shown=H.comparisonViewRows(rows,rows,model,options).rows;
   const data=parse(Csv.build({...report(shown),model,folderTerms:options.folderTerms,query:options.query,changeFilter:options.filter}));
   assert.deepEqual(data.map(r=>r.Path),shown.map(r=>r.relative_path));assert.deepEqual(data.map(r=>r.Path),['work/dem/a.c']);
-  assert.equal(data[0]['Author filter'],'Author changes: Andrei <a@test>');assert.equal(data[0]['Folder filters'],'dem');
+  assert.equal(data[0]['Author filter'],'Author changes: Andrei <a@test>');assert.equal(data[0]['Folder filters'],'work/dem');
   assert.equal(data[0]['Search'],'.c');assert.equal(data[0]['Change filter'],'Modified');assert.match(data[0]['Evidence commits'],/proof/);
 });
 
@@ -191,19 +191,19 @@ test('metadata enrichment freezes rows, endpoints and folder filters across navi
   const b=button();let resolve,seen,saved;
   const control=Csv.controller(b,{enrich:async report=>{seen=report;await new Promise(r=>resolve=r);return Csv.withMetadata(report,[{old:{commit:'old'},new:{commit:'new'}}]);},
     save:async csv=>{saved=parse(csv);return 'out.csv';},success(){},cancel:()=>assert.fail(),failure:error=>assert.fail(error)});
-  const first={...report([row('dem/config/f')]),folderTerms:['dem','config']};
+  const first={...report([row('dem/config/f')]),folderTerms:['dem','dem/config']};
   control.set(first,true);const pending=b.click();
   control.set(report([row('elsewhere')]),true);first.folderTerms.push('changed');
-  assert.deepEqual(seen.folderTerms,['dem','config']);resolve();await pending;
+  assert.deepEqual(seen.folderTerms,['dem','dem/config']);resolve();await pending;
   assert.equal(saved[0].Path,'dem/config/f');assert.equal(saved[0]['Old commit'],'old');
-  assert.equal(saved[0]['Folder filters'],'dem; config');
+  assert.equal(saved[0]['Folder filters'],'dem; dem/config');
 });
 
 test('download exports exactly the filtered list with old/new paths and absent sides',()=>{
   const added={...row('dem/config/add','remote-only'),local:null},deleted={...row('dem/config/delete','local-only'),remote:null};
   const rows=[row('dem/root'),added,deleted,row('dem/config/deep/file'),row('fim/config/skip')];
-  const visible=H.comparisonViewRows([],rows,null,{flat:true,folderTerms:['dem','config'],query:'',filter:'all'}).rows;
-  const data={...report(visible),folderTerms:['dem','config']};
+  const visible=H.comparisonViewRows([],rows,null,{flat:true,folderTerms:['dem','dem/config'],query:'',filter:'all'}).rows;
+  const data={...report(visible),folderTerms:['dem','dem/config']};
   assert.deepEqual(visible.map(r=>r.relative_path),['dem/config/add','dem/config/delete','dem/config/deep/file']);
   const sources=Csv.downloadSources(data);
   assert.deepEqual(sources[0].paths,['dem/config/delete','dem/config/deep/file']);
@@ -213,4 +213,16 @@ test('download exports exactly the filtered list with old/new paths and absent s
   assert.deepEqual(parse(Csv.build(data)).map(r=>r.Path),visible.map(r=>r.relative_path));
   assert.equal(Csv.downloadSources({...data,rows:[]}),null);
   assert.equal(Csv.downloadSources({...data,left:'main'}),null);
+});
+
+
+test('Same CSV and Download contain exactly visible identical items with honest explanations', () => {
+  const all=[row('dem/config/same.c','same'),row('dem/changed.c'),row('fim/same.c','same')];
+  const visible=H.comparisonViewRows([],all,null,{flat:true,filter:'same',folderTerms:['dem']}).rows;
+  const r={...report(visible),changeFilter:'same',folderTerms:['dem']};
+  const data=parse(Csv.build(r));assert.equal(data.length,1);
+  assert.equal(data[0].Change,'Same');assert.equal(data[0]['Included because'],'Identical in the compared versions');
+  assert.equal(data[0]['Change filter'],'Same');assert.equal(data[0]['Author filter'],'Any author');
+  assert.deepEqual(Csv.downloadSources(r).map(source=>source.paths),[['dem/config/same.c'],['dem/config/same.c']]);
+  assert.equal(parse(Csv.build({...r,changeFilter:'all-files'}))[0]['Change filter'],'All files');
 });

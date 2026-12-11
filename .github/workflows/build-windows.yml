@@ -17,7 +17,7 @@ jobs:
       - name: Verify comparison filters and CSV selection
         shell: pwsh
         run: |
-          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js
+          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js tests/local-cleanup.test.js tests/local-drive.test.js
           if ($LASTEXITCODE -ne 0) { throw "Comparison filter/export frontend regression checks failed." }
 
       - name: Compile library regression tests once
@@ -76,6 +76,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Settings regression checks failed." }
           & $tests[0] repository::module_cache::tests --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Inspect cache regression checks failed." }
+          & $tests[0] comparison_all_files --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "All files / Same comparison regression checks failed." }
           & $tests[0] repository::comparison_export::tests --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Comparison item commit regression checks failed." }
           & $tests[0] repository::comparison_csv::tests --test-threads=1

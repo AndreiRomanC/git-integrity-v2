@@ -83,11 +83,11 @@ pub async fn comparison_context(repository_path: String) -> Result<ComparisonCon
 }
 
 #[tauri::command]
-pub async fn compare_workspace_revision(repository_path: String, relative_path: String, revision: String, flat: bool) -> Result<CommanderDirectory, String> {
+pub async fn compare_workspace_revision(repository_path: String, relative_path: String, revision: String, flat: bool, include_same: Option<bool>) -> Result<CommanderDirectory, String> {
     off_main_thread(move || {
         validate_path(&repository_path)?;
         Repository::open(&repository_path).map_err(|e| e.message().to_string())?;
-        if flat { compare_workspace_file_list_exact(&repository_path, &relative_path, &revision) }
+        if flat { compare_workspace_file_list_with_same(&repository_path, &relative_path, &revision, include_same.unwrap_or(false)) }
         else { compare_workspace_directory_exact(repository_path, relative_path, revision) }
     }).await
 }

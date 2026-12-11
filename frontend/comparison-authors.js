@@ -99,6 +99,7 @@ function createComparisonAuthorCache(invoke, capacity = 4) {
   };
 }
 function comparisonAuthorMatches(row, model) {
+  if (row.status === 'same' && comparisonAuthorMode(model) !== 'all') return false;
   if (comparisonAuthorMode(model) === 'shared') return comparisonAuthorContributors(row, model).length >= 2;
   return !model?.paths || comparisonRowPaths(row)
     .some(path => path && model.paths.has(path));
@@ -122,10 +123,11 @@ async function loadComparisonLeafScope(scope, load, retry = false) {
 }
 // Filter leaves first, then project them onto the current directory. Never
 // union unrelated children's authors to call a folder a "Shared file".
+function comparisonIncludesSame(filter) { return filter === 'all-files' || filter === 'same'; }
 function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query = '', filter = 'all', folderTerms = []} = {}) {
-  const keywords = flat ? folderTerms.map(term => term.trim().replace(/\\/g, '/').toLowerCase()).filter(Boolean) : [];
+  const keywords = flat ? folderTerms.map(term => term.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).filter(Boolean) : [];
   const folderMatches = comparisonFolderMatcher(leafRows || [], keywords);
-  const visible = row => (filter === 'all' || row.status === filter) && folderMatches(row) && (!query ||
+  const visible = row => (filter === 'all-files' || (filter === 'all' ? row.status !== 'same' : row.status === filter)) && folderMatches(row) && (!query ||
     [row.name, ...comparisonRowPaths(row)].filter(Boolean).join(' ').toLowerCase().includes(query));
   const candidates = (leafRows || []).filter(visible);
   const matching = candidates.filter(row => comparisonAuthorMatches(row, model));
@@ -140,66 +142,36 @@ function comparisonViewRows(directoryRows, leafRows, model, {flat = false, query
   }
   const exact = new Set(matching.flatMap(comparisonRowPaths));
   const filtered = comparisonAuthorMode(model) !== 'all';
-  const rows = flat ? matching : !filtered && filter === 'all' && !query ? directoryRows
+  const rows = flat ? matching : !filtered && ['all','all-files'].includes(filter) && !query ? directoryRows.filter(visible)
     : leafRows === null ? (filtered ? [] : directoryRows.filter(visible))
     : directoryRows.filter(row => comparisonRowPaths(row).some(path => exact.has(path) ||
       ((row.local?.kind === 'folder' || row.remote?.kind === 'folder' || row.local?.kind === 'submodule' || row.remote?.kind === 'submodule') && descendants.has(path))));
   return {rows, candidates, matching, descendants};
 }
-// Build folder relationships from the full comparison population BEFORE author,
-// type or search filters. Thus changing those filters cannot broaden a parent.
+// Folder paths never include a file basename. Submodule pointers are selectable containers.
 function comparisonFolders(row) {
   const sides = [row.local, row.remote].filter(Boolean);
   const entries = [{relative_path:row.relative_path, kind:sides.some(side => ['folder','submodule'].includes(side.kind)) ? 'folder' : 'file'}, ...sides];
   return [...new Set(entries.map(entry => {
-    const path = (entry.relative_path || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const path = (entry.relative_path || '').replace(/\\/g, '/').replace(/\/+$/, '');
     return ['folder','submodule'].includes(entry.kind) ? path : path.slice(0, Math.max(0, path.lastIndexOf('/')));
   }))];
 }
-function comparisonFolderMatcher(rows, terms) {
-  if (!terms.length) return () => true;
-  const roots = terms.map(() => new Set()), owners = new Map();
+// Candidate names are only suggestions. Selection is an exact Git path;
+// it must not change when the diff population or another filter changes.
+function comparisonFolderPaths(rows) {
+  const paths = new Set();
   for (const row of rows) for (const folder of comparisonFolders(row)) {
-    terms.forEach((term, index) => {
-      const start = folder.indexOf(term.replace(/\/+$/, ''));
-      if (start < 0) return;
-      const end = folder.indexOf('/', start + term.replace(/\/+$/, '').length);
-      roots[index].add(end < 0 ? folder : folder.slice(0, end));
-    });
+    const parts = folder.split('/').filter(Boolean);
+    while (parts.length) { paths.add(parts.join('/')); parts.pop(); }
   }
-  roots.forEach((paths,index) => { for (const path of paths) {
-    if (!owners.has(path)) owners.set(path,new Set()); owners.get(path).add(index);
-  }});
-  const parents = terms.map(() => new Set());
-  roots.forEach((paths,child) => { for (const path of paths) {
-    const parts = path.split('/'); parts.pop();
-    while (parts.length) {
-      for (const parent of owners.get(parts.join('/')) || []) if (child !== parent) parents[child].add(parent);
-      parts.pop();
-    }
-  }});
-  // Explicit subpaths still narrow their parent when the child has no diff.
-  terms.forEach((child, ci) => terms.forEach((parent, pi) => {
-    if (ci !== pi && (child.startsWith(parent + '/') || child.includes('/' + parent + '/'))) parents[ci].add(pi);
-  }));
-  const reaches = (from, target, seen = new Set()) => {
-    if (from === target) return true;
-    if (seen.has(from)) return false; seen.add(from);
-    return [...parents[from]].some(parent => reaches(parent,target,seen));
-  };
-  // Repeated keywords in contradictory directory orders are ambiguous. Keep
-  // those groups independent; explicit relative paths disambiguate them.
-  const cleanParents = parents.map((set,child) => new Set([...set].filter(parent => !reaches(parent,child))));
-  const refined = new Set(cleanParents.flatMap(set => [...set]));
-  const cache = new Map(), within = (path,root) => path === root || path.startsWith(root + '/');
-  function effective(index) {
-    if (cache.has(index)) return cache.get(index);
-    const ancestors = [...cleanParents[index]].flatMap(effective);
-    const paths = [...roots[index]].filter(path => !cleanParents[index].size || ancestors.some(root => within(path,root)));
-    cache.set(index,paths); return paths;
-  }
-  const selectedRoots = terms.flatMap((_,index) => refined.has(index) ? [] : effective(index));
-  return row => comparisonFolders(row).some(folder => selectedRoots.some(root => within(folder,root)));
+  return [...paths].sort((a,b) => a.localeCompare(b));
+}
+function comparisonFolderMatcher(_rows, paths) {
+  if (!paths.length) return () => true;
+  const selected = [...new Set(paths)];
+  const leaves = selected.filter(parent => !selected.some(child => child !== parent && child.startsWith(parent + '/')));
+  return row => comparisonFolders(row).some(folder => leaves.some(path => folder === path || folder.startsWith(path + '/')));
 }
 function comparisonAuthorMode(model) {
   return model?.mode || (model?.selected ? 'touched' : 'all');
@@ -396,7 +368,7 @@ function comparisonAuthorEmptyMessage(model) {
     if (model.strictResult?.error) return 'Surviving-contribution analysis could not finish. No results were applied; see the error above.';
     if (!model.strictResult?.result || model.strictResult?.pending) return 'Checking surviving contributions…';
   }
-  return 'No changed files match this filter';
+  return 'No items match the current filters';
 }
 function comparisonAuthorDiagnostic(model, totalRows, shownRows, otherFilterActive) {
   const mode = comparisonAuthorMode(model);
@@ -452,4 +424,4 @@ function workspaceComparisonAuthorContext(result) {
       [row.relative_path, row.local?.relative_path, row.remote?.relative_path].filter(Boolean)))].sort(),
   };
 }
-if (typeof module !== 'undefined' && module.exports) module.exports = { comparisonIsDirectWitness, comparisonIsIntroducedWitness, comparisonIntroducedAuthorPaths, comparisonChangeDescription, comparisonMergeSourceIncomplete, comparisonMergeSourceChanges, comparisonUsesIntroductions, comparisonMergeAuthorPaths, comparisonIsMergeWitness, loadComparisonMergeSource, comparisonBranchAuthorPaths, createComparisonAuthorCache, loadComparisonLeafScope, comparisonViewRows, comparisonAuthorMatches, comparisonAuthorPartition, comparisonRowPaths, scopedComparisonAuthorContext, comparisonAuthorMode, comparisonAuthorStrict, comparisonAuthorContributors, comparisonContributorEvidence, comparisonStructuralEvidence, comparisonEvidenceDiagnostic, comparisonAuthorEmptyMessage, comparisonAuthorDiagnostic, comparisonAuthorEvidence, comparisonParentContext, workspaceComparisonAuthorContext };
+if (typeof module !== 'undefined' && module.exports) module.exports = { comparisonFolderPaths, comparisonIncludesSame, comparisonIsDirectWitness, comparisonIsIntroducedWitness, comparisonIntroducedAuthorPaths, comparisonChangeDescription, comparisonMergeSourceIncomplete, comparisonMergeSourceChanges, comparisonUsesIntroductions, comparisonMergeAuthorPaths, comparisonIsMergeWitness, loadComparisonMergeSource, comparisonBranchAuthorPaths, createComparisonAuthorCache, loadComparisonLeafScope, comparisonViewRows, comparisonAuthorMatches, comparisonAuthorPartition, comparisonRowPaths, scopedComparisonAuthorContext, comparisonAuthorMode, comparisonAuthorStrict, comparisonAuthorContributors, comparisonContributorEvidence, comparisonStructuralEvidence, comparisonEvidenceDiagnostic, comparisonAuthorEmptyMessage, comparisonAuthorDiagnostic, comparisonAuthorEvidence, comparisonParentContext, workspaceComparisonAuthorContext };

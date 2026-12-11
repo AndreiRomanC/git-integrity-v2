@@ -295,8 +295,8 @@ test('status dropdown behavior is retained and metadata remains opt-in without a
   const index=fs.readFileSync(path.join(__dirname,'../frontend/index.html'),'utf8');
   for (const id of ['gitCompareFlatFilter','subCompareFlatFilter']) {
     const select=index.match(new RegExp(`<select id="${id}">(.*?)</select>`))[1];
-    assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),['all','modified','local-only','remote-only','type-changed']);
-    assert.match(select,/Any change type/);
+    assert.deepEqual([...select.matchAll(/value="([^"]+)"/g)].map(m=>m[1]),['all','all-files','modified','local-only','remote-only','type-changed','same']);
+    assert.match(select,/All differences/);
   }
   const cache=createComparisonAuthorCache(()=>assert.fail('no automatic metadata walk'));
   const ui=renderer(cache), model=ui.render();

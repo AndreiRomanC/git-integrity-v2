@@ -13,6 +13,7 @@ checkout_commit
 combine_local_commits
 comparison_authors
 comparison_diagnostic_log
+comparison_export_commits
 comparison_introductions
 comparison_merge_source
 export_comparison_csv

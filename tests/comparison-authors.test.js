@@ -181,12 +181,12 @@ test('strict failure and pending analysis are not presented as a successful empt
   assert.match(comparisonAuthorEmptyMessage(model), /Checking surviving contributions/);
   model.strictResult = {error:'budget exceeded'};
   assert.match(comparisonAuthorEmptyMessage(model), /could not finish/);
-  assert.doesNotMatch(comparisonAuthorEmptyMessage(model), /No changed files match/);
+  assert.doesNotMatch(comparisonAuthorEmptyMessage(model), /No items match/);
   model.strictResult = {result:{paths:[]}};
-  assert.equal(comparisonAuthorEmptyMessage(model), 'No changed files match this filter');
+  assert.equal(comparisonAuthorEmptyMessage(model), 'No items match the current filters');
   model.directOnly = false;
   model.strictResult = {error:'previous failure'};
-  assert.equal(comparisonAuthorEmptyMessage(model), 'No changed files match this filter');
+  assert.equal(comparisonAuthorEmptyMessage(model), 'No items match the current filters');
 });
 
 test('per-file evidence uses selected identity and active mode without including other paths', async () => {

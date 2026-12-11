@@ -8890,6 +8890,7 @@ fn workdir_diff_file_entry(repository_path: &str, path: Option<&Path>) -> Option
     Some(CommanderEntry { name, relative_path, kind: "file".into(), size: metadata.len(), revision: None })
 }
 
+#[cfg(test)]
 fn compare_git_tree_file_list(repository_path: &str, relative_path: &str, left_ref: &str, right_ref: &str) -> Result<RevisionCompareDirectory, String> {
     compare_git_snapshots(repository_path, relative_path, left_ref, right_ref, true)
 }
@@ -8909,6 +8910,10 @@ fn snapshot_pair_row(left: Option<GitTreeEntry>, right: Option<GitTreeEntry>) ->
 }
 
 fn compare_git_snapshots(repository_path: &str, relative_path: &str, left_ref: &str, right_ref: &str, flat: bool) -> Result<RevisionCompareDirectory, String> {
+    compare_git_snapshots_with_same(repository_path, relative_path, left_ref, right_ref, flat, false)
+}
+
+fn compare_git_snapshots_with_same(repository_path: &str, relative_path: &str, left_ref: &str, right_ref: &str, flat: bool, include_same: bool) -> Result<RevisionCompareDirectory, String> {
     let started = Instant::now();
     let relative = safe_relative_path(relative_path)?;
     let relative_path = normalized(&relative);
@@ -8936,7 +8941,7 @@ fn compare_git_snapshots(repository_path: &str, relative_path: &str, left_ref: &
     let atomic_scope = [&left_scope, &right_scope].iter().any(|entry| entry.as_ref().is_some_and(|e| e.entry.kind != "folder"));
     let scope_note = atomic_scope.then(|| format!("At this path: left = {left_kind}; right = {right_kind}. {}",
         if left_kind == "submodule" || right_kind == "submodule" { "Submodules are commit references; their internal files are not expanded." }
-        else { "List shows the changed entries in the parent repository." }));
+        else { "List shows entries at this path in the parent repository." }));
     perf_log(&format!("comparison_read: repo={} scope={} left={left_revision} right={right_revision} left_kind={left_kind} right_kind={right_kind} flat={flat} stage=scope result=ok",
         anonymized_repository_id(repository_path), anonymized_repository_id(&relative_path)), started.elapsed());
     if !flat {
@@ -8960,7 +8965,7 @@ fn compare_git_snapshots(repository_path: &str, relative_path: &str, left_ref: &
     let mut options = git2::DiffOptions::new();
     // Comparing two committed snapshots must not hide gitlink changes due to
     // working-tree ignore settings. No submodule repository is opened here.
-    options.ignore_submodules(false).include_typechange(true);
+    options.ignore_submodules(false).include_typechange(true).include_unmodified(include_same);
     if !relative_path.is_empty() { options.pathspec(&relative_path); }
     let diff = repo.diff_tree_to_tree(Some(&left_tree), Some(&right_tree), Some(&mut options)).map_err(|e| failed("both", "diff-trees", e))?;
     let mut rows = Vec::new();
@@ -8974,6 +8979,7 @@ fn compare_git_snapshots(repository_path: &str, relative_path: &str, left_ref: &
             git2::Delta::Added => "remote-only",
             git2::Delta::Deleted => "local-only",
             git2::Delta::Typechange => "type-changed",
+            git2::Delta::Unmodified => "same",
             _ => "modified",
         }.to_string();
         let relative_path = local.as_ref().or(remote.as_ref()).map(|entry| entry.relative_path.clone()).unwrap_or_default();
@@ -8997,6 +9003,10 @@ fn compare_remote_file_list_inner(repository_path: &str, relative_path: &str, re
 // Exact owner/ref: history comparisons must never substitute a submodule's
 // default remote for the revision explicitly selected by the user.
 fn compare_workspace_file_list_exact(repository_path: &str, relative_path: &str, remote_ref: &str) -> Result<CommanderDirectory, String> {
+    compare_workspace_file_list_with_same(repository_path, relative_path, remote_ref, false)
+}
+
+fn compare_workspace_file_list_with_same(repository_path: &str, relative_path: &str, remote_ref: &str, include_same: bool) -> Result<CommanderDirectory, String> {
     let relative = safe_relative_path(relative_path)?;
     let relative_path = normalized(&relative);
     let commit = resolve_commit(repository_path, remote_ref)?;
@@ -9009,7 +9019,7 @@ fn compare_workspace_file_list_exact(repository_path: &str, relative_path: &str,
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_typechange(true)
-        .include_unmodified(false);
+        .include_unmodified(include_same);
     let diff = repo.diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options)).map_err(|error| error.message().to_string())?;
     let mut rows = Vec::new();
     for delta in diff.deltas() {
@@ -9024,6 +9034,7 @@ fn compare_workspace_file_list_exact(repository_path: &str, relative_path: &str,
             git2::Delta::Added | git2::Delta::Untracked => "local-only",
             git2::Delta::Deleted => "remote-only",
             git2::Delta::Typechange => "type-changed",
+            git2::Delta::Unmodified => "same",
             _ => "modified",
         }.to_string();
         let relative_path = local.as_ref().or(remote.as_ref()).map(|entry| entry.relative_path.clone()).unwrap_or_default();
@@ -9250,10 +9261,10 @@ pub async fn compare_git_revisions_directory(repository_path: String, relative_p
 }
 
 #[tauri::command]
-pub async fn compare_git_revisions_file_list(repository_path: String, relative_path: String, left_ref: String, right_ref: String) -> Result<RevisionCompareDirectory, String> {
+pub async fn compare_git_revisions_file_list(repository_path: String, relative_path: String, left_ref: String, right_ref: String, include_same: Option<bool>) -> Result<RevisionCompareDirectory, String> {
     off_main_thread(move || {
         validate_path(&repository_path)?;
-        compare_git_tree_file_list(&repository_path, &relative_path, &left_ref, &right_ref)
+        compare_git_snapshots_with_same(&repository_path, &relative_path, &left_ref, &right_ref, true, include_same.unwrap_or(false))
     }).await
 }
 
@@ -9265,12 +9276,12 @@ fn compare_submodule_revisions_directory_inner(repository_path: String, submodul
 }
 
 #[tauri::command]
-pub async fn compare_submodule_revisions_file_list(repository_path: String, submodule_path: String, relative_path: String, left_ref: String, right_ref: String) -> Result<RevisionCompareDirectory, String> {
+pub async fn compare_submodule_revisions_file_list(repository_path: String, submodule_path: String, relative_path: String, left_ref: String, right_ref: String, include_same: Option<bool>) -> Result<RevisionCompareDirectory, String> {
     off_main_thread(move || {
         validate_path(&repository_path)?;
         let absolute = validate_submodule(&repository_path, &submodule_path)?;
         let submodule_repository = absolute.to_string_lossy().into_owned();
-        compare_git_tree_file_list(&submodule_repository, &relative_path, &left_ref, &right_ref)
+        compare_git_snapshots_with_same(&submodule_repository, &relative_path, &left_ref, &right_ref, true, include_same.unwrap_or(false))
     }).await
 }
 
@@ -9284,11 +9295,11 @@ pub async fn compare_github_module_revisions_directory(repository_path: String, 
 }
 
 #[tauri::command]
-pub async fn compare_github_module_revisions_file_list(repository_path: String, owner: String, repository_name: String, relative_path: String, left_ref: String, right_ref: String) -> Result<RevisionCompareDirectory, String> {
+pub async fn compare_github_module_revisions_file_list(repository_path: String, owner: String, repository_name: String, relative_path: String, left_ref: String, right_ref: String, include_same: Option<bool>) -> Result<RevisionCompareDirectory, String> {
     off_main_thread(move || {
         let cache = ensure_github_module_cache(&repository_path, &owner, &repository_name, &[&left_ref, &right_ref])?;
         let cache_path = cache.to_string_lossy().into_owned();
-        compare_git_tree_file_list(&cache_path, &relative_path, &left_ref, &right_ref)
+        compare_git_snapshots_with_same(&cache_path, &relative_path, &left_ref, &right_ref, true, include_same.unwrap_or(false))
     }).await
 }
 
@@ -10279,6 +10290,9 @@ mod tests {
                 let list = compare_git_tree_file_list(&path, "unit", left, right).unwrap();
                 assert!(list.rows.iter().any(|r| r.relative_path == "unit"));
                 assert!(list.rows.iter().any(|r| r.relative_path == "unit/inside.txt"));
+                let all = compare_git_snapshots_with_same(&path, "unit", left, right, true, true).unwrap();
+                assert_eq!(all.rows.iter().map(|r| (&r.relative_path, &r.status)).collect::<Vec<_>>(),
+                    list.rows.iter().map(|r| (&r.relative_path, &r.status)).collect::<Vec<_>>());
                 assert_eq!(tree.scope_note, list.scope_note);
                 assert_eq!(tree.left_revision, *left);
                 assert_eq!(tree.right_revision, *right);
@@ -10356,7 +10370,7 @@ mod tests {
         let revision = resolve_commit(&path, "HEAD").unwrap();
         let missing_child = root.join("missing-child");
         fs::create_dir(&missing_child).unwrap();
-        let call = |path: String| tauri::async_runtime::block_on(compare_git_revisions_file_list(path, "".into(), revision.clone(), revision.clone()));
+        let call = |path: String| tauri::async_runtime::block_on(compare_git_revisions_file_list(path, "".into(), revision.clone(), revision.clone(), None));
         assert!(call(missing_child.to_string_lossy().into_owned()).err().unwrap().contains("exact comparison repository"));
         assert!(call(path.clone()).unwrap().rows.is_empty());
         let bare = root.join("snapshot.git");
@@ -10389,7 +10403,7 @@ mod tests {
         let branch = run_git_capture(root, &["symbolic-ref", "HEAD"]);
         for revision in [&old, &head] {
             for flat in [false, true] {
-                let result = tauri::async_runtime::block_on(comparison::compare_workspace_revision(path.clone(), "src".into(), revision.clone(), flat)).unwrap();
+                let result = tauri::async_runtime::block_on(comparison::compare_workspace_revision(path.clone(), "src".into(), revision.clone(), flat, None)).unwrap();
                 assert_eq!(result.remote_revision, *revision);
                 assert_eq!(result.local_revision.as_deref(), Some(head.as_str()));
                 assert!(result.rows.iter().all(|r| r.relative_path.starts_with("src/")));
@@ -10413,6 +10427,72 @@ mod tests {
         assert_eq!(run_git_capture(root, &["symbolic-ref", "HEAD"]), branch);
         assert_eq!(fs::read_to_string(root.join("outside.txt")).unwrap(), "unrelated local work");
         assert_eq!(fs::read_to_string(root.join("src/edited.txt")).unwrap(), "unstaged\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn comparison_all_files_opt_in_preserves_status_scope_and_gitlinks() {
+        let path = unique_status_epoch_test_path("all-files");
+        let root = Path::new(&path);
+        create_libgit2_repository(root, "README.md");
+        run_git(root, &["config", "user.name", "Test User"]);
+        run_git(root, &["config", "user.email", "test@example.com"]);
+        fs::create_dir_all(root.join("unchanged/deep")).unwrap();
+        for file in ["unchanged/deep/same.txt", "modified.txt", "deleted.txt", "mode.txt"] {
+            fs::write(root.join(file), "before\n").unwrap();
+        }
+        run_git(root, &["add", "."]);
+        let pointer = "1111111111111111111111111111111111111111";
+        run_git(root, &["update-index", "--add", "--cacheinfo", &format!("160000,{pointer},vendor/unit")]);
+        run_git(root, &["commit", "-m", "Old"]);
+        let old = resolve_commit(&path, "HEAD").unwrap();
+        fs::write(root.join("modified.txt"), "after\n").unwrap();
+        fs::write(root.join("added.txt"), "new\n").unwrap();
+        run_git(root, &["add", "modified.txt", "added.txt"]);
+        run_git(root, &["rm", "deleted.txt"]);
+        run_git(root, &["update-index", "--chmod=+x", "mode.txt"]);
+        run_git(root, &["commit", "-m", "New"]);
+        let new = resolve_commit(&path, "HEAD").unwrap();
+        let index = fs::read(root.join(".git/index")).unwrap();
+        for (left,right) in [(&old,&new),(&new,&old)] {
+            let baseline = compare_git_tree_file_list(&path, "", left, right).unwrap();
+            let all = compare_git_snapshots_with_same(&path, "", left, right, true, true).unwrap();
+            assert_eq!(baseline.rows.len(), 4);
+            assert_eq!(all.rows.len(), 7);
+            for row in &baseline.rows {
+                assert_eq!(all.rows.iter().find(|r| r.relative_path == row.relative_path).unwrap().status, row.status);
+            }
+            for file in ["README.md", "unchanged/deep/same.txt", "vendor/unit"] {
+                assert_eq!(all.rows.iter().find(|r| r.relative_path == file).unwrap().status, "same");
+            }
+            let module = all.rows.iter().find(|r| r.relative_path == "vendor/unit").unwrap();
+            assert_eq!(module.local.as_ref().unwrap().revision.as_deref(), Some(pointer));
+            assert_eq!(module.remote.as_ref().unwrap().revision.as_deref(), Some(pointer));
+            let scoped = compare_git_snapshots_with_same(&path, "unchanged", left, right, true, true).unwrap();
+            assert_eq!(scoped.rows.len(), 1);assert_eq!(scoped.rows[0].relative_path, "unchanged/deep/same.txt");
+        }
+        assert!(compare_git_tree_file_list(&path, "", &new, &new).unwrap().rows.is_empty());
+        let identical = compare_git_snapshots_with_same(&path, "", &new, &new, true, true).unwrap();
+        assert_eq!(identical.rows.len(), 6);assert!(identical.rows.iter().all(|r| r.status == "same"));
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert_eq!(resolve_commit(&path, "HEAD").unwrap(), new);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn comparison_all_files_workspace_includes_same_without_losing_untracked() {
+        let path = unique_status_epoch_test_path("all-files-workspace");let root = Path::new(&path);
+        create_libgit2_repository(root, "same.txt");
+        let head = resolve_commit(&path, "HEAD").unwrap();
+        fs::write(root.join("new.txt"), "untracked").unwrap();
+        let before = fs::read(root.join(".git/index")).unwrap();
+        let all = compare_workspace_file_list_with_same(&path, "", &head, true).unwrap();
+        assert_eq!(all.rows.len(), 2);
+        assert_eq!(all.rows.iter().find(|r| r.relative_path == "same.txt").unwrap().status, "same");
+        assert_eq!(all.rows.iter().find(|r| r.relative_path == "new.txt").unwrap().status, "local-only");
+        assert_eq!(compare_workspace_file_list_exact(&path, "", &head).unwrap().rows.len(), 1);
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -10517,12 +10597,12 @@ mod tests {
         let new = resolve_commit(&sub_path, "HEAD").unwrap();
         let parent_index = fs::read(parent.join(".git/index")).unwrap();
         for flat in [false, true] {
-            let module = tauri::async_runtime::block_on(comparison::compare_workspace_revision(sub_path.clone(), "".into(), new.clone(), flat)).unwrap();
+            let module = tauri::async_runtime::block_on(comparison::compare_workspace_revision(sub_path.clone(), "".into(), new.clone(), flat, None)).unwrap();
             assert_eq!(module.remote_revision, new); // Not the remote-tracking ref at old.
             assert!(module.rows.iter().all(|r| r.status == "same"));
-            let changed = tauri::async_runtime::block_on(comparison::compare_workspace_revision(sub_path.clone(), "".into(), old.clone(), flat)).unwrap();
+            let changed = tauri::async_runtime::block_on(comparison::compare_workspace_revision(sub_path.clone(), "".into(), old.clone(), flat, None)).unwrap();
             assert!(changed.rows.iter().any(|r| r.relative_path == "module.txt" && r.status == "modified"));
-            let parent_result = tauri::async_runtime::block_on(comparison::compare_workspace_revision(parent_path.clone(), "".into(), parent_head.clone(), flat)).unwrap();
+            let parent_result = tauri::async_runtime::block_on(comparison::compare_workspace_revision(parent_path.clone(), "".into(), parent_head.clone(), flat, None)).unwrap();
             assert!(parent_result.rows.iter().any(|r| r.relative_path == "dep" && r.status == "modified" && r.local.as_ref().unwrap().kind == "submodule"));
         }
         let gitlink = tauri::async_runtime::block_on(comparison::compare_workspace_revision_file(parent_path.clone(), "dep".into(), parent_head.clone())).unwrap();
@@ -10545,7 +10625,7 @@ mod tests {
         assert!(tauri::async_runtime::block_on(comparison::comparison_context(root.join("empty-module").to_string_lossy().into_owned())).is_err());
         for (scope, revision) in [("", "nonexistent-ref"), ("../outside", "HEAD")] {
             for flat in [false, true] {
-                assert!(tauri::async_runtime::block_on(comparison::compare_workspace_revision(path.clone(), scope.into(), revision.into(), flat)).is_err());
+                assert!(tauri::async_runtime::block_on(comparison::compare_workspace_revision(path.clone(), scope.into(), revision.into(), flat, None)).is_err());
             }
         }
         fs::remove_dir_all(root).unwrap();

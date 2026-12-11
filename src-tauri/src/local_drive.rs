@@ -112,7 +112,7 @@ fn list_local_directory_inner(path: String) -> Result<LocalDriveDirectory, Strin
             kind: kind.into(),
             size: if metadata.is_file() { metadata.len() } else { 0 },
             modified,
-            git_state: git_labels.state(&canonical.join(item.file_name())),
+            git_state: if kind == "folder" { git_labels.directory_state(&canonical.join(item.file_name())) } else { git_labels.state(&canonical.join(item.file_name())) },
             candidate_reason: if metadata.is_file() { review::reason(&item_path).into() } else { String::new() },
             fingerprint: review::fingerprint(&metadata),
         });

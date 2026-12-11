@@ -227,3 +227,62 @@ fn review_original_and_canonical_paths_share_the_same_git_owner() {
     assert_eq!(scoped.state(&nested.join("a.c")), "tracked");
     assert_eq!(scoped.state(&fs::canonicalize(&nested).unwrap().join("a.c")), "tracked");
 }
+
+#[test]
+fn review_case_insensitive_index_folder_agrees_with_its_file() {
+    let f = Fixture::new(); let repo = git2::Repository::init(&f.0).unwrap();
+    repo.config().unwrap().set_bool("core.ignorecase", true).unwrap();
+    f.file("Work/DEM/deep/file.c"); f.file("work-other/new.c");
+    let mut index = repo.index().unwrap(); index.add_path(Path::new("Work/DEM/deep/file.c")).unwrap(); index.write().unwrap();
+    let labels = GitLabels::new(&f.0);
+    assert_eq!(labels.state(&f.0.join("work/DEM/deep/file.c")), "tracked");
+    assert_eq!(labels.state(&f.0.join("work")), "tracked");
+    assert_eq!(labels.state(&f.0.join("work/DEM")), "tracked");
+    assert_eq!(labels.state(&f.0.join("work-other")), "untracked");
+}
+
+#[test]
+fn review_scan_includes_nested_working_trees_with_their_own_tracking_when_requested() {
+    let f = Fixture::new(); git2::Repository::init(&f.0).unwrap();
+    f.file("outer.bak"); let nested = f.0.join("nested");
+    fs::create_dir(&nested).unwrap(); let repo = git2::Repository::init(&nested).unwrap();
+    f.file("nested/tracked.bak"); f.file("nested/new.tmp"); f.file("nested/.git/private.bak");
+    let mut index = repo.index().unwrap(); index.add_path(Path::new("tracked.bak")).unwrap(); index.write().unwrap();
+    git2::Repository::init_bare(f.0.join("cache.git")).unwrap(); f.file("cache.git/private.bak");
+    let report = scan_with_repositories(f.root(), 1000, true).unwrap();
+    assert_eq!(report.items.len(), 3);assert!(!report.truncated);
+    assert_eq!(report.items.iter().find(|i| i.name == "tracked.bak").unwrap().git_state, "tracked");
+    assert_eq!(report.items.iter().find(|i| i.name == "new.tmp").unwrap().git_state, "untracked");
+    assert!(report.items.iter().all(|i| i.name != "private.bak"));
+    let labels = GitLabels::new(&f.0);
+    assert_eq!(labels.directory_state(&nested), "repository");
+    fs::create_dir(f.0.join("empty")).unwrap();assert_eq!(labels.directory_state(&f.0.join("empty")), "untracked-folder");
+}
+
+#[test]
+fn review_case_sensitive_index_does_not_conflate_distinct_folder_names() {
+    let f = Fixture::new(); let repo = git2::Repository::init(&f.0).unwrap();
+    repo.config().unwrap().set_bool("core.ignorecase", false).unwrap(); f.file("Work/file.c");
+    let mut index = repo.index().unwrap(); index.add_path(Path::new("Work/file.c")).unwrap(); index.write().unwrap();
+    let labels = GitLabels::new(&f.0);assert_eq!(labels.state(&f.0.join("Work")), "tracked");assert_eq!(labels.state(&f.0.join("work")), "untracked");
+}
+
+#[test]
+fn review_numbered_backups_are_candidates_but_sources_and_git_metadata_are_not() {
+    for name in ["file.c.bak1", "file.bak.2026-12-10", "file.back_123", "old.bkp", "old.old"] {
+        assert!(!reason(Path::new(name)).is_empty(), "{name}");
+    }
+    for name in ["file.c", "file.bakery", "file.backup_source.c", "project.tdcl"] {
+        assert_eq!(reason(Path::new(name)), "", "{name}");
+    }
+    let f = Fixture::new(); f.file(".git/objects/never.bak");f.file("other/file.bak1");
+    let report = scan_with_repositories(f.root(), 1000, true).unwrap();assert_eq!(report.items.len(),1);
+}
+
+#[test]
+fn review_scan_inside_build_keeps_the_same_generated_file_hint_as_navigation() {
+    let f = Fixture::new(); let path = f.file("build/deep/generated.c");
+    let root = f.0.join("build/deep");
+    let report = scan_with_repositories(root.to_str().unwrap(), 100, true).unwrap();
+    assert_eq!(report.items.len(), 1);assert_eq!(report.items[0].reason, reason(Path::new(&path)));
+}

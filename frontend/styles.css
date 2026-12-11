@@ -2038,3 +2038,16 @@ dialog .floating-action-menu button { height: auto; margin: 0; border-radius: 0;
 .git-compare-controls .compare-ref-names, .submodule-compare-toolbar .compare-ref-names { color: #a8c9dd; font-size: 10px; }
 .branch-ref-compare label > span:first-child, .submodule-compare-toolbar label > span:first-child { display: flex; align-items: center; min-width: 0; height: 12px; white-space: nowrap; }
 .branch-ref-compare .compare-ref-names, .submodule-compare-toolbar .compare-ref-names { flex: 1; min-width: 0; line-height: 12px; }
+
+/* Folder selection uses paths, while keywords remain compact search shortcuts. */
+.comparison-folder-editor { width: min(420px, calc(100vw - 32px)); max-height: min(540px, 70vh); }
+.comparison-folder-matches { min-height: 0; max-height: 280px; overflow: auto; }
+.compare-flat-controls .comparison-folder-filter .comparison-folder-match { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; height: auto; padding: 8px; border-radius: 0; border-bottom: 1px solid #293845; text-align: left; }
+.comparison-folder-match strong { color: #d5e1eb; font-size: 11px; font-weight: 600; }
+.comparison-folder-match small { display: block; max-width: 100%; color: #9eb4c6; font-size: 10px; white-space: normal; overflow-wrap: anywhere; }
+.compare-flat-controls .comparison-folder-filter .comparison-folder-match.highlighted { background: #243d50; }
+.cleanup-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 0 20px 12px; }
+.cleanup-toolbar > input { flex: 1 1 180px; min-width: 120px; height: 30px; border: 1px solid #405669; border-radius: 5px; background: #0c151d; color: var(--text); padding: 0 9px; font-size: 12px; }
+.cleanup-toolbar > label { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; margin: 0; font-size: 12px; }
+.cleanup-row > input, .cleanup-toolbar input[type=checkbox] { flex: none; width: 14px; height: 14px; margin: 0; accent-color: #7eb6da; }
+.local-git-badge.untracked-folder, .local-git-badge.repository { color: #a7bdcd; }

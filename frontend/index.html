@@ -198,7 +198,7 @@
             <div class="commander-toolbar compare-scope-toolbar">
               <nav id="commanderBreadcrumbs" class="commander-breadcrumbs" aria-label="Compared folder"></nav>
               <div id="gitCompareFlatControls" class="compare-flat-controls compare-inline-controls">
-                <label title="Filter changed items, including those inside folders"><span>TYPE</span><select id="gitCompareFlatFilter"><option value="all">Any change type</option><option value="modified">Modified</option><option value="local-only">Only left</option><option value="remote-only">Only right</option><option value="type-changed">Type changed</option></select></label>
+                <label title="Show differences or include identical items"><span>TYPE</span><select id="gitCompareFlatFilter"><option value="all">All differences</option><option value="all-files">All files</option><option value="modified">Modified</option><option value="local-only">Only left</option><option value="remote-only">Only right</option><option value="type-changed">Type changed</option><option value="same">Same</option></select></label>
               </div>
               <div class="compare-layout-choice" role="group" aria-label="Git comparison layout"><button type="button" id="gitCompareTree" class="active" aria-pressed="true" title="Browse folders side by side; double-click a folder to drill down">Drill-down</button><button type="button" id="gitCompareFlatToggle" aria-pressed="false" title="Show all changed files in a flat list, with optional author filtering">List</button></div>
               <button type="button" id="gitCompareDownload" class="snapshot-download" title="Download displayed differences in List, or complete snapshots in Drill-down" aria-label="Download both folder snapshots" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
@@ -223,7 +223,7 @@
               <nav id="subCompareBreadcrumbs" class="commander-breadcrumbs"></nav>
             <div id="subCompareFlatControls" class="compare-flat-controls compare-inline-controls">
               <div class="compare-layout-choice" role="group" aria-label="Submodule comparison layout"><button type="button" id="subCompareTree" class="active" aria-pressed="true" title="Browse folders side by side; double-click a folder to drill down">Drill-down</button><button type="button" id="subCompareFlatToggle" aria-pressed="false" title="Show all changed files in a flat list, with optional author filtering">List</button></div>
-              <label title="Filter changed items, including those inside folders"><span>TYPE</span><select id="subCompareFlatFilter"><option value="all">Any change type</option><option value="modified">Modified</option><option value="local-only">Only left</option><option value="remote-only">Only right</option><option value="type-changed">Type changed</option></select></label>
+              <label title="Show differences or include identical items"><span>TYPE</span><select id="subCompareFlatFilter"><option value="all">All differences</option><option value="all-files">All files</option><option value="modified">Modified</option><option value="local-only">Only left</option><option value="remote-only">Only right</option><option value="type-changed">Type changed</option><option value="same">Same</option></select></label>
             </div>
             </div>
             <div class="commander-head commander-grid"><span>LEFT REVISION</span><span>STATE</span><span>RIGHT REVISION</span></div>
@@ -234,12 +234,12 @@
             <div class="local-drive-note"><strong>TWO INDEPENDENT LOCAL SIDES.</strong> F9 compares complete folder structures without writing; F10 opens a guided, confirmed merge in either direction.</div>
             <div class="local-drive-columns">
               <section class="local-drive-pane" data-drive-side="left">
-                <header><strong>LEFT</strong><span data-drive-selection></span><div><button type="button" data-drive-action="scan" title="Review backups and possible generated files in this folder">Scan…</button><button type="button" data-drive-action="choose">Choose…</button><button type="button" data-drive-action="refresh" title="Refresh">↻</button></div></header>
+                <header><strong>LEFT</strong><span data-drive-selection></span><div><button type="button" data-drive-action="scan" title="Recursively find backups and possible generated files, including submodules">Scan backups…</button><button type="button" data-drive-action="choose">Choose…</button><button type="button" data-drive-action="refresh" title="Refresh">↻</button></div></header>
                 <div class="local-drive-path" data-drive-path title="No folder selected">No folder selected</div>
                 <div class="local-drive-list" data-drive-list><div class="local-drive-empty">Choose a folder.</div></div>
               </section>
               <section class="local-drive-pane" data-drive-side="right">
-                <header><strong>RIGHT</strong><span data-drive-selection></span><div><button type="button" data-drive-action="scan" title="Review backups and possible generated files in this folder">Scan…</button><button type="button" data-drive-action="choose">Choose…</button><button type="button" data-drive-action="refresh" title="Refresh">↻</button></div></header>
+                <header><strong>RIGHT</strong><span data-drive-selection></span><div><button type="button" data-drive-action="scan" title="Recursively find backups and possible generated files, including submodules">Scan backups…</button><button type="button" data-drive-action="choose">Choose…</button><button type="button" data-drive-action="refresh" title="Refresh">↻</button></div></header>
                 <div class="local-drive-path" data-drive-path title="No folder selected">No folder selected</div>
                 <div class="local-drive-list" data-drive-list><div class="local-drive-empty">Choose a folder.</div></div>
               </section>

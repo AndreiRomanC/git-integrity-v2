@@ -8,6 +8,8 @@ function load(names, context) {
   context.rememberComparisonSession ||= () => {};
   context.resumeComparisonSession ||= () => false;
   context.syncComparisonRevisionTools ||= () => {};
+  context.graphBranchRefsForCommit ||= () => [];
+  context.comparisonIncludesSame ||= () => false;
   context.ComparisonNavigation = require('../frontend/comparison-navigation.js');
   context.renderCommander ||= () => {};
   names = ['comparisonRepository', 'comparisonBranches', 'setCompareOrigin', 'commanderComparisonSpec', 'renderComparisonLocation', ...names];

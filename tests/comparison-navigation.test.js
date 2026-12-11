@@ -25,7 +25,7 @@ function harness() {
     submoduleCompare: { submodulePath: 'modules/dep', name: 'dep' }, compareFlatMode: false, commanderRows: [],
   };
   const context = {
-    state, ComparisonNavigation, $,
+    state, ComparisonNavigation, $, comparisonIncludesSame:require('../frontend/comparison-authors.js').comparisonIncludesSame,
     refs: { search: $('search'), commanderRows: $('rows'), gitCompareFlatControls: $('author') },
     rememberComparisonSession() {}, render() {}, renderCommander() {}, status() {}, renderComparisonAuthorFilter() {},
     folderHistoryComparison: { activate() {}, selection: () => selection },

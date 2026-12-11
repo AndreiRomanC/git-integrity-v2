@@ -81,8 +81,9 @@ test('aliases count once per ancestor; Git path casing and component boundaries 
   assert.deepEqual(paths(tree.rows),['src','SRC']);assert.equal(tree.descendants.get('src'),1);
 });
 
-test('default tree preserves identical entries and requires no leaf enumeration', () => {
-  assert.equal(comparisonViewRows(directories,null,null).rows,directories);
+test('default tree shows differences without leaf enumeration; All files restores identical entries', () => {
+  assert.deepEqual(comparisonViewRows(directories,null,null).rows,directories.filter(r=>r.status!=='same'));
+  assert.deepEqual(comparisonViewRows(directories,null,null,{filter:'all-files'}).rows,directories);
   const pending={mode:'shared',authors:null,paths:new Set()};
   assert.deepEqual(comparisonViewRows(directories,null,pending).rows,[]);
   assert.deepEqual(comparisonViewRows(directories,[],pending).rows,[]);
@@ -224,7 +225,7 @@ test('real renderers use projected rows, keep parent navigation on empty results
     const excluded=rendered.buttons.find(b=>(b.dataset.commanderEntry||b.dataset.subCompareEntry)==='src/deep/shared');
     excluded.handlers.click();assert.deepEqual(opened,['src/deep/shared'],'excluded leaf uses its full path, not its parent folder');
     model.strictResult.result.paths=[];model.paths=new Set();h[submodule?'renderSubmoduleCompare':'renderCommander']();
-    assert.match(rendered.innerHTML,/Parent folder/);assert.match(rendered.innerHTML,/No changed files match/,'up-row does not hide the empty-state explanation');
+    assert.match(rendered.innerHTML,/Parent folder/);assert.match(rendered.innerHTML,/No items match/,'up-row does not hide the empty-state explanation');
     const note='At this path: left = submodule; right = folder. Submodules are commit references.';
     if(submodule)state.submoduleCompare.scopeNote=note;
     else state.commanderComparisonResult={scope_note:note};
@@ -323,4 +324,40 @@ test('comparison row index preserves exact paths, first source match and scope f
       assert.equal(indexed.get(path), primary.find(r => r.relative_path === path) || extra?.find(r => r.relative_path === path));
     }
   }
+});
+
+
+test('All files and Same preserve folder/search intersection and never attribute unchanged rows', () => {
+  const all=[...leaves,row('src/unchanged','file','same'),row('src/deep/unchanged','file','same'),row('unit','submodule','same')];
+  assert.deepEqual(paths(comparisonViewRows(directories,all,null,{flat:true}).rows),paths(leaves));
+  assert.deepEqual(paths(comparisonViewRows(directories,all,null,{flat:true,filter:'all-files'}).rows),paths(all));
+  assert.deepEqual(paths(comparisonViewRows(directories,all,null,{flat:true,filter:'same',folderTerms:['src','src/deep']}).rows),['src/deep/unchanged']);
+  assert.deepEqual(paths(comparisonViewRows(directories,all,null,{filter:'same',query:'deep'}).rows),['src']);
+  for(const mode of ['direct','introduced','merged','shared']) {
+    const model={mode,paths:new Set(all.map(r=>r.relative_path)),authors:[{key:'a',paths:all.map(r=>r.relative_path)},{key:'b',paths:all.map(r=>r.relative_path)}]};
+    assert.deepEqual(comparisonViewRows(directories,all,model,{flat:true,filter:'same'}).rows,[]);
+  }
+});
+
+test('expanded leaves are requested once, pinned, and kept separate from changed history scope', async () => {
+  const all=[...leaves,row('src/unchanged','file','same')],calls=[];
+  const ui=scopeRenderer(async(cmd,args)=>{calls.push([cmd,args]);return {rows:all};});
+  const snapshot={repository_path:'/repo',authorScope:{rows:leaves}};
+  let result=ui.render(snapshot,{flat:true,sourceRows:leaves,filter:'all-files'});
+  assert.match(result.scopeMessage,/Loading/);await settle();
+  result=ui.render(snapshot,{flat:true,sourceRows:leaves,filter:'all-files'});
+  assert.equal(result.scopeRows,all);
+  ui.render(snapshot,{flat:true,sourceRows:leaves,filter:'same'});
+  ui.render(snapshot,{flat:true,sourceRows:leaves,filter:'all'});await settle();
+  assert.equal(calls.length,1);assert.equal(calls[0][1].includeSame,true);
+  assert.equal(calls[0][1].leftRef,'a');assert.equal(calls[0][1].rightRef,'b');
+  assert.deepEqual(Array.from(result.model.context.scopePaths),leaves.map(r=>r.relative_path).sort());
+  assert.equal(snapshot.authorScope.rows,leaves);
+});
+
+test('new All files snapshots use their complete response without a redundant read', () => {
+  const all=[...leaves,row('src/unchanged','file','same')];
+  const ui=scopeRenderer(()=>assert.fail('unnecessary enumeration'));
+  const result=ui.render({repository_path:'/repo',includesSame:true},{flat:true,sourceRows:all,filter:'same'});
+  assert.equal(result.scopeRows,all);assert.equal(result.scopeMessage,undefined);
 });

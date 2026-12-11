@@ -51,12 +51,17 @@ pub(super) fn reason(path: &Path) -> &'static str {
         .to_string_lossy()
         .to_lowercase();
     if name.ends_with('~')
-        || [".bak", ".back", ".backup", ".orig", ".rej"]
+        || [".bak", ".back", ".backup", ".bkp", ".old", ".orig", ".rej"]
             .iter()
             .any(|suffix| name.ends_with(suffix))
     {
         return "Backup or recovery filename";
     }
+    if [".bak", ".back", ".backup"].iter().any(|marker| {
+        name.rsplit_once(marker).is_some_and(|(stem, suffix)| !stem.is_empty() && !suffix.is_empty()
+            && suffix.chars().any(|c| c.is_ascii_digit())
+            && suffix.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '_' | '-')))
+    }) { return "Numbered or dated backup filename"; }
     if name.starts_with(".#")
         || [".tmp", ".temp", ".swp", ".swo"]
             .iter()
@@ -86,6 +91,8 @@ pub(super) struct GitLabels {
     workdir: Option<PathBuf>,
     input_root: PathBuf,
     canonical_input_root: Option<PathBuf>,
+    ignore_case: bool,
+    folded_folders: std::cell::OnceCell<std::collections::HashSet<Vec<u8>>>,
 }
 impl GitLabels {
     pub(super) fn new(path: &Path) -> Self {
@@ -96,7 +103,8 @@ impl GitLabels {
         // root once, never once per file, so strip_prefix compares one spelling.
         let workdir = repo.as_ref().and_then(|repo| repo.workdir()).and_then(|root| fs::canonicalize(root).ok());
         let canonical_input_root = fs::canonicalize(path).ok();
-        Self { repo, index, workdir, input_root: path.to_path_buf(), canonical_input_root }
+        let ignore_case = repo.as_ref().and_then(|repo| repo.config().ok()).and_then(|config| config.get_bool("core.ignorecase").ok()).unwrap_or(false);
+        Self { repo, index, workdir, input_root: path.to_path_buf(), canonical_input_root, ignore_case, folded_folders: std::cell::OnceCell::new() }
     }
     pub(super) fn state(&self, path: &Path) -> String {
         if contains_git_metadata(path) {
@@ -136,25 +144,27 @@ impl GitLabels {
         if (1..=3).any(|stage| index.get_path(relative, stage).is_some()) {
             return "conflict".into();
         }
-        // Binary-search for a tracked descendant, avoiding N full index walks for N folders.
-        let prefix = format!("{}/", relative.to_string_lossy().replace('\\', "/"));
-        let (mut lo, mut hi) = (0, index.len());
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if index
-                .get(mid)
-                .is_some_and(|e| e.path.as_slice() < prefix.as_bytes())
-            {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
+        // Native prefix lookup is fast, but libgit2's final prefix check is
+        // case-sensitive even when get_path honors core.ignorecase. Build a
+        // folder-only fallback once per index, never scan N entries per folder.
+        let prefix = format!("{normalized}/");
+        match index.find_prefix(prefix.as_str()) {
+            Ok(_) => return "tracked".into(),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {},
+            Err(_) => return "unavailable".into(),
         }
-        if index
-            .get(lo)
-            .is_some_and(|e| e.path.starts_with(prefix.as_bytes()))
-        {
-            return "tracked".into();
+        if self.ignore_case {
+            let folders = self.folded_folders.get_or_init(|| {
+                let mut folders = std::collections::HashSet::new();
+                for entry in index.iter() {
+                    let folded = entry.path.to_ascii_lowercase();
+                    for (offset, _) in folded.iter().enumerate().rev().filter(|(_, byte)| **byte == b'/') {
+                        if !folders.insert(folded[..offset].to_vec()) { break; }
+                    }
+                }
+                folders
+            });
+            if folders.contains(&normalized.as_bytes().to_ascii_lowercase()) { return "tracked".into(); }
         }
         if relative
             .parent()
@@ -176,9 +186,25 @@ impl GitLabels {
         }
         .into()
     }
+    pub(super) fn directory_state(&self, path: &Path) -> String {
+        let state = self.state(path);
+        if ["tracked", "submodule", "protected", "conflict"].contains(&state.as_str()) { return state; }
+        if path.join(".git").exists() {
+            return if git2::Repository::open(path).is_ok() { "repository" } else { "unavailable" }.into();
+        }
+        if path.join("HEAD").is_file() && path.join("objects").is_dir() && git2::Repository::open_bare(path).is_ok() {
+            return "repository".into();
+        }
+        if state == "untracked" { "untracked-folder".into() } else { state }
+    }
 }
 
+#[cfg(test)]
 fn scan(root: &str, max_entries: usize) -> Result<CleanupReport, String> {
+    scan_with_repositories(root, max_entries, false)
+}
+
+fn scan_with_repositories(root: &str, max_entries: usize, include_repositories: bool) -> Result<CleanupReport, String> {
     let root = existing_directory(root)?;
     if contains_git_metadata(&root) {
         return Err("Git metadata is excluded from cleanup scans".into());
@@ -195,8 +221,9 @@ fn scan(root: &str, max_entries: usize) -> Result<CleanupReport, String> {
         skipped: 0,
         truncated: false,
     };
-    let mut pending = vec![(root.clone(), 0)];
-    'scan: while let Some((folder, depth)) = pending.pop() {
+    let mut owners = vec![labels];
+    let mut pending = vec![(root.clone(), 0, 0)];
+    'scan: while let Some((folder, depth, owner)) = pending.pop() {
         let entries = match fs::read_dir(&folder) {
             Ok(v) => v,
             Err(_) => {
@@ -231,26 +258,31 @@ fn scan(root: &str, max_entries: usize) -> Result<CleanupReport, String> {
                 continue;
             }
             if meta.is_dir() {
-                if path.join(".git").exists()
+                if (!include_repositories && path.join(".git").exists())
                     || (path.join("HEAD").is_file()
                         && path.join("objects").is_dir()
                         && git2::Repository::open_bare(&path).is_ok())
                     || depth >= 40
                 {
+                    if depth >= 40 { report.truncated = true; }
                     report.skipped += 1;
                     continue;
                 }
-                pending.push((path, depth + 1));
+                let child_owner = if path.join(".git").exists() {
+                    owners.push(GitLabels::new(&path)); owners.len() - 1
+                } else { owner };
+                pending.push((path, depth + 1, child_owner));
                 continue;
             }
             if !meta.is_file() {
                 continue;
             }
-            let why = reason(path.strip_prefix(&root).unwrap_or(&path));
+            // Match the same location hints used in the folder panes, including a scan started inside build/cache.
+            let why = reason(&path);
             if !why.is_empty() {
                 report.items.push(CleanupItem {
                     name: item.file_name().to_string_lossy().into(),
-                    git_state: labels.state(&path),
+                    git_state: owners[owner].state(&path),
                     path: path.to_string_lossy().into(),
                     reason: why.into(),
                     size: meta.len(),
@@ -383,8 +415,8 @@ fn delete_with(
     Ok(report)
 }
 #[tauri::command]
-pub async fn scan_local_cleanup(path: String) -> Result<CleanupReport, String> {
-    off_main_thread(move || scan(&path, 100_000)).await
+pub async fn scan_local_cleanup(path: String, include_repositories: Option<bool>) -> Result<CleanupReport, String> {
+    off_main_thread(move || scan_with_repositories(&path, 100_000, include_repositories.unwrap_or(false))).await
 }
 #[tauri::command]
 pub async fn preview_local_deletion(paths: Vec<String>) -> Result<Vec<DeleteTarget>, String> {

@@ -2254,16 +2254,20 @@ function bindComparisonConversion(node, row, submodule = false) {
 }
 function renderComparisonScopedFilter(container, context, snapshot, options) {
   if (!context || !snapshot) return {model:renderComparisonAuthorFilter(container, null, {visible:true}), scopeRows:options.flat ? options.sourceRows : null};
-  const scope = snapshot.authorScope ||= {rows:options.flat ? options.sourceRows : null, error:'', pending:null};
+  const includeSame = comparisonIncludesSame(options.filter);
+  // Expanded leaves belong to this exact snapshot; default reads stay changes-only.
+  const key = includeSame ? 'allFilesScope' : 'authorScope';
+  const scope = snapshot[key] ||= {rows:options.flat && (!includeSame || snapshot.includesSame) ? options.sourceRows : null, error:'', pending:null};
+  if (!includeSame && scope.rows === null && snapshot.allFilesScope?.rows) scope.rows = snapshot.allFilesScope.rows.filter(row => row.status !== 'same');
   if (scope.rows === null) {
     const model = comparisonAuthorCache.get(scopedComparisonAuthorContext(context, []));
     const filtered = comparisonAuthorMode(model) !== 'all';
-    const needsScope = filtered || options.filter !== 'all' || Boolean(options.query);
+    const needsScope = options.flat || filtered || !['all','all-files'].includes(options.filter) || Boolean(options.query);
     const load = retry => loadComparisonLeafScope(scope, async () => {
       const repositoryPath = snapshot.repository_path || snapshot.repositoryPath || context.repositoryPath;
       const result = options.workspace
-        ? await invoke('compare_workspace_revision', {repositoryPath, relativePath:options.path, revision:context.rightRevision, flat:true})
-        : await invoke('compare_git_revisions_file_list', {repositoryPath, relativePath:options.path, leftRef:context.leftRevision, rightRef:context.rightRevision});
+        ? await invoke('compare_workspace_revision', {repositoryPath, relativePath:options.path, revision:context.rightRevision, flat:true, ...(includeSame ? {includeSame:true} : {})})
+        : await invoke('compare_git_revisions_file_list', {repositoryPath, relativePath:options.path, leftRef:context.leftRevision, rightRef:context.rightRevision, ...(includeSame ? {includeSame:true} : {})});
       if (options.workspace && result.local_revision !== context.leftRevision) throw new Error('HEAD changed during analysis. Refresh the comparison.');
       return result;
     }, retry).then(() => { if (state.view === 'commander') renderCommander(); });
@@ -2271,22 +2275,23 @@ function renderComparisonScopedFilter(container, context, snapshot, options) {
     let element = container.querySelector('.comparison-author-filter');
     if (!element) { element = document.createElement('div'); element.className = 'comparison-author-filter'; container.append(element); }
     element.hidden = false;
-    element.innerHTML = `<button type="button" data-load-scope ${scope.pending ? 'disabled' : ''}>${scope.pending ? 'Loading compared items…' : scope.error ? 'Retry contributor filters' : 'Contributor filters…'}</button>${scope.error ? `<small role="alert">${esc(scope.error)}</small>` : ''}${filtered ? '<button type="button" data-clear-scope-filter>Show all differences</button>' : ''}`;
+    element.innerHTML = `<button type="button" data-load-scope ${scope.pending ? 'disabled' : ''}>${scope.pending ? 'Loading compared items…' : scope.error ? (includeSame ? 'Retry compared items' : 'Retry contributor filters') : 'Contributor filters…'}</button>${scope.error ? `<small role="alert">${esc(scope.error)}</small>` : ''}${filtered ? '<button type="button" data-clear-scope-filter>Show all differences</button>' : ''}`;
     element.querySelector('[data-load-scope]')?.addEventListener('click', () => { scope.historyRequested = true; load(true); renderCommander(); });
     element.querySelector('[data-clear-scope-filter]')?.addEventListener('click', () => { comparisonAuthorCache.setMode(model,'all'); renderCommander(); });
     if (needsScope && !scope.pending && !scope.error) { load(false); }
     return {model:filtered ? {...model,error:scope.error,introductionError:scope.error} : null, scopeRows:null,
-      scopeMessage:needsScope ? scope.error ? 'Compared items could not be loaded. Retry contributor filters or refresh the comparison.' : 'Loading compared items…' : ''};
+      scopeMessage:needsScope ? scope.error ? 'Compared items could not be loaded. Retry above or refresh the comparison.' : 'Loading compared items…' : ''};
   }
-  const scopeContext = options.workspace ? {...context, comparisonPaths:scope.rows.flatMap(comparisonRowPaths)} : context;
+  const changedRows = scope.rows.filter(row => row.status !== 'same');
+  const scopeContext = options.workspace ? {...context, comparisonPaths:changedRows.flatMap(comparisonRowPaths)} : context;
   const candidates = comparisonViewRows([], scope.rows, null, options).candidates;
   // Opening contributor filters from Drill-down is the same explicit action
   // as opening them from List; don't ask the user to press a second button.
-  const model = renderComparisonAuthorFilter(container, scopeContext, {workspace:options.workspace, rows:candidates, scopeRows:scope.rows, loadHistory:scope.historyRequested});
+  const model = renderComparisonAuthorFilter(container, scopeContext, {workspace:options.workspace, rows:candidates.filter(row => row.status !== 'same'), scopeRows:changedRows, loadHistory:scope.historyRequested, includeSame});
   return {model, scopeRows:scope.rows};
 }
 function comparisonEvidenceRowHtml(row, model) {
-  if (row.local?.kind === 'folder' || row.remote?.kind === 'folder') return '';
+  if (row.status === 'same' || row.local?.kind === 'folder' || row.remote?.kind === 'folder') return '';
   if (!model?.authors && !model?.introductions) return '';
   const count = comparisonAuthorContributors(row, model).length;
   const structure = comparisonAuthorMode(model) === 'all' && comparisonStructuralEvidence(row, model).length > 0;
@@ -2465,7 +2470,7 @@ function renderComparisonAuthorFilter(container, context, options = {}) {
   const mergeAuthors = (model.introductions || []).filter(author => comparisonMergeAuthorPaths(author).length);
   const mergeOptions = `<optgroup label="Merges only"><option value="@merged">${model.introductions ? 'Choose merge author…' : 'Load merges only…'}</option>${mergeAuthors.map(author => `<option value="merged:${esc(author.key)}">Merges only: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ''}</option>`).join('')}${mode === 'merged' && model.selected && !mergeAuthors.some(author => author.key === model.selected) ? `<option value="merged:${esc(model.selected)}">Merges only: ${esc(model.selected.replace(/^(email|name):/, ''))}${model.introductions ? ' — no matching items here' : ''}</option>` : ''}</optgroup>`;
   element.innerHTML = model.authors
-    ? `<label class="comparison-author-select">Show <select data-author-select aria-label="Contributor filter"><option value="">All differences</option><option value="@shared">Files touched by multiple authors</option><optgroup label="Author changes">${touchedAuthors.map(author => `<option value="${esc(author.key)}">Author changes: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ' (no email)'}</option>`).join('')}${mode === 'direct' && !touchedAuthors.some(author => author.key === model.selected) ? `<option value="${esc(model.selected)}">Author changes: ${esc(model.selected.replace(/^(email|name):/, ''))} — no matching items here</option>` : ''}</optgroup>${introductionOptions}${mergeOptions}</select></label><details class="comparison-author-help" ${helpOpen ? 'open' : ''}><summary>Details</summary><div><p><strong>Author changes</strong> · file additions, edits and deletions, submodule changes and folder conversions in this author’s non-merge commits on the compared mainlines. Imported content is labelled separately; it is not claimed as personally written.</p><p><strong>Author changes + merges</strong> · the same Author changes, plus differences brought in through this author’s own merges. A merge by someone else is not credited to the selected author.</p><p><strong>Merges only</strong> · only changes introduced by merges recorded under the selected author, including intermediate merges. Ordinary commits and standalone submodule updates are excluded.</p><p>These are file-level history filters, not line ownership or surviving-change analysis. A file can qualify for multiple authors; its full endpoint diff is always shown.</p><p>All filters use the same interval: between ancestor/descendant versions, or the unique history on both sides of divergent branches. Swapping versions keeps the matching items. Opening an item shows its complete comparison.</p><p>Dates do not limit ancestry. Commits reached only through a merged side branch do not qualify on their own; Author changes + merges includes what this author’s merge brought in.</p><p>Git records commit authorship, not who typed each change. A normal commit that copies or restores someone else's content can still qualify. View change shows exactly what the recorded commit changed. Submodule pointer changes are separate from internal file edits. Merge-only edits and conflict resolutions are not classified as personal changes. Missing or shallow history is reported as incomplete.</p></div></details>`
+    ? `<label class="comparison-author-select">Show <select data-author-select aria-label="Contributor filter"><option value="">${options.includeSame ? 'All authors' : 'All differences'}</option><option value="@shared">Files touched by multiple authors</option><optgroup label="Author changes">${touchedAuthors.map(author => `<option value="${esc(author.key)}">Author changes: ${esc(author.name)}${author.email ? ` &lt;${esc(author.email)}&gt;` : ' (no email)'}</option>`).join('')}${mode === 'direct' && !touchedAuthors.some(author => author.key === model.selected) ? `<option value="${esc(model.selected)}">Author changes: ${esc(model.selected.replace(/^(email|name):/, ''))} — no matching items here</option>` : ''}</optgroup>${introductionOptions}${mergeOptions}</select></label><details class="comparison-author-help" ${helpOpen ? 'open' : ''}><summary>Details</summary><div><p><strong>Author changes</strong> · file additions, edits and deletions, submodule changes and folder conversions in this author’s non-merge commits on the compared mainlines. Imported content is labelled separately; it is not claimed as personally written.</p><p><strong>Author changes + merges</strong> · the same Author changes, plus differences brought in through this author’s own merges. A merge by someone else is not credited to the selected author.</p><p><strong>Merges only</strong> · only changes introduced by merges recorded under the selected author, including intermediate merges. Ordinary commits and standalone submodule updates are excluded.</p><p>Author filters show differing items only. These are file-level history filters, not line ownership or surviving-change analysis. A file can qualify for multiple authors; its full endpoint diff is always shown.</p><p>All filters use the same interval: between ancestor/descendant versions, or the unique history on both sides of divergent branches. Swapping versions keeps the matching items. Opening an item shows its complete comparison.</p><p>Dates do not limit ancestry. Commits reached only through a merged side branch do not qualify on their own; Author changes + merges includes what this author’s merge brought in.</p><p>Git records commit authorship, not who typed each change. A normal commit that copies or restores someone else's content can still qualify. View change shows exactly what the recorded commit changed. Submodule pointer changes are separate from internal file edits. Merge-only edits and conflict resolutions are not classified as personal changes. Missing or shallow history is reported as incomplete.</p></div></details>`
     : `<button type="button" data-load-authors ${model.pending ? 'disabled' : ''}>${model.pending ? 'Loading contributor history…' : 'Contributor filters…'}</button>${model.error ? `<small role="alert">${esc(model.error)} ${filtered ? 'No filtered results were applied.' : 'Complete comparison remains visible.'} Retry to load history.</small>` : ''}`;
   if (model.authors) {
     const select = element.querySelector('[data-author-select]');
@@ -2620,7 +2625,7 @@ function renderCommander() {
   const folderTerms = comparisonFolderFilter.activeTerms(flatMode && branchCompareMode);
   const viewOptions = {flat:flatMode, query, filter:state.compareFlatFilter, folderTerms, path:state.commanderPath, workspace:!branchCompareMode, sourceRows:state.commanderRows};
   const {model:authorModel, scopeRows, scopeMessage} = renderComparisonScopedFilter(refs.gitCompareFlatControls, authorContext, resolved, viewOptions);
-  comparisonFolderFilter.render(refs.gitCompareFlatControls, flatMode && branchCompareMode);
+  comparisonFolderFilter.render(refs.gitCompareFlatControls, flatMode && branchCompareMode, {rows:resolved?.allFilesScope?.rows || scopeRows || state.commanderRows, repositoryPath:resolved?.repository_path || spec.repositoryPath});
   const view = comparisonViewRows(state.commanderRows, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
   comparisonDiagnostics.capture({channel:historyMode ? 'folder-history' : spec.workspace ? 'workspace' : 'git',
@@ -2636,9 +2641,9 @@ function renderCommander() {
   if (download) {
     const filtered = flatMode && branchCompareMode;
     if (filtered) download.disabled = !ComparisonCsv.ready(exportReport) || !!download.dataset.exporting;
-    download.title = filtered ? 'Download only the displayed differences · all active filters included · Old / New folders'
+    download.title = filtered ? 'Download only the displayed items · all active filters included · Old / New folders'
       : 'Download both complete folder snapshots';
-    download.setAttribute('aria-label', filtered ? 'Download displayed differences' : 'Download both folder snapshots');
+    download.setAttribute('aria-label', filtered ? 'Download displayed items' : 'Download both folder snapshots');
   }
 
   const remoteBranches = (comparisonBranches() || []).filter(branch => branch.remote);
@@ -2829,7 +2834,7 @@ function renderSubmoduleCompare() {
   const {model:authorModel, scopeRows, scopeMessage} = renderComparisonScopedFilter(refs.subCompareFlatControls,
     compare?.leftRevision && compare?.rightRevision
       ? { repositoryPath: state.repository.path, ...(compare.externalOwner ? { owner: compare.externalOwner, repositoryName: compare.externalRepositoryName } : { submodulePath: compare.submodulePath }), leftRevision: compare.leftRevision, rightRevision: compare.rightRevision } : null, compare, viewOptions);
-  comparisonFolderFilter.render(refs.subCompareFlatControls, state.subCompareFlatMode);
+  comparisonFolderFilter.render(refs.subCompareFlatControls, state.subCompareFlatMode, {rows:state.submoduleCompare?.allFilesScope?.rows || scopeRows || rowsSource, repositoryPath:state.submoduleCompare?.repositoryPath});
   const view = comparisonViewRows(rowsSource, scopeRows, authorModel, viewOptions);
   const {candidates, matching, descendants} = view, rows = scopeMessage ? [] : view.rows;
   comparisonDiagnostics.capture({channel:'submodule', snapshot:compare, model:authorModel, scopeRows, view,
@@ -2844,8 +2849,8 @@ function renderSubmoduleCompare() {
   comparisonCsvExports.submodule.set(exportReport, state.subCompareFlatMode);
   if (state.subCompareFlatMode && refs.subCompareDownload) {
     refs.subCompareDownload.disabled = !ComparisonCsv.ready(exportReport) || !!refs.subCompareDownload.dataset.exporting;
-    refs.subCompareDownload.title = 'Download only the displayed differences · all active filters included · Old / New folders';
-    refs.subCompareDownload.setAttribute('aria-label','Download displayed differences');
+    refs.subCompareDownload.title = 'Download only the displayed items · all active filters included · Old / New folders';
+    refs.subCompareDownload.setAttribute('aria-label','Download displayed items');
   }
 
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.subCompareFlatFilter !== 'all' || folderTerms.length > 0);
@@ -2915,6 +2920,7 @@ async function openCommanderDirectory(path, options = {}) {
   }
   renderCommander();
   const flatMode = state.compareFlatMode;
+  const includeSame = flatMode && comparisonIncludesSame(state.compareFlatFilter);
   const stillCurrent = () => {
     const now = commanderComparisonSpec();
     return sameRequest() && state.view === 'commander' && state.compareMode === mode
@@ -2925,15 +2931,17 @@ async function openCommanderDirectory(path, options = {}) {
   if (!invoke) { state.commanderComparisonLoading = null; state.commanderRows = previewCommanderRows(); render(); return; }
   try {
     const result = branchCompareMode
-      ? await invoke(flatMode ? 'compare_git_revisions_file_list' : 'compare_git_revisions_directory', { repositoryPath: spec.repositoryPath, relativePath: path, leftRef: readLeft, rightRef: readRight })
-      : await invoke('compare_workspace_revision', { repositoryPath: spec.repositoryPath, relativePath: path, revision: spec.rightRef, flat: flatMode });
+      ? await invoke(flatMode ? 'compare_git_revisions_file_list' : 'compare_git_revisions_directory', { repositoryPath: spec.repositoryPath, relativePath: path, leftRef: readLeft, rightRef: readRight, ...(includeSame ? {includeSame:true} : {}) })
+      : await invoke('compare_workspace_revision', { repositoryPath: spec.repositoryPath, relativePath: path, revision: spec.rightRef, flat: flatMode, ...(includeSame ? {includeSame:true} : {}) });
     if (!stillCurrent()) return;
     if (!flatMode && branchCompareMode && previous?.relative_path === result.relative_path
       && previous.repository_path === result.repository_path && previous.left_revision === result.left_revision && previous.right_revision === result.right_revision) {
       result.authorScope = previous.authorScope;
+      result.allFilesScope = previous.allFilesScope;
     }
     state.commanderComparisonLoading = null;
     state.commanderRows = result.rows;
+    result.includesSame = includeSame;
     result.requestedLeftRef = spec.leftRef; result.requestedRightRef = spec.rightRef;
     state.commanderComparisonResult = result;
     state.commanderExportSnapshot = commanderDownloadSnapshot(result, spec.repositoryPath, branchCompareMode);
@@ -2950,7 +2958,7 @@ const openSubmoduleCompareDirectoryGuard = createRequestGuard();
 async function openSubmoduleCompareDirectory(path = state.commanderPath || '', options = {}) {
   comparisonCsvExports.submodule.set(null, state.subCompareFlatMode);
   const compare = state.submoduleCompare;
-  const previous = compare ? {path:compare.relativePath, left:compare.leftRevision, right:compare.rightRevision, scope:compare.authorScope} : null;
+  const previous = compare ? {path:compare.relativePath, left:compare.leftRevision, right:compare.rightRevision, scope:compare.authorScope, allFilesScope:compare.allFilesScope} : null;
   const external = Boolean(compare?.externalOwner && compare?.externalRepositoryName);
   if (!compare?.submodulePath && !external) { refs.subCompareRows.innerHTML = '<div class="loading-row">Select a submodule first.</div>'; return; }
   if (!compare.leftRef || !compare.rightRef) { refs.subCompareRows.innerHTML = '<div class="loading-row">Choose both revisions first.</div>'; return; }
@@ -2962,12 +2970,13 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '', o
   compare.scopeNote = '';
   compare.leftRevision = ''; compare.rightRevision = '';
   compare.leftOnlyCommits = []; compare.rightOnlyCommits = [];
-  compare.authorScope = null;
+  compare.authorScope = null; compare.allFilesScope = null;
   refs.subCompareRows.innerHTML = '<div class="loading-row"><i class="spinner"></i>Comparing submodule revisions…</div>';
   syncComparisonRevisionTools(true);
   const sameRequest = openSubmoduleCompareDirectoryGuard();
   const session = state.comparisonSession;
   const flatMode = state.subCompareFlatMode;
+  const includeSame = flatMode && comparisonIncludesSame(state.subCompareFlatFilter);
   const leftRef = compare.leftRef, rightRef = compare.rightRef;
   const pinned = !options.refreshRefs && compare.resolvedLeftRef === leftRef && compare.resolvedRightRef === rightRef;
   const readLeft = pinned && previous?.left || leftRef, readRight = pinned && previous?.right || rightRef;
@@ -2992,6 +3001,7 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '', o
         relativePath: path,
         leftRef: readLeft,
         rightRef: readRight,
+        ...(includeSame ? {includeSame:true} : {}),
       })
       : await invoke(state.subCompareFlatMode ? 'compare_submodule_revisions_file_list' : 'compare_submodule_revisions_directory', {
         repositoryPath: state.repository.path,
@@ -2999,11 +3009,12 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '', o
         relativePath: path,
         leftRef: readLeft,
         rightRef: readRight,
+        ...(includeSame ? {includeSame:true} : {}),
       });
     if (!stillCurrent()) return;
     compare.loading = null;
     Object.assign(compare, {
-      resolvedLeftRef:leftRef, resolvedRightRef:rightRef,
+      resolvedLeftRef:leftRef, resolvedRightRef:rightRef, includesSame:includeSame,
       repositoryPath: result.repository_path,
       relativePath: result.relative_path || path,
       rows: result.rows || [],
@@ -3013,7 +3024,7 @@ async function openSubmoduleCompareDirectory(path = state.commanderPath || '', o
       leftOnlyCommits: result.left_only_commits || result.leftOnlyCommits || [],
       rightOnlyCommits: result.right_only_commits || result.rightOnlyCommits || [],
     });
-    if (!flatMode && previous?.path === path && previous.left === compare.leftRevision && previous.right === compare.rightRevision) compare.authorScope = previous.scope;
+    if (!flatMode && previous?.path === path && previous.left === compare.leftRevision && previous.right === compare.rightRevision) { compare.authorScope = previous.scope; compare.allFilesScope = previous.allFilesScope; }
     state.commanderPath = result.relative_path || path;
     render();
     status(`Compared ${compare.name}: ${revisionDisplay(compare.leftRevision)} → ${revisionDisplay(compare.rightRevision)}`);

@@ -138,7 +138,8 @@
       generation: 0, previewGeneration: 0, resolved: new Set(), skipped: new Set(),
     };
     const folderSelection=selections.create();
-    const cleanup=global.LocalCleanup?.create({invoke,confirm:ask,notify,document:documentRef,onMutation:async paths=>{options.onMutation?.(paths);await Promise.all(['left','right'].filter(side=>sides[side].path).map(side=>load(side,sides[side].path,{preserveRows:true})));}});
+    const review=global.LocalCleanup || (typeof require === 'function' ? require('./local-cleanup.js') : null);
+    const cleanup=review?.create({invoke,confirm:ask,notify,document:documentRef,onMutation:async paths=>{options.onMutation?.(paths);await Promise.all(['left','right'].filter(side=>sides[side].path).map(side=>load(side,sides[side].path,{preserveRows:true})));}});
     let active = false;
     let initializedRepository = '';
     let activeSide = 'right';
@@ -229,7 +230,7 @@
       const rows = entries.map(entry => {
         const index = model.entries.indexOf(entry);
         const detail = entry.kind === 'file' ? formatBytes(entry.size) : entry.kind;
-        return `<button type="button" class="local-drive-entry ${model.selection.has(entry.path) ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}"><span class="entry-icon ${escapeHtml(entry.kind)}">${icon(entry)}</span><span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong><small class="local-entry-markers">${entry.git_state && !['tracked','not-repository'].includes(entry.git_state) ? `<b class="local-git-badge ${escapeHtml(entry.git_state)}" title="Git tracking state; independent of the folder comparison">${escapeHtml(entry.git_state)}</b>` : ''}${entry.candidate_reason ? `<b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.startsWith('Backup') ? 'Backup' : 'Possibly generated'}</b>` : ''}</small></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
+        return `<button type="button" class="local-drive-entry ${model.selection.has(entry.path) ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}"><span class="entry-icon ${escapeHtml(entry.kind)}">${icon(entry)}</span><span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong><small class="local-entry-markers">${entry.git_state && !['tracked','not-repository'].includes(entry.git_state) ? `<b class="local-git-badge ${escapeHtml(entry.git_state)}" title="${escapeHtml(review.describeTracking(entry.git_state).title)}">${escapeHtml(review.describeTracking(entry.git_state).text)}</b>` : ''}${entry.candidate_reason ? `<b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.toLowerCase().includes('backup') ? 'Backup' : 'Possibly generated'}</b>` : ''}</small></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
       }).join('');
       list.innerHTML = parent + rows || '<div class="local-drive-empty">This folder is empty.</div>';
       renderSelection(side);
@@ -911,7 +912,7 @@
         : side === 'left' ? 'missing on left' : 'missing on right';
       const label = exists ? entry.relative_path : '—';
       const gitState=entry[`${side}_git_state`];
-      const badges=exists ? `${gitState && !['tracked','not-repository'].includes(gitState)?` · <b class="local-git-badge ${escapeHtml(gitState)}" title="Git tracking state">${escapeHtml(gitState)}</b>`:''}${entry.candidate_reason?` · <b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.startsWith('Backup')?'Backup':'Possibly generated'}</b>`:''}` : '';
+      const badges=exists ? `${gitState && !['tracked','not-repository'].includes(gitState)?` · <b class="local-git-badge ${escapeHtml(gitState)}" title="${escapeHtml(review.describeTracking(gitState).title)}">${escapeHtml(review.describeTracking(gitState).text)}</b>`:''}${entry.candidate_reason?` · <b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.toLowerCase().includes('backup')?'Backup':'Possibly generated'}</b>`:''}` : '';
       return `<div class="local-folder-side ${side} ${className}"><span>${side.toUpperCase()}</span><strong>${escapeHtml(label)}</strong><small>${detail}${badges}</small></div>`;
     }
 

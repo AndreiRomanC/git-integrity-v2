@@ -727,7 +727,7 @@ test('graph commit menu can compare any two exact commits', () => {
   assert.match(app, /function openGraphRevisionCompare\(leftRef, rightRef = ''\)/);
   assert.match(app, /state\.branchCompareLeftRef = leftRef/);
   assert.match(app, /state\.branchCompareRightRef = rightRef/);
-  assert.match(app, /openSubmoduleCompareFromEntry\(entry, \{ leftRef, rightRef \}\)/);
+  assert.match(app, /openSubmoduleCompareFromEntry\(entry, \{ leftRef, rightRef, refLabels \}\)/);
   assert.match(app, /label: 'Set commit as compare start'/);
   assert.match(app, /label: 'Compare this commit with HEAD'/);
   assert.match(app, /label: 'Compare with start'[\s\S]*?openGraphRevisionCompare\(start, commitId\)/);
@@ -757,7 +757,7 @@ test('working tree drawer opens a staged-vs-HEAD or working-vs-index diff on dou
   assert.match(app, /const staged = Boolean\(change\.staged\)/);
   assert.match(app, /invoke\('compare_working_area_file', \{ repositoryPath: state\.repository\.path, relativePath: change\.path, staged \}\)/);
   assert.match(app, /data-change-compare-path/);
-  assert.match(app, /Double-click to compare working tree with the Git index/);
+  assert.match(app, /Ctrl\/Cmd-click to select multiple · right-click for actions · double-click to compare/);
   assert.match(app, /setCompareHeadLabels\(staged \? 'LAST COMMIT \(HEAD\)' : 'INDEX \/ LAST COMMIT', staged \? 'STAGED INDEX' : 'WORKING TREE'\)/);
 });
 
