@@ -14507,6 +14507,7 @@ mod tests {
         run_git(&repository, &["init"]);
         run_git(&repository, &["config", "user.email", "test@example.com"]);
         run_git(&repository, &["config", "user.name", "Test User"]);
+        run_git(&repository, &["config", "core.autocrlf", "false"]);
         run_git(&repository, &["add", "."]);
         run_git(&repository, &["commit", "-m", "Initial commit"]);
         let path = repository.to_string_lossy().into_owned();
@@ -14538,6 +14539,7 @@ mod tests {
         run_git(&repository, &["init"]);
         run_git(&repository, &["config", "user.email", "test@example.com"]);
         run_git(&repository, &["config", "user.name", "Test User"]);
+        run_git(&repository, &["config", "core.autocrlf", "false"]);
         run_git(&repository, &["add", "."]);
         run_git(&repository, &["commit", "-m", "Initial commit"]);
         let path = repository.to_string_lossy().into_owned();
