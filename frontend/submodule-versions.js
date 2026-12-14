@@ -310,7 +310,7 @@ function submoduleVersionRowHtml(item, remotePreview = false) {
   // purely dirty working tree, which "matches upstream" (a branch-tip
   // comparison) says nothing about either way. Surface that plainly instead
   // of leaving it to the button's own hover tooltip to explain.
-  const dirtyNote = item.dirty ? '<span class="version-dirty-note" title="Uncommitted changes on disk in this submodule right now — independent of whether the commit above has been pushed anywhere">● Uncommitted changes present</span>' : '';
+  const dirtyNote = item.dirty ? '<span class="version-dirty-note" title="Uncommitted changes on disk in this submodule right now — independent of whether the commit above has been pushed anywhere">● Local changes</span>' : '';
   // Destructive reset is only offered for the active branch. Uncommitted
   // work belongs to the current working tree, not to an inactive branch row;
   // making the user Checkout first keeps the target and consequence explicit.

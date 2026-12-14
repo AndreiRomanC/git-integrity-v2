@@ -132,7 +132,7 @@ test('snapshot directory/list failures are correlated without arguments, raw err
 });
 
 test('Merge/Stash failure refreshes repository and conflicts but preserves original error', async () => {
-  for (const command of ['merge_branch', 'resolve_conflict', 'open_merge_tool', 'pop_stash', 'restore_stash_paths', 'stash_changes', 'complete_merge']) {
+  for (const command of ['merge_branch', 'resolve_conflict', 'open_merge_tool', 'pop_stash', 'apply_stash', 'restore_stash_paths', 'stash_changes', 'complete_merge']) {
     const h = harness();
     h.context.refs.stashesDialog.open = true;
     h.context.stashDialogContext = {};

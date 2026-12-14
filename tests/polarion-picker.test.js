@@ -116,7 +116,7 @@ test('stash empty spacing is isolated; existing start accuracy explanation is re
   const css = fs.readFileSync(path.join(__dirname, '../frontend/styles.css'), 'utf8');
   const app = fs.readFileSync(path.join(__dirname, '../frontend/app.js'), 'utf8');
   assert.match(css, /#stashesList > \.stash-empty \{ min-height: 100px; height: auto; padding: 24px 16px/);
-  assert.match(app, /class="empty-change stash-empty"/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../frontend/stashes.js'), 'utf8'), /class="empty-change stash-empty"/);
   assert.match(app, /not necessarily the original branch start/);
 });
 

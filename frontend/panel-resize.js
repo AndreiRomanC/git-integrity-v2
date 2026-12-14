@@ -76,7 +76,7 @@ function bindComparisonWindow(dialog) {
   }
   expand.addEventListener('click', toggle);
   bindPanelResize(header, {
-    read, canStart: event => !event.target.closest('button'),
+    read, canStart: event => !event.target.closest('button, [data-copy-text]'),
     resize: (rect, dx, dy) => { if (!restoreRect) place({ left: rect.left + dx, top: rect.top + dy, width: rect.width, height: rect.height }); },
     reset: toggle,
   });

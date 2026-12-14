@@ -782,7 +782,7 @@ pub struct Commit { id: String, parents: Vec<String>, subject: String, author: S
 pub struct Change { status: String, path: String, staged: bool }
 
 #[derive(Serialize)]
-pub struct StashEntry { index: usize, message: String, base_commit: String }
+pub struct StashEntry { index: usize, message: String, base_commit: String, id: String, timestamp: i64 }
 
 // A stash belongs to one exact Git repository. The parent project and every
 // submodule have separate refs/stash values, so the frontend carries this
@@ -2921,8 +2921,7 @@ fn open_repository_fast_inner(path: String) -> Result<FastRepositoryData, String
     let mut raw_stashes: Vec<(usize, String, git2::Oid)> = Vec::new();
     let _ = repo.stash_foreach(|index, message, oid| { raw_stashes.push((index, message.to_string(), *oid)); true });
     let stashes = raw_stashes.into_iter().map(|(index, message, oid)| {
-        let base_commit = repo.find_commit(oid).ok().and_then(|commit| commit.parent_id(0).ok()).map(|id| id.to_string()).unwrap_or_default();
-        StashEntry { index, message, base_commit }
+        stash::entry(&repo, index, message, oid)
     }).collect();
     perf_log("open_repository_fast: stashes", step.elapsed());
 
@@ -2999,8 +2998,7 @@ fn load_repository_inner(path: String, force: Option<bool>) -> Result<Repository
     let mut raw_stashes: Vec<(usize, String, git2::Oid)> = Vec::new();
     let _ = repo.stash_foreach(|index, message, oid| { raw_stashes.push((index, message.to_string(), *oid)); true });
     let stashes = raw_stashes.into_iter().map(|(index, message, oid)| {
-        let base_commit = repo.find_commit(oid).ok().and_then(|commit| commit.parent_id(0).ok()).map(|id| id.to_string()).unwrap_or_default();
-        StashEntry { index, message, base_commit }
+        stash::entry(&repo, index, message, oid)
     }).collect();
     perf_log("load_repository: stashes", step.elapsed());
 
@@ -9422,31 +9420,9 @@ pub async fn export_submodule_compare_snapshots(repository_path: String, submodu
 
 fn export_submodule_compare_snapshots_inner(repository_path: String, submodule_path: String, left_ref: String, right_ref: String, destination_path: String) -> Result<SubmoduleCompareSnapshotExport, String> {
     validate_path(&repository_path)?;
-    let destination = PathBuf::from(destination_path);
-    if !destination.is_dir() {
-        return Err("Choose an existing folder where the snapshots should be exported".into());
-    }
     let absolute = validate_submodule(&repository_path, &submodule_path)?;
-    let submodule_repository = absolute.to_string_lossy().into_owned();
-    let repo = internal_repository(&submodule_repository)?;
-    let left_revision = resolve_commit(&submodule_repository, &left_ref)?;
-    let right_revision = resolve_commit(&submodule_repository, &right_ref)?;
-    let left_oid = git2::Oid::from_str(&left_revision).map_err(|error| error.message().to_string())?;
-    let right_oid = git2::Oid::from_str(&right_revision).map_err(|error| error.message().to_string())?;
-    let left_tree = repo.find_commit(left_oid).and_then(|commit| commit.tree()).map_err(|error| error.message().to_string())?;
-    let right_tree = repo.find_commit(right_oid).and_then(|commit| commit.tree()).map_err(|error| error.message().to_string())?;
-    let root = unique_submodule_snapshot_root(&destination, &submodule_path, &left_revision, &right_revision)?;
-    let left_path = root.join(format!("left-{}", short_revision(&left_revision)));
-    let right_path = root.join(format!("right-{}", short_revision(&right_revision)));
-    export_tree_to_directory(&repo, &left_tree, &left_path)?;
-    export_tree_to_directory(&repo, &right_tree, &right_path)?;
-    Ok(SubmoduleCompareSnapshotExport {
-        root_path: root.to_string_lossy().into_owned(),
-        left_path: left_path.to_string_lossy().into_owned(),
-        right_path: right_path.to_string_lossy().into_owned(),
-        left_revision,
-        right_revision,
-    })
+    internal_submodule_repository(&absolute)?;
+    export_revision_pair_from_repository(&absolute, &submodule_path, &left_ref, &right_ref, &destination_path)
 }
 
 #[tauri::command]
@@ -9459,29 +9435,18 @@ pub async fn export_github_module_compare_snapshots(repository_path: String, own
 }
 
 fn export_revision_pair_from_repository(repository_path: &Path, display_name: &str, left_ref: &str, right_ref: &str, destination_path: &str) -> Result<SubmoduleCompareSnapshotExport, String> {
-    let destination = PathBuf::from(destination_path);
-    if !destination.is_dir() {
-        return Err("Choose an existing folder where the snapshots should be exported".into());
-    }
     let repository = repository_path.to_string_lossy().into_owned();
-    let repo = internal_repository(&repository)?;
     let left_revision = resolve_commit(&repository, left_ref)?;
     let right_revision = resolve_commit(&repository, right_ref)?;
-    let left_oid = git2::Oid::from_str(&left_revision).map_err(|error| error.message().to_string())?;
-    let right_oid = git2::Oid::from_str(&right_revision).map_err(|error| error.message().to_string())?;
-    let left_tree = repo.find_commit(left_oid).and_then(|commit| commit.tree()).map_err(|error| error.message().to_string())?;
-    let right_tree = repo.find_commit(right_oid).and_then(|commit| commit.tree()).map_err(|error| error.message().to_string())?;
-    let root = unique_submodule_snapshot_root(&destination, display_name, &left_revision, &right_revision)?;
-    let left_path = root.join(format!("left-{}", short_revision(&left_revision)));
-    let right_path = root.join(format!("right-{}", short_revision(&right_revision)));
-    export_tree_to_directory(&repo, &left_tree, &left_path)?;
-    export_tree_to_directory(&repo, &right_tree, &right_path)?;
+    let sources = [&left_revision, &right_revision].into_iter().map(|revision| snapshot_export::SnapshotSource::Revision {
+        repository_path: repository.clone(), submodule_path: None, revision: revision.clone(), relative_path: String::new(),
+    }).collect();
+    let root = PathBuf::from(snapshot_export::export_snapshots_inner(display_name.into(), sources, destination_path.into())?);
     Ok(SubmoduleCompareSnapshotExport {
         root_path: root.to_string_lossy().into_owned(),
-        left_path: left_path.to_string_lossy().into_owned(),
-        right_path: right_path.to_string_lossy().into_owned(),
-        left_revision,
-        right_revision,
+        left_path: root.join("left").to_string_lossy().into_owned(),
+        right_path: root.join("right").to_string_lossy().into_owned(),
+        left_revision, right_revision,
     })
 }
 

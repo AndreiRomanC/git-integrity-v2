@@ -1,5 +1,6 @@
 abort_merge
 abort_stash_conflict
+apply_stash
 add_submodule
 apply_submodule_merge_revision
 branch_creation_context
@@ -152,6 +153,7 @@ stage_all
 stage_files
 stash_changes
 stash_entry_files
+stash_entry_details
 stash_file
 submodule_folder_status
 submodule_merge_review

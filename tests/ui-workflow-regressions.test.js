@@ -220,9 +220,9 @@ test('deleted tracked paths render without trying to stat a path that no longer 
 });
 
 test('Explorer marks paths preserved in a stash without hiding their current Git state', () => {
-  assert.match(app, /if \(entry\.stashed\) addState\('ST'/);
+  assert.match(app, /if \(entry\.stashed\) addState\('stash'/);
   assert.match(app, /states\.length > 1/);
-  assert.match(app, /primaryState = states\.find\(state => !\['ST', 'NP'\]\.includes\(state\.code\)\)/);
+  assert.match(app, /primaryState = states\.find\(item => !\['stash', 'unpushed'\]\.includes\(item\.code\)\)/);
   assert.match(app, /git-badge-tray/);
   assert.match(css, /\.git-code-badge\.stashed/);
 });
@@ -235,8 +235,8 @@ test('Git column separates compact file change codes from staging and other fact
   assert.match(app, /if \(entry\.status === 'A'\) return entry\.staged === true \? 'Added · Staged' : 'Added';/);
   assert.match(app, /<span>Git<\/span><strong>\$\{esc\(entryGitSummary\(entry\)\)\}<\/strong>/);
   assert.match(app, /entry\.kind !== 'submodule' && entry\.unpushed/);
-  assert.match(app, /if \(!states\.length\) addState\('TR', 'Tracked'\)/);
-  assert.match(app, /M \+ Staged \+ ST/);
+  assert.match(app, /if \(!states\.length\) addState\('tracked', 'Tracked'/);
+  assert.match(app, /const content = primary \+ \(staged/);
 });
 
 test('brand-new untracked files and folders are labelled as new items in Explorer and details', () => {
@@ -260,8 +260,8 @@ test('a submodule row shows its attached branch or detached state, only when act
   // registered-but-not-initialized submodule is the one exception because
   // that answer comes from a cheap `.git` existence check, not opening the
   // submodule repository.
-  assert.match(app, /function submoduleHeadHint\(entry\) \{\s*if \(entry\.submodule_initialized === false\) return 'Git submodule · not initialized';\s*if \(!entry\.submodule_checked\) return 'Independent Git repository';/);
-  assert.match(app, /entry\.submodule_current_branch \? `Independent Git repository · \$\{entry\.submodule_current_branch\}` : 'Independent Git repository · detached'/);
+  assert.match(app, /function submoduleHeadHint\(entry\) \{\s*if \(entry\.submodule_initialized === false\) return 'Submodule · not initialized';\s*if \(!entry\.submodule_checked\) return 'Submodule';/);
+  assert.match(app, /entry\.submodule_current_branch \? `Submodule · \$\{entry\.submodule_current_branch\}` : 'Submodule · detached HEAD'/);
   assert.match(app, /if \(entry\.kind === 'submodule'\) return submoduleHeadHint\(entry\);/);
   assert.match(app, /entry-hint">\$\{esc\(entryKindHint\(entry\)\)\}/);
   assert.match(app, /function submoduleCheckoutBadgeHtml\(entry\)/);
@@ -358,7 +358,7 @@ test('stash and scoped commit are item-detail actions, not crowded toolbar actio
 
 test('stashed paths are shown as compact Git-column state, not beside the folder name', () => {
   assert.doesNotMatch(app, /entry\.stashed \? `<b class="inline-stash-badge"/);
-  assert.match(app, /if \(entry\.stashed\) addState\('ST'/);
+  assert.match(app, /if \(entry\.stashed\) addState\('stash'/);
 });
 
 test('the version selector\'s own Push button reuses the real push flow, not a second one, and never leaks the menu underneath it', () => {

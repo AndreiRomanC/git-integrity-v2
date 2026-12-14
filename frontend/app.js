@@ -13,7 +13,7 @@ window.GitDrillDownStartup?.preparing();
 const MUTATING_COMMANDS = new Set([
   'restore_selected_from_head', 'trash_local_items', 'stage_files', 'unstage_files', 'stage_all', 'commit_files', 'commit_staged', 'commit_path', 'recover_index_lock',
   'remove_git_path', 'delete_local_path', 'switch_branch', 'checkout_remote_tracking_branch', 'create_branch', 'create_branch_at_commit', 'checkout_commit', 'rename_branch', 'delete_branch',
-  'stash_changes', 'stash_file', 'pop_stash', 'drop_stash', 'restore_stash_paths', 'abort_stash_conflict',
+  'stash_changes', 'stash_file', 'apply_stash', 'pop_stash', 'drop_stash', 'restore_stash_paths', 'abort_stash_conflict',
   'restore_file', 'restore_remote_file', 'restore_folder', 'restore_exact_checkpoint', 'restore_exact_checkpoint_branch', 'clean_branch_from_upstream', 'reset_current_branch', 'add_submodule', 'init_submodule', 'switch_submodule_version', 'reset_submodule', 'reset_submodule_branch_to_upstream', 'change_submodule_url',
   'commit_submodule', 'push_submodule', 'pull_submodule', 'force_push_submodule', 'fetch_submodule',
   'create_submodule_branch', 'merge_branch', 'apply_submodule_merge_revision', 'open_merge_tool', 'resolve_conflict', 'complete_merge', 'abort_merge',
@@ -30,7 +30,7 @@ const MUTATING_COMMANDS = new Set([
 const REPO_SWITCH_COMMANDS = new Set(['load_repository', 'open_repository_fast']);
 const EMBEDDED_CONSOLE_COMMANDS = new Set(['run_git_command', 'run_terminal_command']);
 const STAGING_COMMANDS = new Set(['stage_files', 'unstage_files', 'stage_all']);
-const RECOVER_ON_MUTATION_ERROR = new Set(['merge_branch', 'apply_submodule_merge_revision', 'resolve_conflict', 'open_merge_tool', 'complete_merge', 'abort_merge', 'stash_changes', 'stash_file', 'pop_stash', 'restore_stash_paths', 'abort_stash_conflict']);
+const RECOVER_ON_MUTATION_ERROR = new Set(['merge_branch', 'apply_submodule_merge_revision', 'resolve_conflict', 'open_merge_tool', 'complete_merge', 'abort_merge', 'stash_changes', 'stash_file', 'apply_stash', 'pop_stash', 'restore_stash_paths', 'abort_stash_conflict']);
 // Measure the whole frontend -> Tauri -> frontend round trip, not just the
 // backend phases that individual commands happen to log. Only slow calls and
 // failures are recorded so ordinary navigation does not flood the diagnostic
@@ -3666,9 +3666,9 @@ function iconFor(entry) {
 // submodules, so it must fall back to the generic hint, not guess "detached"
 // or a branch name it never verified.
 function submoduleHeadHint(entry) {
-  if (entry.submodule_initialized === false) return 'Git submodule · not initialized';
-  if (!entry.submodule_checked) return 'Independent Git repository';
-  return entry.submodule_current_branch ? `Independent Git repository · ${entry.submodule_current_branch}` : 'Independent Git repository · detached';
+  if (entry.submodule_initialized === false) return 'Submodule · not initialized';
+  if (!entry.submodule_checked) return 'Submodule';
+  return entry.submodule_current_branch ? `Submodule · ${entry.submodule_current_branch}` : 'Submodule · detached HEAD';
 }
 
 function untrackedItemLabel(entry) {
@@ -3680,7 +3680,7 @@ function untrackedItemLabel(entry) {
 }
 
 function entryKindHint(entry) {
-  if (entry.status_known === false) return entry.kind === 'submodule' ? 'Independent Git repository · status not checked' : entry.kind;
+  if (entry.status_known === false) return entry.kind === 'submodule' ? 'Submodule · status not checked' : entry.kind;
   if (entry.kind === 'submodule') return submoduleHeadHint(entry);
   if (entry.kind === 'deleted-submodule') return 'Deleted Git submodule';
   if (entry.kind === 'deleted-folder') return 'Deleted tracked folder';
@@ -3690,73 +3690,51 @@ function entryKindHint(entry) {
 
 function gitState(entry) {
   const statusStates = {
-    M: { code: 'M', label: 'Modified', tone: 'changed' },
-    A: { code: 'A', label: 'Added', tone: 'changed' },
-    D: { code: 'D', label: 'Deleted', tone: 'changed' },
-    R: { code: 'R', label: 'Renamed', tone: 'changed' },
-    U: { code: 'CF', label: 'Conflict', tone: 'conflict' },
-    '??': { code: '?', label: 'Untracked', tone: 'untracked' },
-    '•': { code: 'MI', label: 'Modified files inside', tone: 'changed' },
-  };
-  const submoduleCodes = {
-    changes_inside: 'CI',
-    local_commit_push_needed: 'LP',
-    sync_needed: 'SYNC',
-    detached_choose_branch: 'BR',
-    origin_missing: 'NO',
-    on_origin_stage_project: 'NVS',
-    on_origin_commit_project: 'NVC',
-    project_commit_push_needed: 'PP',
-    unavailable: 'ERR',
-    not_initialized: 'NI',
-    status_unknown: '?',
+    M: { code: 'M', label: 'Modified', tone: 'changed', detail: 'Uncommitted changes in this file.' },
+    A: { code: 'A', label: 'Added', tone: 'changed', detail: 'Added to Git for the next commit.' },
+    D: { code: 'D', label: 'Deleted', tone: 'changed', detail: 'Tracked item deleted locally.' },
+    R: { code: 'R', label: 'Renamed', tone: 'changed', detail: 'Tracked item renamed locally.' },
+    U: { code: 'conflict', label: 'Conflict', tone: 'conflict', detail: 'Resolve the conflicting changes before committing.' },
+    '??': { code: '?', label: 'Untracked', tone: 'untracked', detail: 'Not tracked by Git yet.' },
+    '•': { code: 'local', label: 'Local changes', tone: 'changed', detail: 'Uncommitted changes in this folder.' },
   };
   const states = [];
-  const addState = (code, label, tone = '') => {
-    if (!states.some(state => state.code === code && state.label === label)) states.push({ code, label, tone });
+  const addState = (code, label, tone = '', detail = label) => {
+    if (!states.some(state => state.code === code && state.label === label)) states.push({ code, label, tone, detail });
   };
-  // Not the same as tracked === false ("genuinely untracked", a real answer)
-  // — this is list_directory_fast's placeholder data, where tracked/status
-  // mean nothing at all yet. Showing "New, untracked" here would be an
-  // outright wrong answer, not just an imprecise one.
-  if (entry.status_known === false) addState('…', 'Loading…', 'loading');
-  // The label is wrapped in its own <span> (not just a bare text node next
-  // to the dot) so an overly long one truncates itself with an ellipsis in
-  // this fixed-width grid column instead of overflowing and squashing the
-  // dot or deforming the row — "Contains unpushed commits" on a folder used
-  // to do exactly that.
-  else if (!entry.tracked) addState('?', untrackedItemLabel(entry) || 'Untracked', 'untracked');
+  // Fast directory listings contain placeholder status. Never present these
+  // as untracked or clean before Git has actually checked the entry.
+  if (entry.status_known === false) addState('loading', 'Loading…', 'loading', 'Git status has not been checked yet.');
+  else if (!entry.tracked) addState('?', untrackedItemLabel(entry) || 'Untracked', 'untracked', 'Not tracked by Git yet.');
   else if (entry.kind === 'submodule') {
-    if (entry.submodule_initialized === false) addState('NI', 'Not initialized', 'changed');
-    const stateView = SubmoduleStateModel.presentation(entry.submodule_state);
-    if (entry.submodule_initialized !== false && stateView.actionable) addState(submoduleCodes[entry.submodule_state] || '?', stateView.row || stateView.short, stateView.tone);
-    else if (entry.submodule_initialized !== false && entry.status) {
+    const stateView = SubmoduleStateModel.presentation(entry.submodule_initialized === false ? 'not_initialized' : entry.submodule_state);
+    if (stateView.actionable) addState(entry.submodule_initialized === false ? 'not_initialized' : entry.submodule_state, stateView.row, stateView.tone, stateView.detail);
+    else if (entry.status) {
       const state = statusStates[entry.status] || { code: entry.status, label: entry.status, tone: 'changed' };
-      addState(state.code, state.label, state.tone);
+      addState(state.code, state.label, state.tone, entry.status === '•' ? 'Uncommitted changes in this submodule.' : state.detail);
     }
   } else if (entry.status) {
-    const state = entry.status === '??'
-      ? { code: '?', label: untrackedItemLabel(entry) || 'Untracked', tone: 'untracked' }
+    const state = entry.kind === 'folder' && entry.status === 'M' ? statusStates['•']
+      : entry.status === '??' ? { ...statusStates['??'], label: untrackedItemLabel(entry) || 'Untracked' }
       : statusStates[entry.status] || { code: entry.status, label: entry.status, tone: 'changed' };
-    addState(state.code, state.label, state.tone);
+    addState(state.code, state.label, state.tone, state.detail);
   }
-  // Fully committed (no working-tree status at all) but that commit hasn't
-  // reached the branch's upstream yet — a real, distinct state from both
-  // "clean" and "modified": nothing here needs a commit, it needs a push.
-  if (entry.kind !== 'submodule' && entry.unpushed && !states.some(state => ['LP', 'PP'].includes(state.code))) addState('NP', entry.kind === 'folder' ? 'Contains unpushed commits' : 'Not pushed yet', 'unpushed');
-  if (entry.stashed) addState('ST', 'Stash available', 'stashed');
-  if (!states.length) addState('TR', 'Tracked');
+  // Publishing, saved stashes and staging are independent of the change type.
+  if (entry.kind !== 'submodule' && entry.unpushed) addState('unpushed', entry.kind === 'folder' ? 'Unpushed commits' : 'Unpushed', 'unpushed', 'Changes recorded in local commits have not reached the branch’s upstream.');
+  if (entry.stashed) addState('stash', 'Stash saved', 'stashed', 'A saved stash includes this item. Open Stashes in its repository.');
+  if (!states.length) addState('tracked', 'Tracked', '', 'Tracked by Git.');
 
   const file = ['file', 'symlink', 'deleted'].includes(entry.kind);
   const staged = file && entry.status_known !== false && entry.staged === true;
   const stageHint = 'Changes are staged for commit. Further edits may also remain unstaged.';
-  const title = states.map(state => `${state.code}: ${state.label}`).join(' · ') + (staged ? ` · ${stageHint}` : '');
+  const stateHint = item => item.detail === item.label ? item.label : `${item.label}: ${item.detail}`;
+  const title = states.map(stateHint).join(' · ') + (staged ? ` · ${stageHint}` : '');
   const tone = states.find(state => state.tone)?.tone || '';
-  const badgeFor = state => `<b class="git-code-badge ${esc(state.tone)}" title="${esc(`${state.code}: ${state.label}`)}">${esc(state.code)}</b>`;
-  const primaryState = states.find(state => !['ST', 'NP'].includes(state.code)) || states[0];
-  const extraStates = states.filter(state => state !== primaryState);
-  // M/A/D/R/? describe the file change. Staging and saved stashes are
-  // independent facts, so a staged edit can still show M + Staged + ST.
+  const badgeFor = item => `<b class="git-code-badge ${esc(item.tone)}" aria-label="${esc(item.label)}" title="${esc(stateHint(item))}">${esc(item.code === 'stash' ? 'Stash' : item.label)}</b>`;
+  const primaryState = states.find(item => !['stash', 'unpushed'].includes(item.code)) || states[0];
+  const extraStates = states.filter(item => item !== primaryState);
+  // Single-letter badges describe file changes only. Folder and submodule
+  // states stay readable words; detailed explanations belong in the tooltip.
   const compact = file && ['M', 'A', 'D', 'R', '?'].includes(primaryState.code);
   const primary = compact
     ? `<b class="git-code-badge primary-change ${esc(primaryState.tone)}" aria-label="${esc(primaryState.label)}">${esc(primaryState.code)}</b>`
@@ -3776,19 +3754,19 @@ function entryGitSummary(entry) {
   if (entry.status_known === false) return 'Loading Git status…';
   if (!entry.tracked) return `${untrackedItemLabel(entry)} — not tracked yet`;
   if (entry.kind === 'submodule') {
-    if (entry.submodule_initialized === false) return 'Submodule not initialized';
+    if (entry.submodule_initialized === false) return 'Not initialized';
     const stateView = SubmoduleStateModel.presentation(entry.submodule_state);
     if (stateView?.actionable) return stateView.short;
   }
   if (entry.status === '??') return untrackedItemLabel(entry) || 'New file';
   if (entry.status === 'A') return entry.staged === true ? 'Added · Staged' : 'Added';
-  if (entry.status === 'M') return entry.kind === 'folder' ? 'Modified files inside' : 'Modified locally';
-  if (entry.status === 'D') return 'Deleted locally';
-  if (entry.status === 'R') return 'Renamed locally';
+  if (entry.status === 'M') return entry.kind === 'folder' ? 'Local changes' : entry.staged === true ? 'Modified · Staged' : 'Modified';
+  if (entry.status === 'D') return entry.staged === true ? 'Deleted · Staged' : 'Deleted';
+  if (entry.status === 'R') return entry.staged === true ? 'Renamed · Staged' : 'Renamed';
   if (entry.status === 'U') return 'Conflict';
-  if (entry.status === '•') return 'Modified files inside';
+  if (entry.status === '•') return 'Local changes';
   if (entry.status) return entry.status;
-  if (entry.unpushed) return entry.kind === 'folder' ? 'Clean — contains unpushed commits' : 'Committed, not pushed yet';
+  if (entry.unpushed) return entry.kind === 'folder' ? 'Unpushed commits' : 'Unpushed';
   return entry.status_known === true ? 'Tracked, clean' : 'Tracked';
 }
 
@@ -4933,9 +4911,9 @@ function renderEntryDetails(entry) {
       ? `<div class="submodule-guidance" title="${esc(`${submoduleState.detail} Local changes remain safe on disk.`)}"><i></i><div><strong>Local changes · Detached HEAD</strong><span>Commit/Push needs a local branch.</span></div><button data-detail-action="subnewbranch">Create branch here…</button></div>`
       : `<div class="submodule-guidance" title="${esc(submoduleState.detail)}"><i></i><div><strong>${esc(submoduleState.short)}</strong><span>${esc(submoduleState.detail)}</span></div></div>`
     : deletedEntry
-      ? '<div class="local-change-banner"><i></i><div><strong>Deleted locally</strong><span>Git still tracks this item, but it no longer exists on disk. Commit this deletion to record it, or restore it from HEAD if the removal was accidental.</span></div></div>'
+      ? '<div class="local-change-banner"><i></i><div><strong>Deleted</strong><span>Git still tracks this item, but it no longer exists on disk. Commit this deletion to record it, or restore it from HEAD if the removal was accidental.</span></div></div>'
     : entry.status || !entry.tracked
-      ? `<div class="local-change-banner"><i></i><div><strong>${entry.tracked ? 'Modified locally' : untrackedItemLabel(entry)}</strong><span>${entry.tracked ? 'This item differs from the committed repository state.' : 'This item is new on disk. Stage it to include it in the next commit.'}</span></div></div>`
+      ? `<div class="local-change-banner"><i></i><div><strong>${entry.tracked ? entryGitSummary(entry) : untrackedItemLabel(entry)}</strong><span>${entry.tracked ? 'This item differs from the committed repository state.' : 'This item is new on disk. Stage it to include it in the next commit.'}</span></div></div>`
       : '';
   const canCommitInsideSubmodule = entry.kind === 'submodule' && entry.submodule_initialized !== false;
   const canStashInsideSubmodule = entry.kind === 'submodule' && entry.submodule_is_dirty;
@@ -7215,14 +7193,26 @@ async function stashSubmoduleWork(entry) {
   } catch (error) { handleError(error); }
 }
 
+let stashView = null;
 function openStashesDialogForContext(context) {
   stashDialogContext = context;
-  $('#stashesTitle').textContent = `Stashes · ${context.repository_name}`;
-  $('#stashesSubtitle').textContent = context.is_submodule
-    ? `Saved changes inside this submodule only. Restore copies one file and keeps this stash as a backup.`
-    : `Saved changes in the main project only. Restore copies one file and keeps this stash as a backup.`;
-  refs.stashesDialog.showModal();
-  renderStashesList();
+  if (!stashView) stashView = StashesView.create({
+    dialog: refs.stashesDialog, list: refs.stashesList, invoke,
+    confirm: customConfirm, onMutation: refreshAfterStashContext, onError: handleError,
+    notify: message => { status(message); showOperationToast(message, 'success'); },
+    onScope: scope => {
+      stashDialogContext = scope;
+      if (state.repository?.path === scope.repository_path) { state.stashes = scope.stashes; state.hasStash = scope.stashes.length > 0; }
+      if (state.submoduleGraph?.repository?.path === scope.repository_path) state.submoduleGraph.stashes = scope.stashes;
+      updateStashUI();
+    },
+    onApplied: async (scope, conflicted) => {
+      if (!conflicted) return;
+      const conflicts = await invoke('list_conflicts', { repositoryPath: scope.repository_path, targetPath: '' });
+      openConflictsDialog({kind:'stash', repositoryPath:scope.repository_path, targetPath:'', isSubmodule:scope.is_submodule, label:scope.repository_name, stashContext:scope}, conflicts);
+    },
+  });
+  stashView.open(context);
 }
 
 async function showSubmoduleStashes(entry) {
@@ -7260,81 +7250,8 @@ async function popStash() {
   } catch (error) { handleError(error); }
 }
 
-// Bumped on every render — a file-list fetch launched by an older render
-// that resolves after a newer one has already started is discarded instead
-// of writing stale data into the dialog after a restore, drop, or refresh.
-let stashesRenderGeneration = 0;
-
 async function refreshStashesList() {
-  if (!state.repository || !stashDialogContext) return;
-  try {
-    const data = await invoke('list_stashes', { repositoryPath: stashDialogContext.repository_path });
-    stashDialogContext = { ...stashDialogContext, stashes: data.stashes, current_branch: data.current_branch };
-    if (!stashDialogContext.is_submodule) { state.stashes = data.stashes; state.hasStash = data.stashes.length > 0; }
-    else if (state.submoduleGraph?.repository?.path === stashDialogContext.repository_path) state.submoduleGraph.stashes = data.stashes;
-    updateStashUI();
-  }
-  catch (error) { handleError(error); }
-  renderStashesList();
-}
-
-function renderStashesList() {
-  const generation = ++stashesRenderGeneration;
-  const stashes = stashDialogContext?.stashes || [];
-  refs.stashesList.innerHTML = stashes.map(stash => `<div class="conflict-row stash-entry-row" data-stash-index="${stash.index}">
-    <div class="conflict-head"><span class="conflict-path">stash@{${stash.index}}: ${esc(stash.message.replace(/^WIP on [^:]+:\s*[0-9a-f]+\s*/, 'WIP on ') || 'Saved changes')}</span><button class="stash-drop-icon" data-drop-stash="${stash.index}" title="Drop this entire stash — discards everything left in it, for good">✕</button></div>
-    <div class="stash-file-list" data-stash-file-list="${stash.index}"><i class="spinner"></i></div>
-  </div>`).join('') || '<div class="empty-change stash-empty">Nothing set aside right now.</div>';
-  stashes.forEach(stash => loadStashFileList(stash.index, generation));
-  refs.stashesList.querySelectorAll('[data-drop-stash]').forEach(button => button.addEventListener('click', () => dropStashEntry(Number(button.dataset.dropStash))));
-}
-
-// A plain list — one row per file. Restoring copies only that path back to the
-// working tree and deliberately keeps the stash as a safety backup; dropping
-// the backup remains a separate, explicit destructive action.
-function loadStashFileList(stashIndex, generation) {
-  const fileList = refs.stashesList.querySelector(`[data-stash-file-list="${stashIndex}"]`);
-  if (!fileList) return;
-  const render = files => {
-    if (generation !== stashesRenderGeneration) return; // a newer render has since started — this response is stale
-    fileList.innerHTML = files.length ? files.map(file => `<div class="stash-file-row" data-stash-file-path="${esc(file)}">
-      <span class="stash-file">${esc(file)}</span>
-      <button class="stash-restore-icon" data-restore-file="${esc(file)}" data-restore-stash="${stashIndex}" title="Restore only this file; keep the stash as a backup">⇈</button>
-    </div>`).join('') : '<div class="empty-change">Nothing left in this stash</div>';
-    fileList.querySelectorAll('[data-restore-file]').forEach(button => button.addEventListener('click', () => restoreOneStashFile(Number(button.dataset.restoreStash), button.dataset.restoreFile)));
-  };
-  if (!invoke) { render(['preview.txt']); return; }
-  invoke('stash_entry_files', { repositoryPath: stashDialogContext.repository_path, stashIndex })
-    .then(render)
-    .catch(error => { if (generation === stashesRenderGeneration) fileList.innerHTML = `<div class="stash-file-row">${esc(String(error))}</div>`; });
-}
-
-async function restoreOneStashFile(index, path) {
-  if (!invoke || !stashDialogContext) { status(`Preview: ${path} restored`); return; }
-  const context = { ...stashDialogContext };
-  const row = refs.stashesList.querySelector(`[data-stash-index="${index}"] [data-stash-file-path="${CSS.escape(path)}"]`);
-  const button = row?.querySelector('[data-restore-file]'); if (button) { button.disabled = true; button.innerHTML = '<i class="spinner"></i>'; }
-  try {
-    await invoke('restore_stash_paths', { repositoryPath: context.repository_path, stashIndex: index, paths: [path] });
-    await refreshAfterStashContext(context);
-    // The entry intentionally remains visible: the immutable stash is retained
-    // as a backup until the user explicitly drops it.
-    await refreshStashesList();
-    const msg = `${path} restored. The stash is still kept as a backup — use ✕ on the stash entry when you want to remove that backup.`;
-    status(msg); showOperationToast(msg, 'success');
-  } catch (error) { handleError(error); if (button) { button.disabled = false; button.textContent = '⇈'; } }
-}
-
-async function dropStashEntry(index) {
-  if (!await customConfirm('Discard this stash? Its changes are gone for good — this cannot be undone.', { title: 'Drop stash', danger: true, okLabel: 'Drop' })) return;
-  if (!invoke || !stashDialogContext) { status('Preview: stash dropped'); return; }
-  const context = { ...stashDialogContext };
-  try {
-    await invoke('drop_stash', { repositoryPath: context.repository_path, stashIndex: index });
-    await refreshAfterStashContext(context);
-    await refreshStashesList();
-    status(`Stash dropped from ${context.repository_name}`);
-  } catch (error) { handleError(error); }
+  if (refs.stashesDialog.open) await stashView?.refresh();
 }
 
 function updateStashUI() {
@@ -8525,7 +8442,7 @@ function wireGraphRowInteractions(rowElements) {
       fileList.dataset.loaded = '1';
       fileList.innerHTML = '<i class="spinner"></i>';
       if (!invoke) { fileList.innerHTML = '<div class="stash-file">preview.txt</div>'; return; }
-      invoke('stash_entry_files', { repositoryPath: activeGraphData().path, stashIndex: Number(index) })
+      invoke('stash_entry_files', { repositoryPath: activeGraphData().path, stashIndex: Number(index), stashId: (activeGraphData().stashes || []).find(stash => stash.index === Number(index))?.id })
         .then(files => { fileList.innerHTML = files.length ? files.map(file => `<div class="stash-file">${esc(file)}</div>`).join('') : '<div class="stash-file">(no files — this stash is empty)</div>'; })
         .catch(error => { fileList.innerHTML = `<div class="stash-file">${esc(String(error))}</div>`; });
     }
@@ -10281,7 +10198,7 @@ refs.defaultCommitMessage.addEventListener('change', recordDefaultCommitMessage)
 $('#showPublish').addEventListener('click', () => openPublish().catch(error => status(String(error), 'error')));
 $('#stashWork').addEventListener('click', stashWork);
 $('#popStash').addEventListener('click', popStash);
-$('#refreshStashes').addEventListener('click', () => refreshStashesList());
+// Stash refresh is bound by StashesView.
 function closeWorkingTree() {
   const restoreFocus = refs.changesDrawer.contains(document.activeElement);
   refs.changesDrawer.classList.remove('open');
@@ -10849,7 +10766,7 @@ for (const panel of [refs.submoduleMenu, $('#moduleInspect')]) {
     return placeSubmoduleMenu(rect, panel);
   };
   bindPanelResize(panel.querySelector('.version-window-handle'), {
-    canStart: event => !event.target.closest('button, input, select, a'), read,
+    canStart: event => !event.target.closest('button, input, select, a, [data-copy-text], .submodule-location'), read,
     resize: (rect, dx, dy) => place({ width: rect.width, height: rect.height, left: rect.left + dx, top: rect.top + dy }),
   });
   for (const handle of panel.querySelectorAll('.panel-resize-edge, .panel-resize-corner')) {

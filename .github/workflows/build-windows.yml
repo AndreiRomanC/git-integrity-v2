@@ -17,7 +17,7 @@ jobs:
       - name: Verify comparison filters and CSV selection
         shell: pwsh
         run: |
-          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js tests/local-cleanup.test.js tests/local-drive.test.js
+          node --test tests/comparison-authors.test.js tests/comparison-contributors.test.js tests/comparison-tree.test.js tests/comparison-session.test.js tests/comparison-navigation.test.js tests/comparison-csv.test.js tests/comparison-folder-filter.test.js tests/snapshot-download.test.js tests/local-cleanup.test.js tests/local-drive.test.js tests/stashes.test.js
           if ($LASTEXITCODE -ne 0) { throw "Comparison filter/export frontend regression checks failed." }
 
       - name: Compile library regression tests once
@@ -43,6 +43,12 @@ jobs:
         run: |
           & $env:GDD_TEST_BINARY local_drive:: --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw "Local folder tracking/cleanup regression checks failed." }
+
+      - name: Verify stash save, restore and stable identity
+        shell: pwsh
+        run: |
+          & $env:GDD_TEST_BINARY stash --test-threads=1
+          if ($LASTEXITCODE -ne 0) { throw "Stash regression checks failed." }
 
       - name: Verify Clean never copies build inputs into Git metadata
         shell: pwsh

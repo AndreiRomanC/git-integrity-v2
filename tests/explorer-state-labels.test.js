@@ -11,19 +11,19 @@ test('file change type and staged marker remain independent, including a partial
   assert.equal(html.includes('class="git-stage-label"'),staged);assert.match(html,staged?/Further edits may also remain unstaged/:/git-state/);
  }
  const html=context.gitState({...file,staged:true,stashed:true,unpushed:true});
- for(const token of ['>M</b>','>Staged</b>','>ST</b>','>NP</b>'])assert.ok(html.includes(token),token);
+ for(const token of ['>M</b>','>Staged</b>','>Stash</b>','>Unpushed</b>'])assert.ok(html.includes(token),token);
 });
 test('unknown status, conflicts, folders and submodule versions never masquerade as compact modified files',()=>{
  assert.doesNotMatch(context.gitState({...file,status_known:false,staged:true}),/primary-change|git-stage-label/);
  assert.match(context.gitState({...file,status:'U'}),/>Conflict<|git-state conflict/);
  assert.match(context.gitState({...file,tracked:false,status:'??'}),/>\?<\/b>/);
  assert.doesNotMatch(context.gitState({...file,kind:'folder',status:'•'}),/primary-change/);
- for(const [code,label]of [['changes_inside','Uncommitted changes'],['on_origin_stage_project','Version changed'],['on_origin_commit_project','Version staged'],['local_commit_push_needed','Submodule not pushed'],['project_commit_push_needed','Project not pushed']]){
+ for(const [code,label]of [['changes_inside','Local changes'],['on_origin_stage_project','Version changed'],['on_origin_commit_project','Version staged'],['local_commit_push_needed','Unpushed'],['project_commit_push_needed','Parent unpushed']]){
   const html=context.gitState({...file,kind:'submodule',submodule_initialized:true,submodule_state:code});assert.ok(html.includes(label));assert.doesNotMatch(html,/primary-change/);
  }
 });
 test('stash is a separate available state and absent status knowledge never claims clean',()=>{
- assert.match(context.gitState({...file,status:'',stashed:true}),/Stash available/);
+ assert.match(context.gitState({...file,status:'',stashed:true}),/Stash saved/);
  assert.equal(context.entryGitSummary({...file,status:'',status_known:undefined}),'Tracked');
  assert.equal(context.entryGitSummary({...file,status:'',status_known:false}),'Loading Git status…');
 });

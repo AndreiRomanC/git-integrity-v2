@@ -341,7 +341,7 @@ test('destructive remote matching is offered only for the active branch', () => 
   // button was still there (only the button's own hover tooltip did). The
   // dirty case must say so plainly in the row; the clean/synced case above
   // must not claim it.
-  assert.match(dirtyOnly, /class="version-dirty-note"[^>]*>● Uncommitted changes present</);
+  assert.match(dirtyOnly, /class="version-dirty-note"[^>]*>● Local changes</);
   assert.doesNotMatch(synced, /version-dirty-note/);
 });
 

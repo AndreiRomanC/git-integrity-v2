@@ -11,9 +11,10 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261210-filtered-exports">
-  <link rel="stylesheet" href="settings.css?v=20261210-filtered-exports">
-  <link rel="stylesheet" href="polarion.css?v=20261210-filtered-exports">
+  <link rel="stylesheet" href="styles.css?v=20261211-sidebar-scrollbars">
+  <link rel="stylesheet" href="settings.css?v=20261211-sidebar-scrollbars">
+  <link rel="stylesheet" href="polarion.css?v=20261211-sidebar-scrollbars">
+  <link rel="stylesheet" href="text-selection.css?v=20261211-sidebar-scrollbars">
 </head>
 <body>
   <div id="startupIntro" class="startup-intro" hidden>
@@ -24,7 +25,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261210-filtered-exports"></script>
+  <script src="startup-intro.js?v=20261211-sidebar-scrollbars"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -313,7 +314,7 @@
     </template>
     <section id="submoduleMenu" class="submodule-menu" hidden aria-label="Submodule versions">
       <header id="submoduleMenuDrag" class="version-window-handle" tabindex="0" aria-label="Move submodule version window" title="Drag to move · arrow keys to reposition">
-        <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="submoduleMenuName">Submodule</strong><span id="submoduleMenuLocation"></span></div>
+        <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="submoduleMenuName">Submodule</strong><span id="submoduleMenuLocation" data-copy-text></span></div>
         <button id="fetchSubmoduleVersions" class="version-fetch-button" title="Fetch all origin branches and tags, including moved server tags, then refresh this list. Previous tag targets are preserved for recovery. Does not change checkout or the project's selected version.">↓ Fetch versions</button>
         <button id="refreshSubmoduleMenu" title="Refresh local branches, tags and current submodule state from disk. Does not contact the server.">↻</button>
         <button id="closeSubmoduleMenu">×</button>
@@ -445,7 +446,7 @@
   </dialog>
   <dialog id="compareDialog" class="compare-dialog">
     <form method="dialog">
-      <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window"><div><h2 id="compareTitle">Compare file</h2><p id="compareSubtitle"></p></div><button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button><button value="close" aria-label="Close comparison">×</button></header>
+      <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window"><div><h2 id="compareTitle" data-copy-text>Compare file</h2><p id="compareSubtitle" data-copy-text></p></div><button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button><button value="close" aria-label="Close comparison">×</button></header>
       <div class="compare-actionbar">
         <div class="compare-action-group">
           <span class="compare-group-label">STAGING</span>
@@ -511,7 +512,7 @@
   <dialog id="localDriveCompareDialog" class="local-drive-compare-dialog">
     <div class="local-drive-compare-shell">
       <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window">
-        <div><h2>Merge local files</h2><p id="localDriveCompareSummary">Select one file in each pane</p></div>
+        <div><h2>Merge local files</h2><p id="localDriveCompareSummary" data-copy-text>Select one file in each pane</p></div>
         <button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button>
         <button type="button" id="closeLocalDriveCompare" aria-label="Close">×</button>
       </header>
@@ -762,7 +763,7 @@
   </dialog>
   <dialog id="moduleInspect" class="submodule-menu inspect-dialog" aria-labelledby="inspectTitle">
     <header class="version-window-handle" tabindex="0" title="Drag to move · arrow keys to reposition">
-      <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="inspectTitle"></strong><span id="inspectLocation"></span></div>
+      <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="inspectTitle"></strong><span id="inspectLocation" data-copy-text></span></div>
       <button type="button" id="inspectDetails" class="version-fetch-button" title="Read commit messages, authors and dates for the loaded branches and tags">Load commit details</button>
       <button type="button" data-inspect-back aria-label="Back to results">×</button>
     </header>
@@ -820,14 +821,17 @@
         <details open>
           <summary>Project Explorer</summary>
           <p>Browse your repository like a file manager. Double-click a folder to open it. Submodules (◇) look like folders but are actually separate Git repositories nested inside yours.</p>
-          <p><b>Status colors next to a file/folder:</b></p>
+          <p><b>Git status in Project Explorer:</b></p>
           <ul>
-            <li><b class="help-tag amber">Modified locally</b> — has real uncommitted edits.</li>
-            <li><b class="help-tag amber">Untracked</b> — a file Git doesn't know about yet.</li>
-            <li><b class="help-tag blue">Not pushed yet</b> — fully committed, but that commit hasn't reached the server. Nothing to commit here — it needs a push.</li>
-            <li><b class="help-tag blue">New version</b> (submodules only) — the submodule has a new commit, already recorded in the project, just not pushed to its own server yet.</li>
+            <li><b class="help-tag amber">M / A / D / R</b> — Modified, Added, Deleted or Renamed. <b>?</b> means Untracked. <b>Staged</b> marks changes prepared for commit; further unstaged edits can still exist.</li>
+            <li><b class="help-tag amber">Local changes</b> — uncommitted changes in a folder or submodule. A submodule's files are committed in that submodule.</li>
+            <li><b class="help-tag blue">Version changed</b> — the submodule is at a different commit, already on origin. Stage its reference in the parent project. <b>Version staged</b> means that reference is ready for the parent project's next commit.</li>
+            <li><b class="help-tag blue">Unpushed</b> — local commits still need to reach the remote. On a folder, <b>Unpushed commits</b> means it contains affected items. <b>Parent unpushed</b> means the submodule is in sync, but the parent commit recording its version still needs a push.</li>
+            <li><b>Stash saved</b> — a saved stash includes this item. Alongside another state, the badge reads <b>Stash</b>.</li>
+            <li><b>Detached HEAD</b> — a commit is checked out without a local branch. This is common for submodules; create or switch to a branch if you need to publish new commits.</li>
+            <li><b>Tracked</b> — Git tracks this item. This label alone does not confirm that all repository or remote checks have completed.</li>
           </ul>
-          <p>One state is written in full. When several facts apply at once, the Git column uses compact badges so none are hidden: <code>ML</code> modified locally, <code>ST</code> stashed changes, <code>NP</code> not pushed, <code>UN</code> untracked. Hover the badges to read every full description.</p>
+          <p>Hover a status for its explanation. File change type, staging, unpublished commits and saved stashes are separate facts and can appear together.</p>
         </details>
         <details>
           <summary>Working tree (Commit)</summary>
@@ -870,10 +874,10 @@
           <summary>Stash</summary>
           <p>The stash is a temporary holding area — changes you put there are set aside and won't be part of any commit until you bring them back. "Stash changes" sets aside the uncommitted changes in the <i>repository currently being browsed</i>, leaving that repository clean.</p>
           <p>The main project and every submodule are independent Git repositories, so they also have independent stash lists. Stashing the main project never hides edits inside a submodule. Enter that submodule (or use its details panel) to stash its changes.</p>
-          <p>"Stashes" opens the full list for the current repository — one row for every entry and the files it contains. Click "⇈ Restore" next to any file to bring back only that file. The original stash remains as a safety backup until you explicitly use "Drop"; Drop permanently discards the whole saved entry.</p>
+          <p>"Stashes" opens the full list for the current repository — one row for every entry and the files it contains. Use "Apply stash" to combine the saved changes with the current commit and recover staging. "Restore file" copies that saved file version, or restores its saved deletion, without changing the index. The original stash remains as a safety backup until you explicitly use "Drop"; Drop permanently discards the whole saved entry.</p>
           <p>To set aside just <i>one</i> file instead of everything, use the "⇕ Stash" button next to it in the Working tree drawer, or "⇕ Stash this file" in that file's own details panel (select it in Explorer to see it) — either way, only that file is stashed; every other change stays untouched.</p>
           <p>Stashes show up as small ⇕ markers in the Branch Map on the commit they were based on, not as real history — click one to expand it and see exactly which files it contains, before you decide to bring it back.</p>
-          <p>If restoring a stash can't apply cleanly (the file changed since it was stashed), it doesn't lose anything — the app opens the conflict-resolution dialog and keeps the stash until you finish or explicitly discard the conflicted restore.</p>
+          <p>If applying a stash can't complete cleanly (the file changed since it was stashed), it doesn't lose anything — the app opens the conflict-resolution dialog and keeps the stash until you finish or explicitly discard the conflicted restore.</p>
         </details>
         <details>
           <summary>Terminal and App actions (⌘ or Ctrl/Cmd+K)</summary>
@@ -888,11 +892,12 @@
       <footer><button value="cancel" class="confirm">Close</button></footer>
     </form>
   </dialog>
-  <dialog id="stashesDialog" class="publish-dialog">
+  <dialog id="stashesDialog" class="publish-dialog stashes-dialog" aria-labelledby="stashesTitle">
     <form method="dialog">
-      <header><div><h2 id="stashesTitle">Stashes</h2><p id="stashesSubtitle">Restore copies only the selected file; the stash stays as a backup until you explicitly drop it.</p></div><button type="button" id="refreshStashes" title="Re-check with the actual state on disk">↻</button><button value="cancel">×</button></header>
-      <div id="stashesList" class="conflicts-list"></div>
-      <footer><span style="flex:1"></span><button value="cancel">Close</button></footer>
+      <header><div><h2 id="stashesTitle">Stashes</h2><p id="stashesSubtitle"></p><code id="stashesPath"></code></div><button type="button" id="refreshStashes" title="Refresh stash list" aria-label="Refresh stash list">↻</button><button value="cancel" aria-label="Close stashes">×</button></header>
+      <p id="stashesFeedback" class="stash-feedback" role="alert" hidden></p>
+      <div id="stashesList" class="stashes-list"></div>
+      <footer><span id="stashesStatus" role="status"></span><button value="cancel">Close</button></footer>
     </form>
   </dialog>
   <dialog id="commandHistoryDialog" class="publish-dialog command-history-dialog" aria-labelledby="commandHistoryTitle">
@@ -1049,36 +1054,37 @@
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261210-filtered-exports"></script>
-  <script src="settings.js?v=20261210-filtered-exports"></script>
-  <script src="polarion.js?v=20261210-filtered-exports"></script>
-  <script src="console-context.js?v=20261210-filtered-exports"></script>
-  <script src="graph-model.js?v=20261210-filtered-exports"></script>
-  <script src="submodule-state.js?v=20261210-filtered-exports"></script>
-  <script src="submodule-versions.js?v=20261210-filtered-exports"></script>
-  <script src="inspect-network.js?v=20261210-filtered-exports"></script>
-  <script src="submodule-location.js?v=20261210-filtered-exports"></script>
-  <script src="module-inspect.js?v=20261210-filtered-exports"></script>
-  <script src="local-diff.js?v=20261210-filtered-exports"></script>
-  <script src="item-selection.js?v=20261210-filtered-exports"></script>
-  <script src="working-tree-selection.js?v=20261210-filtered-exports"></script>
-  <script src="local-cleanup.js?v=20261210-filtered-exports"></script>
-  <script src="local-drive.js?v=20261210-filtered-exports"></script>
-  <script src="pr-status.js?v=20261210-filtered-exports"></script>
-  <script src="refresh-coordinator.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-folder-filter.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-diagnostics.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-authors.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-csv.js?v=20261210-filtered-exports"></script>
-  <script src="git-activity.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-session.js?v=20261210-filtered-exports"></script>
-  <script src="comparison-navigation.js?v=20261210-filtered-exports"></script>
-  <script src="panel-resize.js?v=20261210-filtered-exports"></script>
-  <script src="submodule-compare-details.js?v=20261210-filtered-exports"></script>
-  <script src="branch-reset.js?v=20261210-filtered-exports"></script>
-  <script src="merge-preview.js?v=20261210-filtered-exports"></script>
-  <script src="navigation-refresh.js?v=20261210-filtered-exports"></script>
-  <script src="ipc-diagnostics.js?v=20261210-filtered-exports"></script>
-  <script src="app.js?v=20261210-filtered-exports"></script>
+  <script src="polarion-connection.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="settings.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="polarion.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="console-context.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="graph-model.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="submodule-state.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="submodule-versions.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="inspect-network.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="submodule-location.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="module-inspect.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="local-diff.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="item-selection.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="working-tree-selection.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="local-cleanup.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="local-drive.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="pr-status.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="refresh-coordinator.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-folder-filter.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-diagnostics.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-authors.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-csv.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="git-activity.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-session.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="comparison-navigation.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="panel-resize.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="submodule-compare-details.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="branch-reset.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="merge-preview.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="navigation-refresh.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="ipc-diagnostics.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="stashes.js?v=20261211-sidebar-scrollbars"></script>
+  <script src="app.js?v=20261211-sidebar-scrollbars"></script>
 </body>
 </html>

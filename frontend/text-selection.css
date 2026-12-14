@@ -1,0 +1,50 @@
+/* App controls are not prose. Keep native selection in data and editors,
+   including WebKit (the macOS desktop WebView). No mouse/keyboard interception. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Controls also remain non-selectable when nested in a selectable message. */
+:where(button, select, option, label, [role="button"], [role="menuitem"], [role="tab"],
+  .git-state, .git-code-badge, .git-stage-label, .ref-badge, .help-tag,
+  .raw-git-status, .command-history-state, .folder-history-side, .history-head-badge) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Actual values: paths, revisions, commit messages and read-only report text. */
+:where(input, textarea, [contenteditable]:not([contenteditable="false"]),
+  pre, code, [data-copy-text],
+  #repoPath, .entry-path, .submodule-location code, .submodule-repository-link,
+  .local-drive-path, .local-drive-compare-paths strong, .merge-preview-path,
+  .hash, .commit-server-link, .commit-title, .commit-details h2, .tag-message,
+  .detail-grid > strong, .submodule-version-summary-message, .submodule-detail-message,
+  .submodule-details-dialog dd, .version-subject, .version-meta,
+  .folder-history-commit > strong, .folder-history-author,
+  .command-history-command, .raw-git-command-text, .command-scope,
+  .compare-line-body, .local-drive-diff-line > span,
+  dialog p, [role="alert"], #statusText, #operationToast, .compare-status-line,
+  .submodule-operation-status, .entry-details-loading.failed, .stash-load-error,
+  .empty-change, .loading-row, .publish-empty, .commit-details > p) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Exclude line numbers and alignment padding when copying a comparison. */
+:where(.compare-gutter, .line-number, .local-drive-diff-line > i,
+  .local-drive-edit-number, .filler-line) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Dragging a revision/URL should select its text, not start a link drag. */
+.commit-server-link, .submodule-repository-link {
+  -webkit-user-drag: none;
+}
+
+/* The unused part of a movable header must remain a drag handle. */
+.compare-window-handle [data-copy-text] {
+  width: fit-content;
+  max-width: 100%;
+}

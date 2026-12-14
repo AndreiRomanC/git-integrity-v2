@@ -71,14 +71,14 @@ test('search labels remain short, with full scope and keyboard help in accessibl
   assert.match(app, /refs\.search\.setAttribute\('aria-label', searchCopy\.description\)/);
   assert.match(css, /\.search \{[^}]*flex: 0 0 170px/);
   assert.match(css, /\.search input \{[^}]*min-width: 0/);
-  assert.match(css, /\.file-grid \{[^}]*minmax\(160px, \.45fr\)/);
+  assert.match(css, /\.file-grid \{[^}]*minmax\(172px, \.45fr\)/);
 });
 
 test('Compare uses two columns even after an empty or collapsed details panel, including narrow windows', () => {
-  // The collapsed rule used !important; both persisted panel states must be
-  // excluded, not just overridden by a lower-specificity Compare selector.
+  // Only explicit collapse changes the desktop details width. It must not
+  // override the two-column Compare layout, even with its !important rule.
   assert.match(css, /body:not\(\.commander-mode\) \.main-layout\.details-collapsed \{[^}]*grid-template-columns/);
-  assert.match(css, /body:not\(\.commander-mode\) \.main-layout\.details-empty-state:not\(\.details-collapsed\) \{[^}]*grid-template-columns/);
+  assert.doesNotMatch(css, /\.details-empty-state[^{}]*\{[^}]*grid-template-columns/);
   assert.match(css, /\.commander-mode \.main-layout \{ grid-template-columns: 244px minmax\(0, 1fr\); \}/);
   assert.match(css, /@media \(max-width: 1180px\) \{ \.commander-mode \.main-layout \{ grid-template-columns: 220px minmax\(0, 1fr\); \} \}/);
   assert.match(css, /\.commander-mode \.details-panel-wrap \{ display: none; \}/);
@@ -88,7 +88,7 @@ test('Compare uses two columns even after an empty or collapsed details panel, i
 
 test('visual polish keeps branch names, graph controls and empty details responsive', () => {
   assert.match(css, /\.branch-row\.local-branch:not\(\.active\) \.branch-row-actions \{[^}]*position: absolute/);
-  assert.match(css, /\.main-layout\.details-empty-state:not\(\.details-collapsed\)/);
+  assert.match(css, /\.main-layout \{[^}]*grid-template-columns: 244px minmax\(540px, 1fr\) 300px/);
   assert.match(css, /\.graph-toolbar-row \{/);
   assert.match(app, /class="graph-toolbar-row graph-toolbar-context"/);
   assert.match(app, /class="graph-toolbar-row graph-toolbar-controls"/);
