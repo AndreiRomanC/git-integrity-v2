@@ -87,7 +87,7 @@ test('Compare uses two columns even after an empty or collapsed details panel, i
 });
 
 test('visual polish keeps branch names, graph controls and empty details responsive', () => {
-  assert.match(css, /\.branch-row\.local-branch:not\(\.active\) \.branch-row-actions \{[^}]*position: absolute/);
+  assert.doesNotMatch(css, /\.branch-row\.local-branch:not\(\.active\) \.branch-row-actions \{[^}]*position: absolute/);
   assert.match(css, /\.main-layout \{[^}]*grid-template-columns: 244px minmax\(540px, 1fr\) 300px/);
   assert.match(css, /\.graph-toolbar-row \{/);
   assert.match(app, /class="graph-toolbar-row graph-toolbar-context"/);

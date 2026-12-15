@@ -839,3 +839,38 @@ test('compact Branch Story exposes all incoming parents through the merge indica
   assert.match(html, /Current refs: origin\/topic/);
   assert.match(html, /Not loaded yet/);
 });
+
+test('Full Graph search reuses rows and handlers, but rebuilds on a membership or history change', () => {
+  const h = rendererHarness();
+  h.context.renderGraph();
+  const model = h.context.lastGraphModel;
+  const rows = model.map(node => {
+    const classes = new Set();
+    return {dataset:{id:node.commitId}, classes, classList:{
+      toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+    }};
+  });
+  const count = {}, toggle = {};
+  h.refs.graph.querySelectorAll = () => rows;
+  h.refs.laneLegend.querySelector = selector => selector === '.search-match-count' ? count : selector === '[data-graph-only-matches]' ? toggle : null;
+  const search = query => { h.refs.search.value = query; h.context.renderGraph({searchOnly:true}); };
+  search('feature');
+  assert.equal(h.context.lastGraphModel, model);
+  assert.equal(h.interactions(), 1);
+  assert.deepEqual(rows.filter(row => row.classes.has('is-search-match')).map(row => row.dataset.id), ['tip']);
+  assert.equal(count.textContent, '1 match');
+  search('origin/main');
+  assert.equal(rows[0].classes.has('is-search-match'), true);
+  assert.equal(rows[1].classes.has('is-search-dimmed'), true);
+  search('');
+  assert.ok(count.hidden && toggle.hidden);
+  assert.ok(rows.every(row => !row.classes.size));
+  h.state.graphOnlySearchMatches = true;
+  search('feature');
+  assert.deepEqual(Array.from(h.context.lastGraphModel, node => node.commitId), ['tip']);
+  search('');
+  assert.equal(h.context.lastGraphModel.length, 4);
+  h.graph.commits = [c('new')];
+  search('new');
+  assert.equal(h.context.lastGraphModel[0].commitId, 'new');
+});

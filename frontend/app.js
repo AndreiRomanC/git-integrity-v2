@@ -1796,12 +1796,23 @@ function renderRecentRepos() {
   $('#recentReposBar').hidden = false;
   const nameCounts = new Map();
   recentRepos.forEach(repo => nameCounts.set(repo.name, (nameCounts.get(repo.name) || 0) + 1));
+  const parts = recentRepos.map(repo => String(repo.path || '').split(/[\\/]/).filter(Boolean));
   list.innerHTML = recentRepos.map((repo, index) => {
     const origin = originForRecentRepo(repo);
     const subtitle = origin ? `Submodule of ${origin.parentName}` : repo.path;
-    const pathParts = String(repo.path || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+    const pathParts = parts[index];
     const parentName = pathParts.at(-2) || '';
-    const displayName = (nameCounts.get(repo.name) || 0) > 1 && parentName ? `${parentName} / ${repo.name}` : repo.name;
+    let displayName = (nameCounts.get(repo.name) || 0) > 1 && parentName ? `${parentName} / ${repo.name}` : repo.name;
+    // Keep the distinguishing folder first, even when two checkouts share
+    // both the project name and the immediate parent directory.
+    if ((nameCounts.get(repo.name) || 0) > 1) {
+      let depth = 2;
+      while (depth < pathParts.length && parts.some((other, i) => i !== index &&
+        recentRepos[i].name === repo.name && other.slice(-depth).join('/') === pathParts.slice(-depth).join('/'))) {
+        depth++;
+        displayName = pathParts.slice(-depth).join(' / ');
+      }
+    }
     return `<button class="recent-repo-btn ${origin ? 'submodule-recent' : ''}" data-recent-index="${index}" data-path="${esc(repo.path)}" title="${esc(origin ? `${repo.path}\nSubmodule ${origin.submodulePath} of ${origin.parentPath}` : repo.path)}"><strong>${esc(displayName)}</strong>${origin ? `<small>${esc(subtitle)}</small>` : ''}</button>`;
   }).join('');
   list.querySelectorAll('.recent-repo-btn').forEach(btn => btn.addEventListener('click', () => {
@@ -4928,9 +4939,9 @@ function renderEntryDetails(entry) {
     ? '<button data-detail-action="subinit" data-tooltip="Clone/check out this submodule at the commit recorded by the parent project. Equivalent to git submodule update --init for this path.">Initialize submodule</button>'
     : '';
   const editAction = deletedEntry || entry.kind !== 'file' ? '' : '<button data-detail-action="edit">Edit local file</button>';
-  const navigationActions = `${entry.kind === 'submodule' ? '' : '<button data-detail-action="server">Open on server ↗</button>'}${entry.kind === 'submodule' ? '' : '<button data-detail-action="history">View history</button>'}${['folder', 'file', 'deleted'].includes(entry.kind) ? '<button data-detail-action="folderhistory" data-tooltip="Commits touching this path; select two versions for a read-only comparison">History &amp; compare…</button>' : ''}${['folder','submodule'].includes(entry.kind) ? '<button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>' : ''}`;
+  const navigationActions = `${entry.kind === 'submodule' ? '' : '<button data-detail-action="server">Open on server ↗</button>'}${entry.kind === 'submodule' ? '' : '<button data-detail-action="history">View history</button>'}${['folder', 'file', 'deleted'].includes(entry.kind) ? '<button data-detail-action="folderhistory" data-tooltip="Select two commits to compare this path.">History &amp; compare…</button>' : ''}${['folder','submodule'].includes(entry.kind) ? '<button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>' : ''}`;
   const folderActions = entry.kind === 'folder'
-    ? '<button data-detail-action="restorefolder" class="danger-action-soft" data-tooltip="Restore only this folder from HEAD or a selected commit. Does not move HEAD or switch branch.">↶ Restore folder…</button><button data-detail-action="stashwork" data-tooltip="Stash uncommitted changes in the current repository. This is repository-scoped, not only this folder. If there is nothing local to save, Git Drill Down will refuse and explain why.">Stash repository changes</button>'
+    ? '<button data-detail-action="restorefolder" class="danger-action-soft" data-tooltip="Restore only this folder from HEAD or a selected commit. Does not move HEAD or switch branch.">↶ Restore folder…</button><button data-detail-action="stashwork" data-tooltip="Save changes across the current repository, including other folders.">Stash repository changes</button>'
     : '';
   const commitAction = entry.status || !entry.tracked ? '<button data-detail-action="commit">Commit this item</button>' : '';
   const fileRestoreAction = ['file', 'deleted'].includes(entry.kind) && entry.tracked
@@ -4938,7 +4949,7 @@ function renderEntryDetails(entry) {
   // Keep the HEAD shortcut only where the source-selection dialog is unavailable.
   const headRestoreAction = fileRestoreAction ? '' : '<button data-detail-action="head" class="danger-action-soft" data-tooltip="Restore from your last local commit (HEAD) — git checkout HEAD -- file. Permanently discards ALL edits; the file on disk becomes identical to what you last committed. Cannot be undone.">↶ Restore from last commit (HEAD)</button>';
   const deletedRestoreAction = entry.kind === 'deleted' ? headRestoreAction : '';
-  const fileGitActions = entry.kind === 'file' && (entry.status || !entry.tracked) ? `<button data-detail-action="stage" data-tooltip="git add — add this file's current content to staging">＋ Stage this file</button><button data-detail-action="unstage" data-tooltip="Unstage — git restore --staged. Removes only the staging entry; your edits on disk are kept exactly as they are.">− Unstage</button><button data-detail-action="stashfile" data-tooltip="Sets this file aside in this repository's own stash. Parent projects and submodules have separate stash lists.">⇕ Stash this file</button>${headRestoreAction}<button data-detail-action="compare" data-tooltip="Open side-by-side compare with restore options">⇄ Compare with remote</button>` : '';
+  const fileGitActions = entry.kind === 'file' && (entry.status || !entry.tracked) ? `<button data-detail-action="stage" data-tooltip="git add — add this file's current content to staging">＋ Stage this file</button><button data-detail-action="unstage" data-tooltip="Remove from staging and keep your edits on disk.">− Unstage</button><button data-detail-action="stashfile" data-tooltip="Sets this file aside in this repository's own stash. Parent projects and submodules have separate stash lists.">⇕ Stash this file</button>${headRestoreAction}<button data-detail-action="compare" data-tooltip="Open side-by-side compare with restore options">⇄ Compare with remote</button>` : '';
   const deleteAction = deletedEntry ? '' : '<button class="danger-action" data-detail-action="delete">Delete…</button>';
   const submoduleOpenActions = entry.kind === 'submodule' ? `${submoduleInitButton}<button data-detail-action="subopenfull" ${entry.submodule_initialized === false ? 'disabled' : ''} data-tooltip="${entry.submodule_initialized === false ? 'Initialize this submodule before opening it as a full repository.' : 'Open this submodule as a normal Git Drill Down repository. This does not modify the parent gitlink or push anything.'}">Open as Full Repository</button><button data-detail-action="subserver">Repository link ↗</button><button data-detail-action="subcompare" data-tooltip="Compare two exact revisions of this submodule without checkout">Compare submodule…</button><button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>` : '';
   const submoduleHistoryActions = entry.kind === 'submodule' ? `<button data-detail-action="subgraph" data-tooltip="Open this submodule's own branch/commit history — never the parent project's">Submodule Branch Map</button><button data-detail-action="subrefchanges" data-tooltip="A different, narrower question: which commits in the PARENT project changed this submodule's recorded version. Not the submodule's own history.">Reference changes</button><button data-detail-action="versions">Change version</button><button data-detail-action="subnewbranch" data-tooltip="Create a new local branch in this submodule, starting from its current commit, and switch to it">＋ New branch…</button>` : '';
@@ -6831,12 +6842,18 @@ function activeRepositoryContext() {
   };
 }
 
+let renderedBranchListKey;
 function renderBranches() {
   const context = activeRepositoryContext();
   const { rows, detached, detachedAt } = selectBranchRows(context);
   const compareAnchor = graphBranchCompareAnchorMatches(context) ? state.graphBranchCompareAnchor : null;
   const compareSelection = branchCompareSelectionMatches(context) ? state.branchCompareSelection : null;
   const selectedBranches = compareSelection?.branches || [];
+  // Compare what the list displays, including in-place ref updates. Handlers
+  // resolve their repository at click time, never from a cached context.
+  const key = JSON.stringify([context.path, context.isSubmodule, context.relativePath,
+    detached, detached && detachedAt, rows, compareAnchor?.branch, selectedBranches]);
+  if (key === renderedBranchListKey) return;
   const selectedBranchSet = new Set(selectedBranches);
   // Point 2 of the report: a detached submodule (or parent) must show its
   // own explicit "Detached HEAD at <sha>" row/status — never leave the
@@ -6860,7 +6877,7 @@ function renderBranches() {
   </div>` : '';
   refs.branches.innerHTML = compareSelectionBar + detachedRow + rows.map(branch => `<div class="branch-row ${branch.isHead ? 'active' : ''} ${branch.remote ? 'remote-branch' : 'local-branch'} ${branch.name === 'origin/main' ? 'primary-remote' : ''} ${compareAnchor?.branch === branch.name ? 'compare-start' : ''} ${selectedBranchSet.has(branch.name) ? 'compare-selected' : ''}" data-branch="${esc(branch.name)}" data-is-remote="${branch.remote ? 'true' : 'false'}" ${selectedBranchSet.has(branch.name) ? `data-compare-order="${selectedBranches.indexOf(branch.name) + 1}" aria-selected="true"` : ''} title="Cmd/Ctrl-click to select this branch for comparison">
     <span class="branch-bullet"></span>
-    <span class="branch-name">${esc(branch.name)}</span>
+    <span class="branch-name" title="${esc(branch.name)}">${esc(branch.name)}</span>
     <div class="branch-row-actions">
       ${branch.isHead ? '<small title="Current branch">HEAD</small>' : branch.remote ? `<small title="${branch.name === 'origin/main' ? 'Primary remote branch' : 'Remote branch'}">${branch.name === 'origin/main' ? 'PRIMARY' : 'REMOTE'}</small>` : `<button class="switch-branch" data-branch="${esc(branch.name)}" title="Switch to ${esc(branch.name)}">↔</button>`}
       <button class="branch-menu" data-branch="${esc(branch.name)}" title="Branch actions">⋮</button>
@@ -6879,6 +6896,7 @@ function renderBranches() {
   });
   refs.branches.querySelector('[data-clear-branch-compare]')?.addEventListener('click', clearBranchCompareSelection);
   refs.branches.querySelector('[data-run-branch-compare]')?.addEventListener('click', () => runSelectedBranchCompare().catch(error => handleError(error)));
+  renderedBranchListKey = key;
 }
 
 // Message D, point 5: the "SUBMODULE PULL REQUEST" section exists at all
@@ -7654,11 +7672,18 @@ function mergeCommitPresentation(commit, ctx) {
 
 function buildCommitRowHtml(commit, index, ctx) {
   const node = ctx.model[index];
-  const stashPills = (ctx.stashesByBase.get(commit.id) || []).map(stash => `<b class="stash-pill" data-toggle-stash="${stash.index}" data-tooltip="stash@{${stash.index}} — click for details">⇕ stash</b>`).join('');
-  const stashDetails = (ctx.stashesByBase.get(commit.id) || []).map(stash => `<div class="stash-internals" data-stash-detail="${stash.index}" hidden>
-    <div>stash@{${stash.index}}: ${esc(stash.message.replace(/^WIP on [^:]+:\s*[0-9a-f]+\s*/, 'WIP on ') || 'Saved changes')} — bundles working-tree changes, staged index${stash.message.includes('untracked') ? ', untracked files' : ''}</div>
-    <div class="stash-file-list" data-stash-file-list="${stash.index}"></div>
-  </div>`).join('');
+  const stashes = ctx.stashesByBase.get(commit.id) || [];
+  const grouped = stashes.length > 1;
+  const stashPills = !stashes.length ? '' : `<button type="button" class="stash-pill" aria-expanded="false" ${grouped ? 'data-stash-group' : `data-toggle-stash="${stashes[0].index}"`} title="${grouped ? 'Show saved changes on this commit' : `Show stash@{${stashes[0].index}}`}">Stash${grouped ? ` · ${stashes.length}` : ''}</button>`;
+  const stashItems = stashes.map(stash => {
+    const label = `stash@{${stash.index}} · ${esc(stash.message.replace(/^WIP on [^:]+:\s*[0-9a-f]+\s*/, 'WIP on ') || 'Saved changes')}`;
+    return `${grouped ? `<button type="button" class="graph-stash-summary" data-toggle-stash="${stash.index}" aria-expanded="false">${label}</button>` : ''}
+      <div class="stash-internals" data-stash-detail="${stash.index}" hidden>
+        ${grouped ? '' : `<div>${label}</div>`}
+        <div class="stash-file-list" data-stash-file-list="${stash.index}"></div>
+      </div>`;
+  }).join('');
+  const stashDetails = grouped ? `<div class="graph-stashes" hidden>${stashItems}</div>` : stashItems;
   const ahead = ctx.aheadAnnotations.get(index);
   const aheadCount = ahead?.match(/^(?:↳ )?(\d+) commits? ahead of /)?.[1];
   const aheadLabel = aheadCount ? `↑ ${aheadCount} ahead` : ahead;
@@ -8429,22 +8454,31 @@ function wireGraphRowInteractions(rowElements) {
     handleGraphBranchCompareSelection(pill.dataset.graphRefName).catch(error => handleError(error));
   })));
   rowElements.forEach(row => row.querySelectorAll('[data-tag-name]').forEach(pill => pill.addEventListener('click', event => { event.stopPropagation(); showTagDetails(pill.dataset.tagName); })));
+  rowElements.forEach(row => row.querySelectorAll('[data-stash-group]').forEach(button => button.addEventListener('click', event => {
+    event.stopPropagation();
+    const group = row.querySelector('.graph-stashes');
+    group.hidden = !group.hidden;
+    button.setAttribute('aria-expanded', String(!group.hidden));
+    scheduleGraphOverlayRedraw();
+  })));
   rowElements.forEach(row => row.querySelectorAll('[data-toggle-stash]').forEach(pill => pill.addEventListener('click', event => {
     event.stopPropagation();
     const index = pill.dataset.toggleStash;
-    const detail = pill.closest('.commit-card').parentElement.querySelector(`[data-stash-detail="${index}"]`);
+    const detail = row.querySelector(`[data-stash-detail="${index}"]`);
     if (!detail) return;
     detail.toggleAttribute('hidden');
+    pill.setAttribute('aria-expanded', String(!detail.hidden));
     const fileList = detail.querySelector(`[data-stash-file-list="${index}"]`);
     // Load the file list lazily, only the first time this stash is expanded
     // — "what's actually in there?" answered without needing to pop it first.
     if (!detail.hidden && fileList && !fileList.dataset.loaded) {
       fileList.dataset.loaded = '1';
       fileList.innerHTML = '<i class="spinner"></i>';
-      if (!invoke) { fileList.innerHTML = '<div class="stash-file">preview.txt</div>'; return; }
-      invoke('stash_entry_files', { repositoryPath: activeGraphData().path, stashIndex: Number(index), stashId: (activeGraphData().stashes || []).find(stash => stash.index === Number(index))?.id })
+      if (!invoke) fileList.innerHTML = '<div class="stash-file">preview.txt</div>';
+      else invoke('stash_entry_files', { repositoryPath: activeGraphData().path, stashIndex: Number(index), stashId: (activeGraphData().stashes || []).find(stash => stash.index === Number(index))?.id })
         .then(files => { fileList.innerHTML = files.length ? files.map(file => `<div class="stash-file">${esc(file)}</div>`).join('') : '<div class="stash-file">(no files — this stash is empty)</div>'; })
-        .catch(error => { fileList.innerHTML = `<div class="stash-file">${esc(String(error))}</div>`; });
+        .catch(error => { fileList.innerHTML = `<div class="stash-file">${esc(String(error))}</div>`; })
+        .finally(() => { if (fileList.isConnected && !detail.hidden) scheduleGraphOverlayRedraw(); });
     }
     // The stash toggle above changes this row's height without a full
     // renderGraph — the SVG lines/dots were positioned from row.offsetTop
@@ -8454,7 +8488,7 @@ function wireGraphRowInteractions(rowElements) {
   })));
   refreshGraphCommitSelection();
 }
-function renderGraph() {
+function renderGraph({ searchOnly = false } = {}) {
   const modelStarted = performance.now();
   const query = refs.search.value.trim().toLowerCase();
   if (!query && state.graphOnlySearchMatches) state.graphOnlySearchMatches = false;
@@ -8475,6 +8509,37 @@ function renderGraph() {
   // hidden commits may be needed to explain.
   const onlySearchMatches = !!(query && state.graphOnlySearchMatches && !storyMode);
   const onlyFilteredCommits = onlySearchMatches || onlyRefMatches;
+  // Ordinary searches change highlighting only. Filtered lists can change
+  // membership and must still rebuild the disconnected result graph.
+  const previous = lastGraphRenderContext;
+  if (searchOnly && previous && !onlyFilteredCommits && !previous.onlyFilteredCommits &&
+      previous.repositoryPath === g.path && previous.sourceCommits === allGraphCommits &&
+      previous.refFilter === refFilter && !!previous.story === storyMode &&
+      previous.model.length === previous.commitById.size &&
+      (storyMode || previous.model.length === allGraphCommits.length)) {
+    const rows = refs.graph.querySelectorAll('.commit-row[data-id]');
+    if (rows.length === previous.model.length && previous.model.every((node, i) => rows[i].dataset.id === node.commitId)) {
+      let count = 0;
+      rows.forEach((row, i) => {
+        const commit = previous.commitById.get(row.dataset.id);
+        const hit = !!query && matchesQuery(commit);
+        if (hit) count++;
+        const filtered = !previous.branchPointRows.has(i) && !graphCommitMatchesRef(commit, refFilter);
+        row.classList.toggle('is-search-match', hit);
+        row.classList.toggle('is-search-current', hit && state.graphSearchCurrentId === commit.id);
+        row.classList.toggle('is-search-dimmed', filtered || (!!query && !hit));
+      });
+      const counter = refs.laneLegend.querySelector('.search-match-count');
+      if (counter) {
+        counter.hidden = !query;
+        counter.textContent = query ? `${count} match${count === 1 ? '' : 'es'}` : '';
+        refs.laneLegend.querySelector('[data-graph-only-matches]').hidden = !query;
+      }
+      previous.query = query;
+      previous.matchesQuery = matchesQuery;
+      return;
+    }
+  }
   let commits = allGraphCommits;
   const currentBranch = g.currentBranch;
   // "Primary" drives which lane is lane 0 — defaults to whatever is
@@ -8579,7 +8644,7 @@ function renderGraph() {
       ${storyView ? `<div class="ref-filter-group graph-view-switch" role="group" aria-label="Graph visualization"><button type="button" class="ref-filter-btn ${!storyMode ? 'active' : ''}" data-graph-visualization="full" aria-pressed="${!storyMode}">Full Graph</button><button type="button" class="ref-filter-btn ${storyMode ? 'active' : ''}" data-graph-visualization="story" aria-pressed="${storyMode}">Branch Story</button></div>` : ''}
       <div class="graph-toolbar-head">
         ${graphHeadBannerHtml(g, currentBranch, headVisible)}
-        ${query && !storyMode ? `<span class="search-match-count">${onlySearchMatches ? `showing ${matchCount} match${matchCount === 1 ? '' : 'es'} only` : `${matchCount} match${matchCount === 1 ? '' : 'es'} — rest shown as context`}</span><button type="button" class="graph-search-toggle ${onlySearchMatches ? 'active' : ''}" data-graph-only-matches title="${onlySearchMatches ? 'Show full graph context again' : 'Show only matching commits without graph links'}">${onlySearchMatches ? 'Show context' : 'Only matches'}</button>` : ''}
+        ${!storyMode ? `<span class="search-match-count" ${query ? '' : 'hidden'}>${query ? `${matchCount} match${matchCount === 1 ? '' : 'es'}` : ''}</span><button type="button" ${query ? '' : 'hidden'} class="graph-search-toggle ${onlySearchMatches ? 'active' : ''}" data-graph-only-matches title="${onlySearchMatches ? 'Show full graph context again' : 'Show only matching commits without graph links'}">${onlySearchMatches ? 'Show context' : 'Only matches'}</button>` : ''}
       </div>
     </div>
     <div class="graph-toolbar-row graph-toolbar-controls">
@@ -8786,7 +8851,7 @@ function appendOlderGraphRows(previousCommitCount) {
   // (set once per full renderGraph) must be kept in sync here too, or the
   // "GRAPH | COMMIT" labels stop lining up with the wider rows below them.
   refs.graphView.style.setProperty('--lanes-width', `${lanesWidth}px`);
-  const ctx = { model, lanesWidth, stashesByBase: lastGraphRenderContext.stashesByBase, aheadAnnotations, branchPointRows, commonAncestorRows, headMainBase, commitById: new Map(commits.map(commit => [commit.id, commit])), query: '', matchesQuery: () => false, currentBranch, refFilter, repositoryName: g.name, branchStart: navigation.start, navigationMerge: navigation.merge };
+  const ctx = { repositoryPath: g.path, sourceCommits: g.commits, model, lanesWidth, stashesByBase: lastGraphRenderContext.stashesByBase, aheadAnnotations, branchPointRows, commonAncestorRows, headMainBase, commitById: new Map(commits.map(commit => [commit.id, commit])), query: '', matchesQuery: () => false, currentBranch, refFilter, repositoryName: g.name, branchStart: navigation.start, navigationMerge: navigation.merge };
   jsPerfLog(`appendOlderGraphRows model build (${commits.length} commits)`, performance.now() - modelStarted);
 
   const domStarted = performance.now();
@@ -10221,7 +10286,7 @@ function goToGraphSearchMatch(direction = 1) {
   const graph = activeGraphData();
   if (lastGraphRenderContext?.query !== query.toLowerCase() ||
       lastGraphRenderContext.repositoryPath !== graph.path || lastGraphRenderContext.sourceCommits !== graph.commits) {
-    renderGraph();
+    renderGraph({ searchOnly: true });
   }
   const rows = [...refs.graph.querySelectorAll('.commit-row.is-search-match[data-id]')];
   const ids = rows.map(row => row.dataset.id);
@@ -10240,7 +10305,7 @@ let searchTimeout; refs.search.addEventListener('input', () => {
   const nextQuery = refs.search.value.trim();
   if (nextQuery !== state.graphSearchQuery) { state.graphSearchQuery = nextQuery; state.graphSearchCurrentId = null; }
   if (!nextQuery) state.graphOnlySearchMatches = false;
-  searchTimeout = setTimeout(() => { if (state.view === 'explorer') renderExplorer(); else if (state.view === 'commander' && state.compareMode === 'local-drive') localDriveWorkspace?.setFilter(refs.search.value); else if (state.view === 'commander') renderCommander(); else renderGraph(); }, 200);
+  searchTimeout = setTimeout(() => { if (state.view === 'explorer') renderExplorer(); else if (state.view === 'commander' && state.compareMode === 'local-drive') localDriveWorkspace?.setFilter(refs.search.value); else if (state.view === 'commander') renderCommander(); else if (state.view === 'graph') renderGraph({ searchOnly: true }); }, 200);
 });
 refs.search.addEventListener('keydown', event => {
   if (event.key === 'Enter' && state.view === 'graph') { event.preventDefault(); goToGraphSearchMatch(event.shiftKey ? -1 : 1); }
