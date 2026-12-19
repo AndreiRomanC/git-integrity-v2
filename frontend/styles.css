@@ -2073,6 +2073,13 @@ dialog .floating-action-menu button { height: auto; margin: 0; border-radius: 0;
 .stashes-dialog > form { max-height: 86vh; }
 .stashes-dialog button { width: auto; height: 30px; margin: 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .stashes-dialog button:disabled { opacity: .5; }
+.stash-scope { display: flex; align-self: flex-start; gap: 2px; margin: 12px 18px 0; padding: 2px; border: 1px solid var(--border); border-radius: 7px; }
+.stash-scope button { background: transparent; color: var(--muted); font-size: 11px; height: 25px; padding: 0 10px; border: 0; border-radius: 4px; }
+.stash-scope button[aria-pressed="true"] { background: #22364b; color: #c3e3ff; }
+.stash-scope button:hover:enabled { color: var(--text); }
+.stash-match { color: #87ceae; white-space: nowrap; font-size: 11px; }
+.stash-origin { color: #a7cced; }
+.stash-summary button[data-stash-pop] { color: #e8c07a; }
 .stashes-dialog .stash-expand { height: auto; border: 0; background: transparent; }
 .stashes-dialog header button { flex-shrink: 0; width: 30px; }
 .stashes-dialog header > div { min-width: 0; flex: 1; }

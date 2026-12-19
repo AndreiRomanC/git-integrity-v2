@@ -21,6 +21,7 @@ pub(super) fn entry(
     let commit = repo.find_commit(oid).ok();
     StashEntry {
         index,
+        source_branch: source_branch(&message).map(str::to_owned),
         message,
         id: oid.to_string(),
         timestamp: commit.as_ref().map(|c| c.time().seconds()).unwrap_or(0),
@@ -101,6 +102,29 @@ fn stash_save(repository_path: String, path: Option<String>) -> Result<(), Strin
     }
     Ok(())
 }
+// Branch and commit must still match the destination reviewed in the dialog.
+fn stash_target(repo: &Repository) -> (String, String) {
+    let Ok(head) = repo.head() else {
+        return Default::default();
+    };
+    let Some(oid) = head.target() else {
+        return Default::default();
+    };
+    let branch = if head.is_branch() {
+        head.shorthand().unwrap_or_default()
+    } else {
+        ""
+    };
+    (branch.into(), format!("{oid}:{branch}"))
+}
+
+fn verify_target(repo: &Repository, expected: Option<&str>) -> Result<(), String> {
+    if expected.is_some_and(|id| id.is_empty() || id != stash_target(repo).1) {
+        return Err("The destination branch or commit changed. Refresh Stashes before continuing. Nothing was changed.".into());
+    }
+    Ok(())
+}
+
 fn stash_scope_inner(
     repository_path: String,
     is_submodule: bool,
@@ -112,14 +136,7 @@ fn stash_scope_inner(
         .and_then(|n| n.to_str())
         .unwrap_or("repository")
         .to_string();
-    let current_branch = if repo.head_detached().unwrap_or(false) {
-        String::new()
-    } else {
-        repo.head()
-            .ok()
-            .and_then(|h| h.shorthand().map(String::from))
-            .unwrap_or_default()
-    };
+    let (current_branch, target_id) = stash_target(&repo);
     let mut raw = Vec::new();
     repo.stash_foreach(|index, message, oid| {
         raw.push((index, message.to_string(), *oid));
@@ -131,6 +148,7 @@ fn stash_scope_inner(
         .map(|(index, message, oid)| entry(&repo, index, message, oid))
         .collect();
     Ok(StashScope {
+        target_id,
         repository_path,
         repository_name,
         current_branch,
@@ -175,6 +193,7 @@ fn apply_stash_checked(
     stash_index: usize,
     expected: Option<&str>,
     drop_after: bool,
+    target_id: Option<&str>,
 ) -> Result<bool, String> {
     validate_path(&repository_path)?;
     let started = Instant::now();
@@ -183,6 +202,7 @@ fn apply_stash_checked(
     log_repo_write_lock_acquired(&repository_path, "apply_stash", started.elapsed());
     let mut repo = internal_repository(&repository_path)?;
     ensure_stash_operation_safe(&repo, "apply a stash")?;
+    verify_target(&repo, target_id)?;
     let oid = resolve_stash(&mut repo, stash_index, expected)?;
     if !internal_statuses(&repo, None)?.is_empty() {
         return Err("Cannot apply the complete stash because this repository already has uncommitted work. Commit or stash it first, or restore selected clean files. Nothing was changed.".into());
@@ -204,6 +224,12 @@ fn apply_stash_checked(
     }
     applied.map_err(|e| format!("Stash apply did not complete; some files may have changed. The stash was kept. Review the working tree before retrying. {e}"))?;
     if drop_after {
+        if verify_target(&repo, target_id).is_err() {
+            return Err(
+                "Applied, but the destination changed during the operation. The stash was kept."
+                    .into(),
+            );
+        }
         resolve_stash(&mut repo, stash_index, Some(&oid.to_string()))
             .map_err(|e| format!("Applied successfully; the stash was kept. {e}"))?;
         git(
@@ -216,7 +242,7 @@ fn apply_stash_checked(
     Ok(false)
 }
 pub fn pop_stash(repository_path: String, stash_index: usize) -> Result<(), String> {
-    apply_stash_checked(repository_path, stash_index, None, true).map(|_| ())
+    apply_stash_checked(repository_path, stash_index, None, true, None).map(|_| ())
 }
 pub fn drop_stash(repository_path: String, stash_index: usize) -> Result<(), String> {
     drop_stash_checked(repository_path, stash_index, None)
@@ -252,6 +278,8 @@ pub struct StashFile {
     untracked: bool,
     has_staged_version: bool,
     default_source: String,
+    matches_worktree: bool,
+    staged_matches_worktree: bool,
 }
 fn delta_name(delta: git2::Delta) -> &'static str {
     match delta {
@@ -293,6 +321,8 @@ fn file_details(repo: &Repository, oid: git2::Oid) -> Result<Vec<StashFile>, Str
                 untracked: false,
                 has_staged_version: false,
                 default_source: "worktree".into(),
+                matches_worktree: false,
+                staged_matches_worktree: false,
             });
             if is_index {
                 file.staged_status = status;
@@ -327,6 +357,8 @@ fn file_details(repo: &Repository, oid: git2::Oid) -> Result<Vec<StashFile>, Str
                         untracked: true,
                         has_staged_version: false,
                         default_source: "worktree".into(),
+                        matches_worktree: false,
+                        staged_matches_worktree: false,
                     },
                 );
             }
@@ -334,6 +366,130 @@ fn file_details(repo: &Repository, oid: git2::Oid) -> Result<Vec<StashFile>, Str
     }
     Ok(files.into_values().collect())
 }
+// Compare only when a stash is expanded. Hash in bounded batches through
+// Git so .gitattributes and CRLF conversion match checkout on Windows.
+// No -w: no objects, index entries or temporary files are created.
+fn reviewed_files(repo: &Repository, oid: Oid) -> Result<Vec<StashFile>, String> {
+    let mut files = file_details(repo, oid)?;
+    let commit = repo.find_commit(oid).map_err(|e| e.message().to_string())?;
+    let tree = commit.tree().map_err(|e| e.message().to_string())?;
+    let staged = commit
+        .parent(1)
+        .and_then(|p| p.tree())
+        .map_err(|e| e.message().to_string())?;
+    let extra = commit.parent(2).ok().and_then(|p| p.tree().ok());
+    let root = repo.workdir().ok_or("Missing working directory")?;
+    let owner = root.to_str().ok_or("Unsupported repository path")?;
+    let filemode = repo
+        .config()
+        .and_then(|c| c.get_bool("core.filemode"))
+        .unwrap_or(cfg!(unix));
+    let mut batches = Vec::new();
+    let mut pending = Vec::new();
+    let mut bytes = 0;
+    for (i, file) in files.iter_mut().enumerate() {
+        let path = Path::new(&file.path);
+        let source = if file.untracked {
+            let Some(extra) = &extra else { continue };
+            extra
+        } else if file.default_source == "index" {
+            &staged
+        } else {
+            &tree
+        };
+        let Ok(relative) = safe_relative_path(&file.path) else {
+            continue;
+        };
+        let absolute = root.join(&relative);
+        // Do not follow symlinks or Windows junctions, including ancestors.
+        if absolute
+            .ancestors()
+            .skip(1)
+            .take_while(|p| *p != root)
+            .any(|p| match fs::symlink_metadata(p) {
+                Ok(m) => redirected(&m) || !m.is_dir(),
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+            })
+        {
+            continue;
+        }
+        let meta = match fs::symlink_metadata(&absolute) {
+            Ok(m) if !redirected(&m) && m.is_file() => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                file.matches_worktree = file.status == "Deleted";
+                file.staged_matches_worktree = file.staged_status == "Deleted";
+                continue;
+            }
+            _ => continue,
+        };
+        let saved = |tree: &git2::Tree| {
+            let entry = tree.get_path(path).ok()?;
+            if !matches!(entry.filemode(), 0o100644 | 0o100755) {
+                return None;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if filemode
+                    && (meta.permissions().mode() & 0o100 != 0) != (entry.filemode() == 0o100755)
+                {
+                    return None;
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = (&meta, filemode);
+            Some(entry.id())
+        };
+        let primary = saved(source);
+        let index = if file.has_staged_version {
+            saved(&staged)
+        } else {
+            None
+        };
+        if primary.is_none() && index.is_none() {
+            continue;
+        }
+        pending.push((i, primary, index));
+        bytes += file.path.len() + 3;
+        if bytes >= 12000 || pending.len() == 128 {
+            batches.push(std::mem::take(&mut pending));
+            bytes = 0;
+        }
+    }
+    if !pending.is_empty() {
+        batches.push(pending);
+    }
+    for batch in batches {
+        let mut args = vec!["hash-object", "--"];
+        args.extend(batch.iter().map(|(i, _, _)| files[*i].path.as_str()));
+        let Ok(hashes) = git(owner, &args) else {
+            continue;
+        };
+        if hashes.lines().count() != batch.len() {
+            continue;
+        }
+        for ((i, primary, index), raw) in batch.into_iter().zip(hashes.lines()) {
+            let Ok(hash) = Oid::from_str(raw) else {
+                continue;
+            };
+            files[i].matches_worktree = primary == Some(hash);
+            files[i].staged_matches_worktree = index == Some(hash);
+        }
+    }
+    Ok(files)
+}
+
+fn redirected(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
 fn paths_in_stash(
     repo: &Repository,
     stash_oid: git2::Oid,
@@ -348,7 +504,7 @@ pub fn restore_stash_paths(
     stash_index: usize,
     paths: Vec<String>,
 ) -> Result<(), String> {
-    restore_stash_paths_checked(repository_path, stash_index, paths, None, None)
+    restore_stash_paths_checked(repository_path, stash_index, paths, None, None, None)
 }
 fn restore_stash_paths_checked(
     repository_path: String,
@@ -356,6 +512,7 @@ fn restore_stash_paths_checked(
     paths: Vec<String>,
     expected: Option<&str>,
     source: Option<&str>,
+    target_id: Option<&str>,
 ) -> Result<(), String> {
     validate_path(&repository_path)?;
     if paths.is_empty() {
@@ -374,6 +531,7 @@ fn restore_stash_paths_checked(
     log_repo_write_lock_acquired(&repository_path, "restore_stash_paths", started.elapsed());
     let mut repo = internal_repository(&repository_path)?;
     ensure_stash_operation_safe(&repo, "restore a stash file")?;
+    verify_target(&repo, target_id)?;
     let oid = resolve_stash(&mut repo, stash_index, expected)?;
     let details = file_details(&repo, oid)?;
     let dirty = internal_statuses(&repo, None)?;
@@ -465,13 +623,64 @@ pub fn abort_stash_conflict(repository_path: String) -> Result<(), String> {
     })
 }
 
+// The reflog records the creation branch in standard Git messages only.
+// Never infer it from ancestry: two branches can point to the same commit.
+fn source_branch(message: &str) -> Option<&str> {
+    let (name, _) = message
+        .strip_prefix("WIP on ")
+        .or_else(|| message.strip_prefix("On "))?
+        .split_once(':')?;
+    (!name.is_empty() && name != "(no branch)" && name != "HEAD").then_some(name)
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct StashHint {
+    index: usize,
+    branch: String,
+    timestamp: i64,
+}
+
+// Build folder hints once, newest first. Navigation only looks up the
+// current path and never opens or compares any working files for badges.
+#[derive(Default)]
+pub(super) struct StashedPaths {
+    paths: HashMap<String, Arc<StashHint>>,
+    folders: HashMap<String, Arc<StashHint>>,
+}
+
+impl StashedPaths {
+    pub(super) fn len(&self) -> usize {
+        self.paths.len()
+    }
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+    #[cfg(test)]
+    pub(super) fn contains(&self, path: &str) -> bool {
+        self.paths.contains_key(path)
+    }
+    pub(super) fn hint(&self, path: &str) -> Option<StashHint> {
+        self.paths
+            .get(path)
+            .or_else(|| self.folders.get(path))
+            .map(|h| (**h).clone())
+    }
+    fn insert(&mut self, path: String, hint: &Arc<StashHint>) {
+        for (i, _) in path.match_indices('/') {
+            self.folders
+                .entry(path[..i].to_owned())
+                .or_insert_with(|| hint.clone());
+        }
+        self.paths.entry(path).or_insert_with(|| hint.clone());
+    }
+}
+
 #[derive(Clone)]
 struct StashedPathsCacheEntry {
-    // Stash commits are immutable. The ordered refs/stash walk therefore
-    // forms a complete, cheap cache key: if these OIDs did not change, the
-    // union of paths inside all stashes cannot have changed either.
-    stash_oids: Vec<git2::Oid>,
-    paths: Arc<HashSet<String>>,
+    branch: Option<String>,
+    stash_oids: Vec<(usize, git2::Oid)>,
+    paths: Arc<StashedPaths>,
 }
 
 static STASHED_PATHS_CACHE: OnceLock<Mutex<HashMap<String, StashedPathsCacheEntry>>> =
@@ -488,15 +697,13 @@ fn invalidate_stashed_paths_cache(repository_path: &str) {
         .remove(&repo_lock_key(repository_path));
 }
 
-// Explorer rows need one aggregate answer, not one Git walk per visible
-// file. Enumerate refs/stash once, diff each immutable stash commit only when
-// the stash OID list changes, and share the resulting path set across folder
-// navigation. This also notices stashes created or dropped outside the app.
+// Keep ordinals in the key: a new stash on another branch can move
+// stash@{n} even when the visible set of commits stays identical.
 pub(super) fn all_stashed_paths(
     repository_path: &str,
     repo: &mut Repository,
     request: &str,
-) -> Result<Arc<HashSet<String>>, String> {
+) -> Result<Arc<StashedPaths>, String> {
     let started = Instant::now();
     let repository_key = repo_lock_key(repository_path);
     let key_elapsed = started.elapsed();
@@ -507,8 +714,15 @@ pub(super) fn all_stashed_paths(
     );
     let mut stash_oids = Vec::new();
     let enumerate_started = Instant::now();
-    repo.stash_foreach(|_, _, oid| {
-        stash_oids.push(*oid);
+    let branch = repo
+        .head()
+        .ok()
+        .filter(|h| h.is_branch())
+        .and_then(|h| h.shorthand().map(str::to_owned));
+    repo.stash_foreach(|index, message, oid| {
+        if branch.is_some() && source_branch(message) == branch.as_deref() {
+            stash_oids.push((index, *oid));
+        }
         true
     })
     .map_err(|error| {
@@ -528,7 +742,7 @@ pub(super) fn all_stashed_paths(
         .lock()
         .unwrap()
         .get(&repository_key)
-        .filter(|entry| entry.stash_oids == stash_oids)
+        .filter(|entry| entry.branch == branch && entry.stash_oids == stash_oids)
         .cloned();
     if let Some(cached) = cached {
         let lookup_elapsed = lookup_started.elapsed();
@@ -539,12 +753,23 @@ pub(super) fn all_stashed_paths(
     let lookup_elapsed = lookup_started.elapsed();
 
     let diff_started = Instant::now();
-    let mut paths = HashSet::new();
-    for oid in &stash_oids {
-        paths.extend(paths_in_stash(&repo, *oid).map_err(|error| {
+    let mut paths = StashedPaths::default();
+    for (index, oid) in &stash_oids {
+        let hint = Arc::new(StashHint {
+            index: *index,
+            branch: branch.clone().unwrap_or_default(),
+            timestamp: repo
+                .find_commit(*oid)
+                .map(|c| c.time().seconds())
+                .unwrap_or_default(),
+        });
+        let saved = paths_in_stash(repo, *oid).map_err(|error| {
             perf_log(&format!("stash_paths: {request} repo={repo_id} cache=miss stashes={count} phase=contents result=error"), diff_started.elapsed());
             error
-        })?);
+        })?;
+        for path in saved {
+            paths.insert(path, &hint);
+        }
     }
     let diff_elapsed = diff_started.elapsed();
     let paths = Arc::new(paths);
@@ -552,6 +777,7 @@ pub(super) fn all_stashed_paths(
     stashed_paths_cache().lock().unwrap().insert(
         repository_key,
         StashedPathsCacheEntry {
+            branch,
             stash_oids,
             paths: paths.clone(),
         },

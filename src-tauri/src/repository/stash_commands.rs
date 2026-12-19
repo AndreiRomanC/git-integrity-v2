@@ -41,6 +41,34 @@ pub async fn stash_entry_files(
     })
     .await
 }
+// Count collapsed entries only in the open dialog. Read stash trees, never working files.
+#[tauri::command]
+pub async fn stash_file_counts(
+    repository_path: String,
+    stash_ids: Vec<String>,
+) -> Result<HashMap<String, usize>, String> {
+    worker(move || {
+        let mut repo = internal_repository(&repository_path)?;
+        let wanted: HashSet<_> = stash_ids.into_iter().collect();
+        let mut ids = HashSet::new();
+        repo.stash_foreach(|_, _, id| {
+            if wanted.contains(&id.to_string()) {
+                ids.insert(*id);
+            }
+            true
+        })
+        .map_err(|e| e.message().to_string())?;
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| {
+                paths_in_stash(&repo, id)
+                    .ok()
+                    .map(|paths| (id.to_string(), paths.len()))
+            })
+            .collect())
+    })
+    .await
+}
 #[tauri::command]
 pub async fn stash_entry_details(
     repository_path: String,
@@ -51,13 +79,14 @@ pub async fn stash_entry_details(
         validate_path(&repository_path)?;
         let mut repo = internal_repository(&repository_path)?;
         let oid = resolve_stash(&mut repo, stash_index, Some(&stash_id))?;
-        file_details(&repo, oid)
+        reviewed_files(&repo, oid)
     })
     .await
 }
 #[tauri::command]
 pub async fn restore_stash_paths(
     repository_path: String,
+    target_id: String,
     stash_index: usize,
     stash_id: String,
     paths: Vec<String>,
@@ -70,6 +99,7 @@ pub async fn restore_stash_paths(
             paths,
             Some(&stash_id),
             source.as_deref(),
+            Some(&target_id),
         )
     })
     .await
@@ -85,20 +115,36 @@ pub async fn drop_stash(
 #[tauri::command]
 pub async fn apply_stash(
     repository_path: String,
+    target_id: String,
     stash_index: usize,
     stash_id: String,
 ) -> Result<bool, String> {
-    worker(move || super::apply_stash_checked(repository_path, stash_index, Some(&stash_id), false))
-        .await
+    worker(move || {
+        super::apply_stash_checked(
+            repository_path,
+            stash_index,
+            Some(&stash_id),
+            false,
+            Some(&target_id),
+        )
+    })
+    .await
 }
 #[tauri::command]
 pub async fn pop_stash(
     repository_path: String,
+    target_id: String,
     stash_index: usize,
     stash_id: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     worker(move || {
-        super::apply_stash_checked(repository_path, stash_index, Some(&stash_id), true).map(|_| ())
+        super::apply_stash_checked(
+            repository_path,
+            stash_index,
+            Some(&stash_id),
+            true,
+            Some(&target_id),
+        )
     })
     .await
 }

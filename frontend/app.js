@@ -3753,7 +3753,10 @@ function gitState(entry) {
   }
   // Publishing, saved stashes and staging are independent of the change type.
   if (entry.kind !== 'submodule' && entry.unpushed) addState('unpushed', entry.kind === 'folder' ? 'Unpushed commits' : 'Unpushed', 'unpushed', 'Changes recorded in local commits have not reached the branch’s upstream.');
-  if (entry.stashed) addState('stash', 'Stash saved', 'stashed', 'A saved stash includes this item. Open Stashes in its repository.');
+  const saved = entry.stash_hint;
+  if (entry.stashed) addState('stash', 'Stash saved', 'stashed', saved
+    ? `Saved in stash@{${saved.index}} · ${saved.branch}${saved.timestamp ? ' · ' + new Date(saved.timestamp * 1000).toLocaleDateString() : ''}. Open Stashes to compare with local files.`
+    : 'A saved stash includes this item. Open Stashes in its repository.');
   if (!states.length) addState('tracked', 'Tracked', '', 'Tracked by Git.');
 
   const file = ['file', 'symlink', 'deleted'].includes(entry.kind);
@@ -7324,7 +7327,8 @@ function openStashesDialogForContext(context) {
   if (!stashView) stashView = StashesView.create({
     dialog: refs.stashesDialog, list: refs.stashesList, invoke,
     confirm: customConfirm, onMutation: refreshAfterStashContext, onError: handleError,
-    notify: message => { status(message); showOperationToast(message, 'success'); },
+    loadCounts: (repositoryPath, stashIds) => invoke('stash_file_counts', { repositoryPath, stashIds }),
+    notify: (message, conflicts) => { status(message); showOperationToast(message, conflicts ? '' : 'success'); },
     onScope: scope => {
       stashDialogContext = scope;
       if (state.repository?.path === scope.repository_path) { state.stashes = scope.stashes; state.hasStash = scope.stashes.length > 0; }

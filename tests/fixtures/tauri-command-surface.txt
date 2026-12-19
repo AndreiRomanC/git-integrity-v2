@@ -158,6 +158,7 @@ stage_files
 stash_changes
 stash_entry_files
 stash_entry_details
+stash_file_counts
 stash_file
 submodule_folder_status
 submodule_merge_review

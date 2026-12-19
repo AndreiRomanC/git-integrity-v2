@@ -784,14 +784,14 @@ pub struct Commit { id: String, parents: Vec<String>, subject: String, author: S
 pub struct Change { status: String, path: String, staged: bool }
 
 #[derive(Serialize)]
-pub struct StashEntry { index: usize, message: String, base_commit: String, id: String, timestamp: i64 }
+pub struct StashEntry { index: usize, message: String, source_branch: Option<String>, base_commit: String, id: String, timestamp: i64 }
 
 // A stash belongs to one exact Git repository. The parent project and every
 // submodule have separate refs/stash values, so the frontend carries this
 // explicit scope with the list instead of accidentally opening/restoring the
 // parent's stash after an operation that actually targeted a submodule.
 #[derive(Serialize)]
-pub struct StashScope { repository_path: String, repository_name: String, current_branch: String, is_submodule: bool, relative_path: Option<String>, stashes: Vec<StashEntry> }
+pub struct StashScope { target_id: String, repository_path: String, repository_name: String, current_branch: String, is_submodule: bool, relative_path: Option<String>, stashes: Vec<StashEntry> }
 
 // commits_truncated is true when the DAG actually has more history beyond
 // `commits` — never inferred by the frontend from "exactly 500 came back" (a
@@ -876,10 +876,10 @@ pub struct DirectoryEntry {
     // load_directory, which always has real status by the time it returns.
     status_known: bool,
     // True when this exact file, or at least one path below this folder, is
-    // preserved in any stash belonging to the repository currently being
-    // browsed. Independent from current worktree status: a path may have a
+    // preserved in a stash recorded on the current branch. Independent from current worktree status: a path may have a
     // stashed backup and also have newer local edits at the same time.
     stashed: bool,
+    stash_hint: Option<stash::StashHint>,
 }
 
 #[derive(Serialize)]
@@ -6223,7 +6223,7 @@ fn list_directory_fast_inner(repository_path: String, relative_path: String) -> 
         let metadata = item.metadata().map_err(|error| error.to_string())?;
         let kind = if metadata.file_type().is_symlink() { "symlink" } else if metadata.is_dir() { "folder" } else { "file" }.to_string();
         let modified = metadata.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|value| value.as_secs()).unwrap_or(0);
-        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status: String::new(), staged: false, tracked: false, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits: false, submodule_is_dirty: false, submodule_state: String::new(), submodule_checked: false, submodule_initialized: false, submodule_current_branch: None, unpushed: false, status_known: false, stashed: false });
+        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status: String::new(), staged: false, tracked: false, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits: false, submodule_is_dirty: false, submodule_state: String::new(), submodule_checked: false, submodule_initialized: false, submodule_current_branch: None, unpushed: false, status_known: false, stashed: false, stash_hint: None });
     }
     entries.sort_by_cached_key(|entry| (!matches!(entry.kind.as_str(), "folder" | "submodule"), entry.name.to_lowercase()));
     perf_log(&format!("list_directory_fast: TOTAL ({} entries, {relative_path})", entries.len()), started.elapsed());
@@ -6321,14 +6321,10 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
             perf_log(&format!("load_directory: could not inspect stashes ({error})"), Duration::ZERO);
             None
         })
-        .unwrap_or_else(|| Arc::new(HashSet::new()));
+        .unwrap_or_default();
     let stashes_elapsed = stashes_started.elapsed();
-    let sort_started = Instant::now();
-    let mut stashed_sorted: Vec<String> = stashed_paths.iter().cloned().collect();
-    stashed_sorted.sort_unstable();
-    let sort_elapsed = sort_started.elapsed();
-    perf_log(&format!("load_directory: {stash_request} repository_open_ms={:.1} stashes_ms={:.1} paths_sort_ms={:.1} paths={} result={}",
-        open_elapsed.as_secs_f64() * 1000.0, stashes_elapsed.as_secs_f64() * 1000.0, sort_elapsed.as_secs_f64() * 1000.0, stashed_sorted.len(),
+    perf_log(&format!("load_directory: {stash_request} repository_open_ms={:.1} stashes_ms={:.1} paths_sort_ms=0 paths={} result={}",
+        open_elapsed.as_secs_f64() * 1000.0, stashes_elapsed.as_secs_f64() * 1000.0, stashed_paths.len(),
         if status_repository.is_none() { "repository_unavailable" } else if stashes_failed { "stashes_unavailable" } else { "ok" }), step.elapsed());
     perf_log("load_directory: phase=repository_and_stashes", step.elapsed());
     let has_prefix = has_sorted_prefix;
@@ -6383,7 +6379,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
         if kind == "submodule" { submodule_count += 1; }
         let status = status_for_entry(&status_key);
         let unpushed = if kind == "folder" { git_metadata.unpushed.contains(&status_key) || has_prefix(unpushed_sorted, &tracked_prefix) } else { git_metadata.unpushed.contains(&status_key) };
-        let stashed = stashed_paths.contains(&status_key) || has_prefix(&stashed_sorted, &tracked_prefix);
+        let stash_hint = stashed_paths.hint(&status_key);
         // A clean, fully synchronized submodule needs no sub-repository scan.
         // Only a row whose parent status/unpushed information says there is
         // something to explain gets one cached, consolidated inspection.
@@ -6420,7 +6416,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
         };
         let submodule_checked = submodule_snapshot.is_some();
         let submodule_current_branch = submodule_snapshot.as_ref().and_then(|snapshot| snapshot.attached_branch.clone());
-        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status, staged: git_metadata.staged_paths.contains(&status_key), tracked, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits, submodule_is_dirty, submodule_state, submodule_checked, submodule_initialized, submodule_current_branch, unpushed, status_known: true, stashed });
+        entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status, staged: git_metadata.staged_paths.contains(&status_key), tracked, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits, submodule_is_dirty, submodule_state, submodule_checked, submodule_initialized, submodule_current_branch, unpushed, status_known: true, stashed: stash_hint.is_some(), stash_hint });
     }
 
     // A deleted tracked path cannot be returned by read_dir: it is absent on
@@ -6454,6 +6450,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
         } else {
             "deleted"
         };
+        let stash_hint = stashed_paths.hint(&direct_status_key);
         entries.push(DirectoryEntry {
             name: name.to_string(),
             relative_path: normalized(&relative.join(name)),
@@ -6471,7 +6468,8 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
             submodule_current_branch: None,
             unpushed: false,
             status_known: true,
-            stashed: stashed_paths.contains(&direct_status_key) || has_prefix(&stashed_sorted, &format!("{direct_status_key}/")),
+            stashed: stash_hint.is_some(),
+            stash_hint,
         });
     }
     perf_log(&format!("load_directory: readdir loop ({} entries, {submodule_count} submodules) fresh_checks={visible_fresh_checks} cached_check_requests={visible_cached_checks} submodule_checks_ms={:.1}", entries.len(), visible_checks_time.as_secs_f64() * 1000.0), step.elapsed());

@@ -6,15 +6,17 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let root = std::env::temp_dir().join(format!(
-            "gdd-stash-review-{}-{}",
+            "gdd-stash-review-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(&root).unwrap();
         let path = root.to_string_lossy().to_string();
         for args in [
             vec!["init"],
@@ -91,9 +93,16 @@ fn stash_review_stale_identity_cannot_restore_apply_or_drop_another_entry() {
     f.write("a.txt", "second\n");
     stash_changes(f.path.clone()).unwrap();
     for result in [
-        restore_stash_paths_checked(f.path.clone(), 0, vec!["a.txt".into()], Some(&id), None),
+        restore_stash_paths_checked(
+            f.path.clone(),
+            0,
+            vec!["a.txt".into()],
+            Some(&id),
+            None,
+            None,
+        ),
         drop_stash_checked(f.path.clone(), 0, Some(&id)),
-        apply_stash_checked(f.path.clone(), 0, Some(&id), false).map(|_| ()),
+        apply_stash_checked(f.path.clone(), 0, Some(&id), false, None).map(|_| ()),
     ] {
         assert!(result.unwrap_err().contains("stash list changed"));
     }
@@ -114,7 +123,7 @@ fn stash_review_apply_merges_new_commits_preserves_staging_and_keeps_stash() {
     f.write("a.txt", "base\nline2\nline3\nline4\nline5\nnew commit\n");
     git(&f.path, &["commit", "-am", "New work"]).unwrap();
     let id = list_stashes(f.path.clone()).unwrap().stashes[0].id.clone();
-    assert!(!apply_stash_checked(f.path.clone(), 0, Some(&id), false).unwrap());
+    assert!(!apply_stash_checked(f.path.clone(), 0, Some(&id), false, None).unwrap());
     assert_eq!(
         f.read("a.txt"),
         "saved\nline2\nline3\nline4\nline5\nnew commit\n"
@@ -141,6 +150,7 @@ fn stash_review_index_only_version_is_visible_and_can_be_recovered() {
         0,
         vec!["a.txt".into()],
         Some(&entry.id),
+        None,
         None,
     )
     .unwrap();
@@ -207,6 +217,7 @@ fn stash_review_async_commands_enforce_identity() {
     .is_err());
     tauri::async_runtime::block_on(commands::restore_stash_paths(
         f.path.clone(),
+        scope.target_id.clone(),
         0,
         id.clone(),
         vec!["a.txt".into()],
@@ -215,4 +226,202 @@ fn stash_review_async_commands_enforce_identity() {
     .unwrap();
     assert_eq!(f.read("a.txt"), "saved\n");
     tauri::async_runtime::block_on(commands::drop_stash(f.path.clone(), 0, id)).unwrap();
+}
+
+#[test]
+fn stash_explorer_filters_nested_config_by_exact_branch_before_aggregation() {
+    let f = Fixture::new();
+    git(&f.path, &["checkout", "-b", "feature/one"]).unwrap();
+    fs::create_dir_all(f.root.join("config/deep")).unwrap();
+    f.write("config/deep/file.c", "base\n");
+    git(&f.path, &["add", "."]).unwrap();
+    git(&f.path, &["commit", "-m", "shared base"]).unwrap();
+    f.write("config/deep/file.c", "first branch\n");
+    stash_changes(f.path.clone()).unwrap();
+    let badge = |folder: &str, name: &str| {
+        let row = load_directory_inner(f.path.clone(), folder.into(), None)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap();
+        assert_eq!(row.stashed, row.stash_hint.is_some());
+        row.stash_hint.map(|h| (h.index, h.branch))
+    };
+    assert_eq!(badge("", "config"), Some((0, "feature/one".into())));
+    assert!(badge("config", "deep").is_some());
+    assert!(badge("config/deep", "file.c").is_some());
+    git(&f.path, &["checkout", "-b", "feature/one-more"]).unwrap();
+    assert!(badge("", "config").is_none());
+    assert!(badge("config", "deep").is_none());
+    assert!(badge("config/deep", "file.c").is_none());
+    f.write("a.txt", "second branch\n");
+    stash_changes(f.path.clone()).unwrap();
+    assert!(badge("", "config").is_none());
+    assert!(badge("", "a.txt").is_some());
+    git(&f.path, &["checkout", "feature/one"]).unwrap();
+    assert_eq!(badge("", "config"), Some((1, "feature/one".into())));
+    assert!(badge("", "a.txt").is_none());
+    let all = list_stashes(f.path.clone()).unwrap();
+    assert_eq!(all.stashes.len(), 2);
+    assert_eq!(
+        all.stashes[0].source_branch.as_deref(),
+        Some("feature/one-more")
+    );
+    git(&f.path, &["checkout", "--detach", "HEAD"]).unwrap();
+    assert!(badge("", "config").is_none());
+    assert!(badge("", "a.txt").is_none());
+    assert_eq!(list_stashes(f.path.clone()).unwrap().stashes.len(), 2);
+}
+
+#[test]
+fn stash_review_match_tracks_restore_edits_deletion_and_untracked_files_without_rewriting_stash() {
+    let f = Fixture::new();
+    f.write("a.txt", "stage\n");
+    git(&f.path, &["add", "a.txt"]).unwrap();
+    f.write("a.txt", "worktree\n");
+    fs::remove_file(f.root.join("b.txt")).unwrap();
+    f.write("file with spaces.txt", "added\n");
+    stash_changes(f.path.clone()).unwrap();
+    let repo = Repository::open(&f.path).unwrap();
+    let oid = repo.refname_to_id("refs/stash").unwrap();
+    let get = |name: &str| {
+        reviewed_files(&repo, oid)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.path == name)
+            .unwrap()
+    };
+    let before = fs::read(repo.path().join("index")).unwrap();
+    assert!(!get("a.txt").matches_worktree);
+    assert!(!get("b.txt").matches_worktree);
+    assert!(!get("file with spaces.txt").matches_worktree);
+    assert_eq!(before, fs::read(repo.path().join("index")).unwrap());
+    restore_stash_paths_checked(
+        f.path.clone(),
+        0,
+        vec![
+            "a.txt".into(),
+            "b.txt".into(),
+            "file with spaces.txt".into(),
+        ],
+        Some(&oid.to_string()),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(get("a.txt").matches_worktree);
+    assert!(!get("a.txt").staged_matches_worktree);
+    assert!(get("b.txt").matches_worktree);
+    assert!(get("file with spaces.txt").matches_worktree);
+    f.write("a.txt", "stage\n");
+    assert!(!get("a.txt").matches_worktree);
+    assert!(get("a.txt").staged_matches_worktree);
+    f.write("a.txt", "newer\n");
+    assert!(!get("a.txt").matches_worktree);
+    assert!(!get("a.txt").staged_matches_worktree);
+    assert_eq!(repo.refname_to_id("refs/stash").unwrap(), oid);
+    assert_eq!(stash_entry_files(f.path.clone(), 0).unwrap().len(), 3);
+}
+
+#[test]
+fn stash_review_windows_crlf_and_literal_paths_match_git() {
+    let f = Fixture::new();
+    git(&f.path, &["config", "core.autocrlf", "true"]).unwrap();
+    f.write("[x].txt", "next\r\n");
+    stash_changes(f.path.clone()).unwrap();
+    restore_stash_paths(f.path.clone(), 0, vec!["[x].txt".into()]).unwrap();
+    let repo = Repository::open(&f.path).unwrap();
+    let files = reviewed_files(&repo, repo.refname_to_id("refs/stash").unwrap()).unwrap();
+    assert!(files
+        .iter()
+        .any(|r| r.path == "[x].txt" && r.matches_worktree));
+    assert_eq!(f.read("x.txt"), "base\n");
+}
+
+#[test]
+fn stash_pop_ipc_returns_conflicts_keeps_original_and_blocks_dirty_tree() {
+    let f = Fixture::new();
+    f.write("a.txt", "saved\n");
+    stash_changes(f.path.clone()).unwrap();
+    let entry = list_stashes(f.path.clone()).unwrap().stashes.remove(0);
+    let pop = || {
+        tauri::async_runtime::block_on(commands::pop_stash(
+            f.path.clone(),
+            list_stashes(f.path.clone()).unwrap().target_id,
+            0,
+            entry.id.clone(),
+        ))
+    };
+    f.write("a.txt", "local\n");
+    assert!(pop().is_err());
+    assert_eq!(f.read("a.txt"), "local\n");
+    git(&f.path, &["commit", "-am", "diverge"]).unwrap();
+    assert!(pop().unwrap());
+    assert_eq!(
+        list_stashes(f.path.clone()).unwrap().stashes[0].id,
+        entry.id
+    );
+    assert!(Repository::open(&f.path)
+        .unwrap()
+        .index()
+        .unwrap()
+        .has_conflicts());
+}
+
+#[test]
+fn stash_pop_older_entry_checks_identity_preserves_staging_and_other_stash() {
+    let f = Fixture::new();
+    f.write("a.txt", "stage\n");
+    git(&f.path, &["add", "a.txt"]).unwrap();
+    f.write("a.txt", "working\n");
+    stash_changes(f.path.clone()).unwrap();
+    let saved = list_stashes(f.path.clone()).unwrap().stashes.remove(0);
+    f.write("b.txt", "another\n");
+    stash_changes(f.path.clone()).unwrap();
+    let other = list_stashes(f.path.clone()).unwrap().stashes.remove(0);
+    let pop = |n| {
+        tauri::async_runtime::block_on(commands::pop_stash(
+            f.path.clone(),
+            list_stashes(f.path.clone()).unwrap().target_id,
+            n,
+            saved.id.clone(),
+        ))
+    };
+    assert!(pop(0).is_err());
+    assert_eq!(list_stashes(f.path.clone()).unwrap().stashes.len(), 2);
+    assert_eq!(f.read("a.txt"), "base\n");
+    assert!(!pop(1).unwrap());
+    assert_eq!(f.read("a.txt"), "working\n");
+    assert_eq!(git(&f.path, &["show", ":a.txt"]).unwrap().trim(), "stage");
+    let left = list_stashes(f.path.clone()).unwrap().stashes;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, other.id);
+}
+
+#[test]
+fn stash_review_refuses_target_switch_even_at_same_commit() {
+    let f = Fixture::new();
+    f.write("a.txt", "work\n");
+    stash_changes(f.path.clone()).unwrap();
+    let review = list_stashes(f.path.clone()).unwrap();
+    let id = review.stashes[0].id.clone();
+    git(&f.path, &["checkout", "-b", "another-branch"]).unwrap();
+    let pop = tauri::async_runtime::block_on(commands::pop_stash(
+        f.path.clone(),
+        review.target_id.clone(),
+        0,
+        id.clone(),
+    ));
+    assert!(pop.unwrap_err().contains("destination"));
+    let restore = tauri::async_runtime::block_on(commands::restore_stash_paths(
+        f.path.clone(),
+        review.target_id,
+        0,
+        id.clone(),
+        vec!["a.txt".into()],
+        None,
+    ));
+    assert!(restore.unwrap_err().contains("destination"));
+    assert_eq!(f.read("a.txt"), "base\n");
+    assert_eq!(list_stashes(f.path.clone()).unwrap().stashes[0].id, id);
 }

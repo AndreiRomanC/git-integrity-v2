@@ -162,6 +162,7 @@ pub fn run() {
             repository::stash::commands::restore_stash_paths,
             repository::stash::commands::abort_stash_conflict,
             repository::stash::commands::stash_entry_files,
+            repository::stash::commands::stash_file_counts,
             repository::stash::commands::stash_entry_details,
             repository::stash::commands::apply_stash,
             repository::branches::rename_branch,
