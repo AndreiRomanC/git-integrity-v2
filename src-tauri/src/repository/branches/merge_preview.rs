@@ -347,6 +347,7 @@ fn preview(
 #[derive(Serialize)]
 pub struct Content {
     content: Option<String>,
+    encoding: Option<&'static str>,
     note: String,
 }
 
@@ -366,6 +367,7 @@ pub async fn merge_preview_contents(
             .map(|v| {
                 let Some(v) = v else {
                     return Ok(Content {
+                        encoding: None,
                         content: Some(String::new()),
                         note: "Absent in this version".into(),
                     });
@@ -373,6 +375,7 @@ pub async fn merge_preview_contents(
                 safe_relative_path(&v.path)?;
                 if !matches!(v.mode, 0o100644 | 0o100755 | 0o120000) {
                     return Ok(Content {
+                        encoding: None,
                         content: None,
                         note: "Submodule pointer; not file content".into(),
                     });
@@ -383,26 +386,23 @@ pub async fn merge_preview_contents(
                     .map_err(|_| "Invalid blob size")?;
                 if size > MAX_TEXT {
                     return Ok(Content {
+                        encoding: None,
                         content: None,
                         note: "File exceeds the 2 MiB preview limit; no content was truncated."
                             .into(),
                     });
                 }
                 let blob = native::blob(&repository_path, oid)?;
-                if blob.iter().take(8000).any(|b| *b == 0) {
-                    return Ok(Content {
-                        content: None,
-                        note: "Binary file; text preview unavailable.".into(),
-                    });
-                }
-                match std::str::from_utf8(&blob) {
-                    Ok(text) => Ok(Content {
-                        content: Some(text.into()),
+                match file_preview::decode_text(blob) {
+                    Ok((text, encoding)) => Ok(Content {
+                        content: Some(text),
+                        encoding: Some(encoding),
                         note: String::new(),
                     }),
-                    Err(_) => Ok(Content {
+                    Err(note) => Ok(Content {
                         content: None,
-                        note: "Non-UTF-8 file; text preview unavailable.".into(),
+                        encoding: None,
+                        note: note.into(),
                     }),
                 }
             })
@@ -644,6 +644,19 @@ mod tests {
         assert!(preview(f.root(),String::new(),"incoming".into(),Some("0".repeat(40))).unwrap_err().contains("moved"));
         let other=f.commit(&[],&[]);f.repo.reference("refs/heads/incoming",other,true,"fixture").unwrap();
         assert!(preview(f.root(),String::new(),"incoming".into(),None).unwrap_err().contains("ancestry"));assert_eq!(f.repo.state(),git2::RepositoryState::Clean);
+    }
+
+    #[test]
+    fn merge_preview_decodes_legacy_source_and_utf16_without_loss() {
+        let f = Fixture::new();
+        let left = f.repo.blob(b"/*\xa0*/").unwrap();
+        let right = f.repo.blob(&[0xff, 0xfe, b'x', 0]).unwrap();
+        let versions = vec![Some(version("f.c", left, FILE)), Some(version("f.c", right, FILE))];
+        let result = tauri::async_runtime::block_on(merge_preview_contents(f.root(), versions)).unwrap();
+        assert_eq!(result[0].encoding, Some("windows-1252"));
+        assert_eq!(result[0].content.as_deref(), Some("/*\u{a0}*/"));
+        assert_eq!(result[1].encoding, Some("utf-16le"));
+        assert_eq!(result[1].content.as_deref(), Some("x"));
     }
 
     #[test]

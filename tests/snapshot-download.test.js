@@ -122,3 +122,21 @@ test('too many aligned rows yield download-only instead of creating an excessive
   c.renderComparisonContents('a','b',{relative_path:'many.txt'});
   assert.equal(unavailable,1);assert.equal(rendered,0);
 });
+
+test('identical text with different encodings is not reported as an identical file',()=>{
+  const labels=[0,1].map(()=>({querySelector(){return this.badge;},append(el){this.badge=el;}}));
+  const refs={compareDialog:{querySelectorAll:()=>labels},compareDiffStatus:{},previousCompareDifference:{},nextCompareDifference:{}};
+  const c=load(['comparisonBlocks','showComparisonEncodings','renderComparisonContents','updateCompareDiffNavigation'],{
+    state:{},refs,document:{createElement:()=>({remove(){this.removed=true;}})},window:{LocalDriveDiff:require('../frontend/local-diff.js')},
+    captureFileComparisonDownload(){},renderComparisonRows(){},
+  });
+  const sample='/*\u00a0*/';
+  c.renderComparisonContents(sample,sample,{local_encoding:'windows-1252',remote_encoding:'utf-8'});
+  c.updateCompareDiffNavigation();
+  assert.equal(refs.compareDiffStatus.textContent,'Same text · different encodings');
+  assert.deepEqual(labels.map(el=>el.badge.textContent),['Windows-1252','UTF-8']);
+  c.renderComparisonContents(sample,sample,{local_encoding:'utf-8',remote_encoding:'utf-8'});
+  c.updateCompareDiffNavigation();
+  assert.ok(labels.every(el=>el.badge.removed));
+  assert.equal(refs.compareDiffStatus.textContent,'No differences in this file.');
+});

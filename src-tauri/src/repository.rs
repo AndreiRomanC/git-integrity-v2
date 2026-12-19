@@ -1040,6 +1040,8 @@ pub struct FileComparison {
     local_exists: bool,
     remote_exists: bool,
     preview_note: Option<String>,
+    local_encoding: Option<&'static str>,
+    remote_encoding: Option<&'static str>,
     local_size: u64,
     remote_size: u64,
     download_sources: Vec<snapshot_export::SnapshotSource>,

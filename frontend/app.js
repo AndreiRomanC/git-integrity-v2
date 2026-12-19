@@ -3378,6 +3378,20 @@ function setCompareHeadLabels(left = 'LOCAL', right = 'REMOTE') {
   if (labels[0]) labels[0].textContent = labels[0].title = left;
   if (labels[1]) labels[1].textContent = labels[1].title = right;
 }
+function showComparisonEncodings(snapshot) {
+  const encodings = [snapshot.local_encoding, snapshot.remote_encoding];
+  const show = encodings.some(value => value && value !== 'utf-8');
+  refs.compareDialog.querySelectorAll('.compare-head > span').forEach((label, index) => {
+    label.querySelector('small')?.remove();
+    const encoding = encodings[index];
+    if (!show || !encoding) return;
+    const badge = document.createElement('small');
+    badge.textContent = encoding === 'windows-1252' ? 'Windows-1252' :
+      encoding.toUpperCase().replace('-NO-BOM', ' (no BOM)').replace('-BOM', ' BOM');
+    if (encoding === 'windows-1252') badge.title = 'Read as Windows-1252 because the bytes are not valid UTF-8. Downloads keep the original bytes.';
+    label.append(badge);
+  });
+}
 function setCompareReadOnly(readOnly, message = '') {
   document.querySelector('.compare-actionbar').hidden = !!readOnly;
   $('#recoveryHelp').hidden = !!readOnly;
@@ -3569,7 +3583,9 @@ function renderComparisonContents(localText, remoteText, snapshot = null) {
     showComparisonPreviewUnavailable('More than 12,000 aligned lines. Download both complete versions to compare externally.', snapshot);
     return;
   }
-  state.compareRendered = { localText, remoteText, diff };
+  if (snapshot?.local_encoding || snapshot?.remote_encoding) showComparisonEncodings(snapshot);
+  const encodingChanged = !!(snapshot?.local_encoding && snapshot.remote_encoding && snapshot.local_encoding !== snapshot.remote_encoding);
+  state.compareRendered = { localText, remoteText, diff, encodingChanged };
   state.compareDiffRows = diff.rows.map((row, index) => row.same ? null : index).filter(index => index !== null);
   state.compareDiffBlocks = comparisonBlocks(diff.rows);
   state.compareDiffActive = -1;
@@ -3584,7 +3600,7 @@ function updateCompareDiffNavigation() {
     ? state.compareDiffActive >= 0
       ? `Changed block ${state.compareDiffActive + 1} of ${total}`
       : `${total} changed block${total === 1 ? '' : 's'} · ${state.compareDiffRows.length} aligned line${state.compareDiffRows.length === 1 ? '' : 's'}`
-    : 'No differences in this file.';
+    : state.compareRendered?.encodingChanged ? 'Same text · different encodings' : 'No differences in this file.';
 }
 
 function goToCompareDifference(direction = 1) {
@@ -5595,6 +5611,7 @@ async function openMergePreviewFile(report, item, pair, isCurrent) {
     const versions = [selected.left, selected.right];
     const snapshot = {
       relative_path: item.path, local_exists: !!selected.left, remote_exists: !!selected.right,
+      local_encoding: contents[0].encoding, remote_encoding: contents[1].encoding,
       download_sources: versions.map(version => version ? {
         kind: 'blob', repository_path: report.repository_path, oid: version.oid,
         name: version.path.split('/').pop(),
@@ -5612,7 +5629,8 @@ async function openMergePreviewFile(report, item, pair, isCurrent) {
       const explanation = selected.identical ? 'The selected versions are identical.' :
         !selected.left ? 'An empty file is added; there are no text lines to highlight.' :
         !selected.right ? 'An empty file is removed; there are no text lines to highlight.' :
-        selected.left.mode!==selected.right.mode ? 'File mode/type changes; the text content is identical.' : 'The text content is identical.';
+        selected.left.mode!==selected.right.mode ? 'File mode/type changes; the text content is identical.' :
+        state.compareRendered?.encodingChanged ? 'Same text · different encodings' : 'The text content is identical.';
       setCompareActionStatus(explanation,'busy');
       refs.compareDiffStatus.textContent='No text differences · see version details';
     }
@@ -7445,26 +7463,39 @@ function setActiveGraphOnlyRefMatches(value) {
   else if (state.submoduleGraph) state.submoduleGraph.onlyRefMatches = !!value;
   else state.graphOnlyRefMatches = !!value;
 }
-function changeGraphRefFilter(value) {
+// Capture the visible selection before replacing the filtered rows. An id
+// remains stable across Load older pages, unlike a filtered row index.
+function renderGraphFollowingSelection(stillCurrent, behavior = 'smooth') {
   const view = activeBranchStoryView(), mode = view?.mode;
-  const previous = mode === 'story' ? view.refFilter : activeGraphRefFilter();
   const selection = state.graphCommitSelection, selected = selectedGraphCommitIds();
   const focused = selected.includes(state.selectedCommit?.id) ? state.selectedCommit.id : selected.at(-1);
-  // Only follow an existing visible selection when expanding back to All.
-  // Keep multi-selection and the open details intact; this is just scrolling.
-  const anchor = value === 'all' && previous !== 'all' && focused && graphCommitRow(focused) ? focused : null;
-  if (mode === 'story') view.refFilter = value;
-  else setActiveGraphRefFilter(value);
-  if (value === 'all') setActiveGraphOnlyRefMatches(false);
+  const anchor = focused && graphCommitRow(focused) ? focused : null;
   renderGraph();
   if (!anchor) return;
   requestAnimationFrame(() => {
     if (state.view !== 'graph' || state.graphCommitSelection !== selection
-      || activeBranchStoryView() !== view || view?.mode !== mode
+      || activeBranchStoryView() !== view || view?.mode !== mode || !stillCurrent()
       || !selectedGraphCommitIds().includes(anchor)) return;
-    const current = mode === 'story' ? view.refFilter : activeGraphRefFilter();
-    if (current === 'all') graphCommitRow(anchor)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+    graphCommitRow(anchor)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
   });
+}
+
+function changeGraphRefFilter(value) {
+  const view = activeBranchStoryView();
+  const current = () => view?.mode === 'story' ? view.refFilter : activeGraphRefFilter();
+  const expanding = value === 'all' && current() !== 'all';
+  if (view?.mode === 'story') view.refFilter = value;
+  else setActiveGraphRefFilter(value);
+  if (value === 'all') setActiveGraphOnlyRefMatches(false);
+  if (expanding) renderGraphFollowingSelection(() => current() === 'all');
+  else renderGraph();
+}
+
+function toggleGraphSearchMatches() {
+  state.graphOnlySearchMatches = !state.graphOnlySearchMatches;
+  if (state.graphOnlySearchMatches) { renderGraph(); return; }
+  const query = refs.search.value;
+  renderGraphFollowingSelection(() => !state.graphOnlySearchMatches && refs.search.value === query, 'instant');
 }
 
 function graphCommitMatchesRef(commit, filter) {
@@ -8671,7 +8702,7 @@ function renderGraph({ searchOnly = false } = {}) {
   refs.laneLegend.querySelectorAll('[data-jump-last-merge]').forEach(button => button.addEventListener('click', jumpToGraphLastMerge));
   refs.laneLegend.querySelectorAll('[data-ref-filter]').forEach(button => button.addEventListener('click', () => changeGraphRefFilter(button.dataset.refFilter)));
   refs.laneLegend.querySelector('[data-graph-only-refs]')?.addEventListener('change', event => { setActiveGraphOnlyRefMatches(event.target.checked); renderGraph(); });
-  refs.laneLegend.querySelectorAll('[data-graph-only-matches]').forEach(button => button.addEventListener('click', () => { state.graphOnlySearchMatches = !state.graphOnlySearchMatches; renderGraph(); }));
+  refs.laneLegend.querySelectorAll('[data-graph-only-matches]').forEach(button => button.addEventListener('click', () => toggleGraphSearchMatches()));
 
   // Stash entries are informational pointers, not real DAG commits. Rendering
   // them as their own row used to insert a break in the middle of the vertical

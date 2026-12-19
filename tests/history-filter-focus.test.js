@@ -5,7 +5,7 @@ function harness({story=false,submodule=false,filter='branches',ids=['B'],visibl
  const state={view:'graph',graphRefFilter:filter,graphOnlyRefMatches:only,selectedCommit:{id:ids.at(-1)},graphCommitSelection:{path:'/repo',isSubmodule:submodule,generation:1,ids},details:'keep details'};
  if(submodule)state.submoduleGraph={refFilter:filter,onlyRefMatches:only};
  let view={mode:story?'story':'full',refFilter:filter,onlyRefMatches:only},rows=new Map(visible.map(id=>[id,{old:true}]));const frames=[],scrolls=[];
- const h={state,repoOpenGeneration:1,current:{path:'/repo',isSubmodule:submodule},commits:['A','B','C'].map(id=>({id})),
+ const h={state,refs:{search:{value:'needle'}},repoOpenGeneration:1,current:{path:'/repo',isSubmodule:submodule},commits:['A','B','C'].map(id=>({id})),
   activeRepositoryContext:()=>h.current,activeGraphData:()=>({commits:h.commits}),activeBranchStoryView:()=>view,
   activeGraphRefFilter:()=>state.submoduleGraph?.refFilter||state.graphRefFilter,
   setActiveGraphRefFilter:value=>{(state.submoduleGraph||state)[submodule?'refFilter':'graphRefFilter']=value;},
@@ -13,7 +13,7 @@ function harness({story=false,submodule=false,filter='branches',ids=['B'],visibl
   graphCommitRow:id=>rows.get(id),requestAnimationFrame:fn=>frames.push(fn),
   renderGraph(){h.renders++;rows=new Map(h.commits.map(c=>[c.id,{scrollIntoView:options=>scrolls.push({id:c.id,options})}]));},renders:0,
   invoke:()=>assert.fail('Filter focus cannot request Git work')};
- vm.createContext(h);vm.runInContext(['graphCommitCompareAnchorMatches','selectedGraphCommitIds','changeGraphRefFilter'].map(source).join('\n'),h);
+ vm.createContext(h);vm.runInContext(['graphCommitCompareAnchorMatches','selectedGraphCommitIds','renderGraphFollowingSelection','changeGraphRefFilter','toggleGraphSearchMatches'].map(source).join('\n'),h);
  return {h,state,view,frames,scrolls,flush:()=>frames.splice(0).forEach(fn=>fn()),replaceView:()=>{view={...view};},hide:id=>rows.delete(id)};
 }
 for(const story of [false,true])for(const submodule of [false,true])for(const filter of ['branches','releases']){
@@ -44,4 +44,27 @@ test('a late focus request cannot jump after navigation, selection, scope or fil
 });
 test('a same-context annotation repaint before the next frame still follows the replacement row',()=>{
  const f=harness({only:false});f.h.changeGraphRefFilter('all');f.h.renderGraph();f.flush();assert.deepEqual(f.scrolls.map(s=>s.id),['B']);
+});
+
+for (const submodule of [false,true]) test(`Show context centers the selected SHA after several Load older pages (submodule=${submodule})`,()=>{
+ const f=harness({submodule,filter:'all',only:false,ids:['B'],visible:['A','B']});
+ f.state.graphOnlySearchMatches=true;
+ const selection=f.state.graphCommitSelection;
+ const newer=Array.from({length:1500},(_,i)=>({id:String(i)}));
+ f.h.commits=[...newer,...f.h.commits];
+ f.h.toggleGraphSearchMatches();
+ assert.equal(f.state.graphOnlySearchMatches,false);
+ assert.equal(f.scrolls.length,0);
+ f.h.renderGraph();f.flush();
+ assert.deepEqual(f.scrolls.map(s=>s.id),['B']);
+ assert.equal(f.scrolls[0].options.block,'center');
+ assert.equal(f.state.graphCommitSelection,selection);
+ assert.equal(f.h.refs.search.value,'needle');
+ assert.equal(f.h.commits.length,1503);
+});
+test('Only matches does not jump, and a stale Show context cannot steal focus',()=>{
+ for(const mutate of [f=>f.h.refs.search.value='other',f=>f.h.toggleGraphSearchMatches(),f=>f.h.repoOpenGeneration++,f=>f.state.view='explorer',f=>f.state.graphCommitSelection=null]){
+  const f=harness();f.h.toggleGraphSearchMatches();f.flush();assert.deepEqual(f.scrolls,[]);
+  f.h.toggleGraphSearchMatches();mutate(f);f.flush();assert.deepEqual(f.scrolls,[]);
+ }
 });

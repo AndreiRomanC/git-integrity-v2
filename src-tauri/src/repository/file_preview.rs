@@ -12,30 +12,56 @@ pub(super) struct Version {
     exists: bool,
     size: u64,
     note: Option<String>,
+    encoding: Option<&'static str>,
     source: SnapshotSource,
 }
 
 pub(super) fn missing() -> Version {
-    Version { content: String::new(), exists: false, size: 0, note: None, source: SnapshotSource::Missing }
+    Version { content: String::new(), exists: false, size: 0, note: None, encoding: None, source: SnapshotSource::Missing }
 }
 
 fn name(path: &str) -> String {
     Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or("file").to_string()
 }
 
+// Shared by Git comparisons and native merge previews. Keep the usual UTF-8
+// path allocation-free and never replace undecodable bytes with U+FFFD.
+pub(super) fn decode_text(bytes: Vec<u8>) -> Result<(String, &'static str), &'static str> {
+    let bytes = if !bytes.starts_with(&[0xef, 0xbb, 0xbf]) && !bytes.contains(&0) {
+        match String::from_utf8(bytes) {
+            Ok(text) => return Ok((text, "utf-8")),
+            Err(error) => error.into_bytes(),
+        }
+    } else { bytes };
+    const UNSUPPORTED: &str = "Binary file or unsupported text encoding. Download the original to inspect it.";
+    // One stray NUL in a short binary record isn't sufficient evidence of UTF-16.
+    if bytes.contains(&0) && !bytes.starts_with(&[0xff, 0xfe]) && !bytes.starts_with(&[0xfe, 0xff])
+        && bytes.iter().filter(|&&b| b == 0).take(2).count() < 2 {
+        return Err(UNSUPPORTED);
+    }
+    let (text, encoding) = crate::local_drive::decode_local_text(bytes).map_err(|_| UNSUPPORTED)?;
+    // Even a binary blob can form valid UTF-16 code units.
+    if text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\x0c')) {
+        return Err(UNSUPPORTED);
+    }
+    Ok((text, encoding))
+}
+
 fn decode(bytes: Vec<u8>, source: SnapshotSource) -> Version {
     let size = bytes.len() as u64;
-    let (content, note) = if size > MAX_BYTES { (String::new(), Some("File exceeds the 10 MiB text-preview limit.".into())) }
-        else if bytes.contains(&0) { (String::new(), Some("Binary or non-UTF-8 text; use download to inspect the original file.".into())) }
-        else { match String::from_utf8(bytes) {
-            Ok(text) => (text, None),
-            Err(_) => (String::new(), Some("Non-UTF-8 text; download preserves its original encoding.".into())),
-        } };
-    Version { content, exists: true, size, note, source }
+    if size > MAX_BYTES { return oversized(size, source); }
+    match decode_text(bytes) {
+        Ok((content, encoding)) => Version {
+            content, exists: true, size, note: None, encoding: Some(encoding), source,
+        },
+        Err(note) => Version {
+            content: String::new(), exists: true, size, note: Some(note.into()), encoding: None, source,
+        },
+    }
 }
 
 fn oversized(size: u64, source: SnapshotSource) -> Version {
-    Version { content: String::new(), exists: true, size,
+    Version { content: String::new(), exists: true, size, encoding: None,
         note: Some("File exceeds the 10 MiB text-preview limit.".into()), source }
 }
 
@@ -92,7 +118,7 @@ pub(super) fn worktree(repository: &str, path: &str) -> Result<Version, String> 
         decode(bytes, source)
     };
     if version.note.is_none() {
-        version.source = SnapshotSource::Text { name: name(path), content: version.content.clone(), encoding: None };
+        version.source = SnapshotSource::Text { name: name(path), content: version.content.clone(), encoding: version.encoding.map(str::to_owned) };
     } else {
         version.note.as_mut().unwrap().push_str(" Working-tree downloads copy the file at download time.");
     }
@@ -114,6 +140,7 @@ pub(super) fn pair(path: String, right_label: String, left: Version, right: Vers
         remote_content: if show_text { right.content } else { String::new() },
         local_exists: left.exists, remote_exists: right.exists,
         local_size: left.size, remote_size: right.size, preview_note,
+        local_encoding: left.encoding, remote_encoding: right.encoding,
         download_sources: vec![left.source, right.source],
     }
 }
@@ -167,9 +194,50 @@ mod tests {
     }
 
     #[test]
+    fn preview_legacy_source_preserves_nbsp_exact_bytes_and_distinct_encodings() {
+        let f = Fixture::new();
+        let before = b"/*\xa0legacy */\r\nint x = 1;\r\n";
+        let after = b"/*\xa0legacy */\r\nint x = 2;\r\n";
+        let left = f.commit(before);
+        let right = f.commit(after);
+        let result = compare_git_tree_file(&f.path(), "Dcm.xdm", &left, &right).unwrap();
+        assert!(result.preview_note.is_none());
+        assert_eq!(result.local_encoding, Some("windows-1252"));
+        assert_eq!(result.remote_encoding, result.local_encoding);
+        assert_eq!(result.local_content, "/*\u{a0}legacy */\r\nint x = 1;\r\n");
+        assert_ne!(result.local_content, result.remote_content);
+        let export = f.export(result.download_sources);
+        assert_eq!(fs::read(export.join("left/Dcm.xdm")).unwrap(), before);
+        assert_eq!(fs::read(export.join("right/Dcm.xdm")).unwrap(), after);
+        let utf8 = f.commit(result.local_content.as_bytes());
+        let mixed = compare_git_tree_file(&f.path(), "Dcm.xdm", &left, &utf8).unwrap();
+        assert_eq!(mixed.local_content, mixed.remote_content);
+        assert_ne!(mixed.local_encoding, mixed.remote_encoding);
+    }
+
+    #[test]
+    fn preview_worktree_preserves_original_encoding_even_after_disk_changes() {
+        let f = Fixture::new();
+        let text = "/* \u{a0}€ */\r\nint x;\r\n";
+        let head = f.commit(text.as_bytes());
+        let file = f.root.join("repo/Dcm.xdm");
+        for encoding in ["windows-1252", "utf-8-bom", "utf-16le", "utf-16be", "utf-16le-no-bom", "utf-16be-no-bom"] {
+            let bytes = crate::local_drive::encode_local_text(text, encoding).unwrap();
+            fs::write(&file, &bytes).unwrap();
+            let result = comparison::workspace_file(&f.path(), "Dcm.xdm", &head).unwrap();
+            assert_eq!(result.local_encoding, Some(encoding));
+            assert_eq!(result.remote_encoding, Some("utf-8"));
+            assert_eq!(result.local_content, text);
+            fs::write(&file, b"later").unwrap();
+            let export = f.export(result.download_sources);
+            assert_eq!(fs::read(export.join("left/Dcm.xdm")).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn preview_binary_non_utf8_and_oversized_blobs_remain_downloadable_in_full() {
         let f = Fixture::new();
-        for bytes in [b"binary\0original".to_vec(), vec![0xff, 0xfe, 0x61], vec![b'x'; MAX_BYTES as usize + 111]] {
+        for bytes in [b"binary\0original".to_vec(), b"abc\0".to_vec(), vec![0; 20], vec![0x81], vec![0xff, 0xfe, 0x61], vec![b'x'; MAX_BYTES as usize + 111]] {
             let revision = f.commit(&bytes);
             let result = compare_git_tree_file(&f.path(), "Dcm.xdm", &revision, &revision).unwrap();
             assert!(result.preview_note.is_some()); assert!(result.local_content.is_empty());
