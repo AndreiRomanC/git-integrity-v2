@@ -1,4 +1,4 @@
-// Remote presentation only. The caller owns Browse, comparison and the Add form.
+// Shared read-only history viewer. Only the Add workflow can use a revision.
 function createModuleInspector(dialog, { readHistory, readDetails, download, useRevision, compare, copyLocation = copyText }) {
   const find = selector => dialog.querySelector(selector);
   const rows = find('.version-list'), search = find('.version-search'), more = find('#inspectMore');
@@ -142,12 +142,12 @@ function createModuleInspector(dialog, { readHistory, readDetails, download, use
     if (page && (page.loading || (!page.error && (!next || !page.more)))) return;
     if (!page) { page = { commits: [], more: false }; s.pages.set(key, page); }
     const revisions = s.tab === 'graph'
-      ? [...new Set(s.source.versions().filter(ref => ref.kind === 'branch' || ref.kind === 'tag').map(ref => ref.revision))]
+      ? [...new Set(s.source.versions().filter(ref => ref.kind === 'branch' || ref.kind === 'tag' || s.source.readOnly).map(ref => ref.revision))]
       : [s.anchor.revision];
     page.loading = true; page.error = '';
     render(s);
     try {
-      const result = await readHistory({ repositoryPath: s.source.repositoryPath, owner: s.source.repo.owner,
+      const result = await (s.source.readHistory || readHistory)({ repositoryPath: s.source.repositoryPath, owner: s.source.repo.owner,
         repositoryName: s.source.repo.name, revisions, offset: page.commits.length });
       if (!live(s)) return;
       for (const commit of result.commits) s.metadata.set(commit.id, commit);
@@ -191,7 +191,7 @@ function createModuleInspector(dialog, { readHistory, readDetails, download, use
     const item = s.visible.find(ref => ref.revision === row.dataset.revision && ref.kind === row.dataset.versionKind && ref.name === row.dataset.name);
     if (!item) return;
     const exportButton = event.target.closest('[data-download-version]');
-    if (exportButton) { download(item, exportButton); return; }
+    if (exportButton) { (s.source.download || download)(item, exportButton); return; }
     const ids = selectSubmoduleCompareRevision(s.selected.map(ref => ref.revision), item.revision, event.ctrlKey || event.metaKey);
     s.selected = ids.map(id => id === item.revision ? item : s.selected.find(ref => ref.revision === id));
     if (!isHistory(s) && !event.ctrlKey && !event.metaKey) s.anchor = item;
@@ -226,7 +226,7 @@ function createModuleInspector(dialog, { readHistory, readDetails, download, use
     s.loadingDetails = true; s.detailsError = ''; render(s);
     try {
       const revisions = [...s.tips.keys()].filter(id => !s.metadata.has(id));
-      const result = revisions.length ? await readDetails({ repositoryPath: s.source.repositoryPath, owner: s.source.repo.owner,
+      const result = revisions.length ? await (s.source.readDetails || readDetails)({ repositoryPath: s.source.repositoryPath, owner: s.source.repo.owner,
         repositoryName: s.source.repo.name, revisions }) : [];
       if (!live(s)) return;
       for (const commit of result) s.metadata.set(commit.id, commit);
@@ -239,18 +239,26 @@ function createModuleInspector(dialog, { readHistory, readDetails, download, use
   dialog.querySelectorAll('[data-inspect-back]').forEach(button => button.addEventListener('click', close));
   dialog.addEventListener('close', () => { if (!dialog.open) session = null; });
   use.addEventListener('click', () => {
-    if (!live(session) || session.selected.length !== 1) return;
+    if (!live(session) || session.source.readOnly || session.selected.length !== 1) return;
     const [ref] = session.selected; close(); useRevision(ref);
   });
   compareButton.addEventListener('click', () => {
     if (!live(session) || session.selected.length !== 2) return;
-    const pair = session.selected; close(); compare(pair);
+    const pair = session.selected, openCompare = session.source.compare || compare; close(); openCompare(pair);
   });
   return { close, refreshRefs, open(source) {
     session = { source, anchor: null, tab: 'branch', layout: 'list',
       pages: new Map(), metadata: new Map(), selected: [], visible: [] };
+    use.hidden = !!source.readOnly;
+    find('.version-current span').textContent = source.caption || 'Remote preview';
+    dialog.querySelectorAll('[data-inspect-back]').forEach(button => {
+      const label = source.readOnly ? 'Close' : 'Back to results';
+      if (button.textContent !== '×') button.textContent = label;
+      button.setAttribute('aria-label', label);
+    });
+    if (source.readOnly && !source.versions().some(ref => ref.kind === 'branch')) session.tab = 'graph';
     find('#inspectTitle').textContent = source.repo.full_name;
-    GitDrillDownSubmoduleLocation.render(find('#inspectLocation'), GitDrillDownSubmoduleLocation.remoteUrl(source.repo), 'Repository URL', copyLocation);
-    search.value = ''; dialog.showModal(); rows.parentElement.scrollTop = 0; refreshRefs(); search.focus();
+    GitDrillDownSubmoduleLocation.render(find('#inspectLocation'), source.location || GitDrillDownSubmoduleLocation.remoteUrl(source.repo), source.location ? 'Local path' : 'Repository URL', copyLocation);
+    search.value = ''; dialog.showModal(); rows.parentElement.scrollTop = 0; refreshRefs(); if (isHistory(session)) loadPage(session); search.focus();
   } };
 }

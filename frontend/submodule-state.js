@@ -58,10 +58,22 @@
       detail: 'The submodule repository or its current commit could not be read.',
       tone: 'changed', actionable: true,
     },
+    missing_checkout: {
+      row: 'Missing checkout', short: 'Missing checkout', tone: 'changed', actionable: true,
+      detail: 'Git data exists without a working checkout. Inspect before reconnecting.',
+    },
+    metadata_missing: {
+      row: 'Git link missing', short: 'Git link missing', tone: 'changed', actionable: true,
+      detail: 'Files are present. Initialization is blocked to protect them.',
+    },
+    invalid_git_link: {
+      row: 'Invalid Git link', short: 'Invalid Git link', tone: 'changed', actionable: true,
+      detail: 'The existing .git entry cannot be verified.',
+    },
     not_initialized: {
       row: 'Not initialized',
       short: 'Not initialized',
-      detail: 'The parent project records this submodule, but its working tree has not been checked out on this machine yet. Initialize it before opening its files or history.',
+      detail: 'The parent project records this submodule, but its working tree has not been checked out on this machine yet. Inspect available versions or initialize the empty folder.',
       tone: 'changed', actionable: true,
     },
     status_unknown: {

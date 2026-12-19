@@ -60,8 +60,7 @@ fn copy_local(source: &Path, destination: &Path) -> Result<(), String> {
 fn revision_source(repository_path: &str, submodule_path: &Option<String>, relative_path: &str) -> Result<(String, PathBuf), String> {
     let relative = safe_relative_path(relative_path)?;
     let repository = if let Some(path) = submodule_path.as_ref().filter(|p| !p.is_empty()) {
-        let absolute = validate_submodule(repository_path, path)?;
-        internal_submodule_repository(&absolute)?;
+        let absolute = submodule_recovery::read_path(repository_path, path)?;
         absolute.to_string_lossy().into_owned()
     } else { repository_path.to_string() };
     validate_path(&repository)?;

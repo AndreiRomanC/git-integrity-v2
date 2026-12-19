@@ -137,3 +137,31 @@ test('individual submodule initialization cannot refresh a different repository 
   await pending;
   assert.equal(h.refreshes.length, 0);
 });
+
+test('a refused initialization explains the guard without a speculative refresh or cleanup', async () => {
+  const h = harness();
+  const pending = h.context.initializeSubmodule({ kind: 'submodule', relative_path: 'vendor/dep' });
+  h.calls[0].reject('Initialization not started. Files exist without a verified Git link.');
+  await pending;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.refreshes.length, 0);
+  assert.match(h.messages.at(-1), /Files exist/);
+  assert.doesNotMatch(h.messages.at(-1), /incomplete/);
+});
+
+test('repair needs explicit confirmation, is pinned to the observed commit and never falls back to checkout', async () => {
+  const h = harness();
+  const entry = { kind: 'submodule', relative_path: 'vendor/dep', submodule_recovery: { action: 'repair', expected: 'a'.repeat(40) } };
+  h.context.customConfirm = async () => false;
+  await h.context.initializeSubmodule(entry, null, true);
+  assert.equal(h.calls.length, 0);
+  h.context.customConfirm = async () => true;
+  const pending = h.context.initializeSubmodule(entry, null, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls[0].command, 'repair_submodule_link');
+  assert.equal(h.calls[0].args.expected, entry.submodule_recovery.expected);
+  h.calls[0].reject('Git link repair stopped.');
+  await pending;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.refreshes.length, 0);
+});

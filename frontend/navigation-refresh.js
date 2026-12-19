@@ -100,6 +100,18 @@
     }
     return {
       ensure, beginUpdate, isUpdating,
+      // Exempt only a finished error in a disjoint child. Never bypass
+      // verification of the parent, this path, its ancestors or descendants.
+      allowsRecovery(owner, relative) {
+        const path = String(relative || '').replaceAll('\\', '/').toLowerCase();
+        if (!owner || isUpdating(owner) || path.split('/').some(part => !part || part === '.' || part === '..')) return false;
+        const active = [...jobs.values()].filter(job => current(job.target));
+        return active.length > 0 && active.every(({ target, phase }) => {
+          const child = String(target.submodulePath || '').replaceAll('\\', '/').toLowerCase();
+          return phase === 'error' && target.owner === owner && child && child !== path &&
+            !child.startsWith(path + '/') && !path.startsWith(child + '/');
+        });
+      },
       states: () => [...jobs.values()].filter(job => current(job.target)),
       retry: () => { for (const [id, job] of jobs) if (job.phase === 'error') jobs.delete(id); changed(); },
     };

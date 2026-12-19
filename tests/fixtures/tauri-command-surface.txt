@@ -7,6 +7,7 @@ branch_creation_context
 branch_story_creation
 build_info
 capture_repository_return
+inspect_submodule_recovery
 navigation_status
 refresh_navigation_status
 change_submodule_url
@@ -18,6 +19,9 @@ comparison_export_commits
 comparison_introductions
 comparison_merge_source
 export_comparison_csv
+repair_submodule_link
+scan_submodule_health
+stored_module_history
 submodule_comparison_details
 comparison_author_contributions
 checkout_remote_tracking_branch

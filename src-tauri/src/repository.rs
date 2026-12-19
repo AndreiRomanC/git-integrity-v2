@@ -17,6 +17,7 @@ pub mod navigation;
 pub mod comparison;
 pub mod submodule_compare;
 pub mod module_inspect;
+pub mod submodule_recovery;
 mod module_cache;
 mod perf_logging;
 pub mod comparison_diagnostics;
@@ -617,6 +618,7 @@ enum SubmoduleRemoteRelation { OnOrigin, PushNeeded, SyncNeeded, DetachedNeedsBr
 
 #[derive(Clone, Debug)]
 struct SubmoduleStateSnapshot {
+    status_ok: bool,
     dirty: bool,
     head_oid: Option<Oid>,
     remote_relation: SubmoduleRemoteRelation,
@@ -697,12 +699,12 @@ fn inspect_submodule_state_in(repo: &Repository) -> SubmoduleStateSnapshot {
     let attached_branch = if repo.head_detached().unwrap_or(true) { None } else { repo.head().ok().and_then(|head| head.shorthand().map(str::to_string)) };
     perf_log(&format!("submodule_state: repo={} status_ok={status_ok} status_ms={status_ms:.1} remote_ms={relation_ms:.1} dirty={dirty} attached={}",
         anonymized_repository_id(&repo.workdir().unwrap_or_else(|| repo.path()).to_string_lossy()), attached_branch.is_some()), started.elapsed());
-    SubmoduleStateSnapshot { dirty, head_oid, remote_relation, attached_branch }
+    SubmoduleStateSnapshot { status_ok, dirty, head_oid, remote_relation, attached_branch }
 }
 
 fn inspect_submodule_state(sub_path: &str) -> SubmoduleStateSnapshot {
     internal_submodule_repository(Path::new(sub_path)).map(|repo| inspect_submodule_state_in(&repo)).unwrap_or(SubmoduleStateSnapshot {
-        dirty: false, head_oid: None, remote_relation: SubmoduleRemoteRelation::Unknown, attached_branch: None,
+        status_ok: false, dirty: false, head_oid: None, remote_relation: SubmoduleRemoteRelation::Unknown, attached_branch: None,
     })
 }
 
@@ -900,6 +902,7 @@ pub struct EntryDetails {
     submodule_is_dirty: bool,
     submodule_state: String,
     submodule_initialized: bool,
+    submodule_recovery: Option<submodule_recovery::Diagnosis>,
     // Entry details always open the selected submodule repository once when it
     // exists, so this is a real current checkout signal there: Some(branch)
     // means attached to that local branch, None means detached/unavailable.
@@ -1687,6 +1690,14 @@ fn internal_submodule_repository(absolute_path: &Path) -> Result<Repository, Str
     let canonical_workdir = workdir.canonicalize().map_err(|_| not_initialized.to_string())?;
     let canonical_expected = absolute_path.canonicalize().map_err(|_| not_initialized.to_string())?;
     if canonical_workdir != canonical_expected { return Err(not_initialized.to_string()); }
+    // A .git file can point directly at the superproject's .git. libgit2
+    // then reports the child as workdir even though HEAD/index are the parent's.
+    // Normal absorbed modules live in .git/modules/<name>, linked worktrees in
+    // .git/worktrees/<name>. Neither has an external directory named .git.
+    if repo.path().file_name().is_some_and(|n| n.eq_ignore_ascii_case(".git"))
+        && repo.path().canonicalize().map_err(|_| not_initialized.to_string())?.parent() != Some(&canonical_expected) {
+        return Err(not_initialized.to_string());
+    }
     Ok(repo)
 }
 
@@ -2294,6 +2305,7 @@ fn parent_gitlink_oid(repo: &Repository, relative_path: &str, from_index: bool) 
 }
 
 fn submodule_workflow_state(parent: &Repository, relative_path: &str, parent_unpushed: bool, snapshot: &SubmoduleStateSnapshot) -> String {
+    if !snapshot.status_ok { return "unavailable".into(); }
     if snapshot.dirty { return "changes_inside".into(); }
     let submodule_head = match snapshot.head_oid {
         Some(oid) => oid,
@@ -6297,6 +6309,7 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
     perf_log(&format!("load_directory: {stash_request} phase=repository_and_stashes_start"), Duration::ZERO);
     let open_started = Instant::now();
     let mut status_repository = internal_repository(status_repo).ok();
+    let mut missing_modules = submodule_recovery::Listing::default();
     let open_elapsed = open_started.elapsed();
     let stashes_started = Instant::now();
     let mut stashes_failed = false;
@@ -6397,14 +6410,15 @@ fn load_directory_inner(repository_path: String, relative_path: String, force: O
             });
         let submodule_has_unpushed_commits = submodule_snapshot.as_ref().is_some_and(|snapshot| snapshot.remote_relation == SubmoduleRemoteRelation::PushNeeded);
         let submodule_is_dirty = submodule_snapshot.as_ref().is_some_and(|snapshot| snapshot.dirty);
+        let submodule_initialized = kind == "submodule" && item.path().join(".git").exists();
         let submodule_state = match (&status_repository, &submodule_snapshot) {
+            _ if kind == "submodule" && !submodule_initialized => missing_modules.missing(status_repository.as_ref(), &status_key, &item.path()).into(),
             (Some(parent), Some(snapshot)) => submodule_workflow_state(parent, &status_key, unpushed, snapshot),
             _ if kind == "submodule" && unpushed => "project_commit_push_needed".into(),
             _ if kind == "submodule" => "synced".into(),
             _ => String::new(),
         };
         let submodule_checked = submodule_snapshot.is_some();
-        let submodule_initialized = kind == "submodule" && item.path().join(".git").exists();
         let submodule_current_branch = submodule_snapshot.as_ref().and_then(|snapshot| snapshot.attached_branch.clone());
         entries.push(DirectoryEntry { name, relative_path: relative_string, kind, status, staged: git_metadata.staged_paths.contains(&status_key), tracked, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, submodule_has_unpushed_commits, submodule_is_dirty, submodule_state, submodule_checked, submodule_initialized, submodule_current_branch, unpushed, status_known: true, stashed });
     }
@@ -6624,7 +6638,9 @@ fn entry_details_inner(repository_path: String, relative_path: String) -> Result
     let submodule_is_dirty = submodule_snapshot.as_ref().is_some_and(|snapshot| snapshot.dirty);
     let submodule_initialized = kind == "submodule" && submodule_snapshot.is_some();
     let submodule_current_branch = submodule_snapshot.as_ref().and_then(|snapshot| snapshot.attached_branch.clone());
-    let submodule_state = if kind == "submodule" {
+    let submodule_recovery = (kind == "submodule" && !submodule_initialized)
+        .then(|| submodule_recovery::diagnose(status_repo, status_scope));
+    let submodule_state = if let Some(info) = &submodule_recovery { info.state.into() } else if kind == "submodule" {
         match (internal_repository(status_repo).ok(), submodule_snapshot.as_ref()) {
             (Some(parent), Some(snapshot)) => submodule_workflow_state(&parent, status_scope, unpushed, snapshot),
             _ => "unavailable".into(),
@@ -6635,6 +6651,7 @@ fn entry_details_inner(repository_path: String, relative_path: String) -> Result
         submodule_current_branch.is_some(), submodule_unpushed_commits.len(), submodule_commit_tags.len()), Duration::ZERO);
     log_phase("total", started);
     Ok(EntryDetails {
+        submodule_recovery,
         name: absolute.file_name().and_then(|name| name.to_str()).unwrap_or(&relative_string).to_string(), relative_path: relative_string,
         kind, status, tracked, unpushed, size: if metadata.is_file() { metadata.len() } else { 0 }, modified, item_count, submodule_url, submodule_web_url, submodule_branch, submodule_push_status, submodule_unpushed_commits, submodule_is_dirty, submodule_state, submodule_initialized, submodule_current_branch,
         last_commit_id: last.as_ref().map(|value| value.0.clone()),
@@ -6729,30 +6746,44 @@ fn validate_submodule(repository_path: &str, relative_path: &str) -> Result<Path
 // `git submodule update --init` clones/fetches over the network — must not run
 // on the webview UI thread.
 #[tauri::command]
-pub async fn init_submodule(repository_path: String, relative_path: String) -> Result<(), String> {
-    off_main_thread(move || init_submodule_inner(repository_path, relative_path)).await
+pub async fn init_submodule(repository_path: String, relative_path: String, review_token: Option<String>) -> Result<(), String> {
+    off_main_thread(move || init_submodule_reviewed(repository_path, relative_path, review_token.as_deref())).await
 }
 
+#[cfg(test)]
 fn init_submodule_inner(repository_path: String, relative_path: String) -> Result<(), String> {
+    init_submodule_reviewed(repository_path, relative_path, None)
+}
+
+fn init_submodule_reviewed(repository_path: String, relative_path: String, token: Option<&str>) -> Result<(), String> {
     validate_path(&repository_path)?;
     let relative = safe_relative_path(&relative_path)?;
     let normalized_path = normalized(&relative);
-    if !cached_index_metadata(&repository_path).1.contains(&normalized_path) {
-        return Err("The selected folder is not a Git submodule".into());
-    }
     let queue_started = Instant::now();
     let lock_handle = repo_write_lock(&repository_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "init_submodule", queue_started.elapsed());
     let step = Instant::now();
-    let result = git_with_timeout_control(&repository_path, &["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", "--", &normalized_path],
-        SUBMODULE_UPDATE_TIMEOUT, SUBMODULE_UPDATE_TIMEOUT_LABEL, true);
-    perf_log(&format!("init_submodule: update {normalized_path} {}", if result.is_ok() { "ok" } else { "ERROR" }), step.elapsed());
+    let expected = if let Some(token) = token {
+        submodule_recovery::check::verify(&repository_path, &normalized_path, "initialize", token)?
+    } else {
+        submodule_recovery::check_init(&repository_path, &normalized_path)?
+    };
+    let module = anonymized_repository_id(&normalized_path);
+    perf_log(&format!("init_submodule: git_started module={module} recursive=false"), Duration::ZERO);
+    let result = git_with_timeout_control(&repository_path, &["--literal-pathspecs", "-c", "protocol.file.allow=always", "-c", "submodule.recurse=false", "submodule", "update", "--init", "--checkout", "--", &normalized_path],
+        SUBMODULE_UPDATE_TIMEOUT, SUBMODULE_UPDATE_TIMEOUT_LABEL, true).and_then(|_| {
+            let child = internal_submodule_repository(&Path::new(&repository_path).join(&relative))?;
+            let actual = child.head().ok().and_then(|head| head.target()).map(|oid| oid.to_string());
+            if actual.as_deref() == Some(&expected) { Ok(()) } else { Err("Git did not check out the recorded project commit.".to_owned()) }
+        });
+    perf_log(&format!("init_submodule: update module={module} {}", if result.is_ok() { "ok" } else { "ERROR" }), step.elapsed());
     // Failed updates may already have cloned or checked out some modules.
     // Eviction is cheap and must happen before returning either outcome.
     invalidate_git_metadata(&repository_path);
     invalidate_submodule_sync(&repository_path);
-    result.map(|_| ()).map_err(|error| format!("{error}\nSubmodule initialization/update is incomplete. Some local files may already have changed; they were not rolled back automatically. Inspect the refreshed working tree before committing."))
+    invalidate_git_metadata(&Path::new(&repository_path).join(&relative).to_string_lossy());
+    result.map_err(|error| format!("{error}\nSubmodule initialization/update is incomplete. Some local files may already have changed; they were not rolled back automatically. Inspect the refreshed working tree before committing."))
 }
 
 // Which of the known branch/remote tips contain `target`, closest tip first.
@@ -6964,8 +6995,8 @@ pub async fn search_submodule_revisions(repository_path: String, relative_path: 
 fn search_submodule_revisions_inner(repository_path: String, relative_path: String, query: String, limit: Option<usize>) -> Result<Vec<SubmoduleVersion>, String> {
     let started = Instant::now();
     validate_path(&repository_path)?;
-    let absolute = validate_submodule(&repository_path, &relative_path)?;
-    let repo = internal_submodule_repository(&absolute)?;
+    let absolute = submodule_recovery::read_path(&repository_path, &relative_path)?;
+    let repo = Repository::open(&absolute).or_else(|_| Repository::open_bare(&absolute)).map_err(|e| e.to_string())?;
     let query = query.trim().to_string();
     if query.chars().count() < 2 {
         return Err("Type at least 2 characters before searching all submodule history.".into());
@@ -9270,7 +9301,7 @@ pub async fn compare_git_revisions_file_list(repository_path: String, relative_p
 
 fn compare_submodule_revisions_directory_inner(repository_path: String, submodule_path: String, relative_path: String, left_ref: String, right_ref: String) -> Result<RevisionCompareDirectory, String> {
     validate_path(&repository_path)?;
-    let absolute = validate_submodule(&repository_path, &submodule_path)?;
+    let absolute = submodule_recovery::read_path(&repository_path, &submodule_path)?;
     let submodule_repository = absolute.to_string_lossy().into_owned();
     compare_git_tree_directory(&submodule_repository, &relative_path, &left_ref, &right_ref)
 }
@@ -9279,7 +9310,7 @@ fn compare_submodule_revisions_directory_inner(repository_path: String, submodul
 pub async fn compare_submodule_revisions_file_list(repository_path: String, submodule_path: String, relative_path: String, left_ref: String, right_ref: String, include_same: Option<bool>) -> Result<RevisionCompareDirectory, String> {
     off_main_thread(move || {
         validate_path(&repository_path)?;
-        let absolute = validate_submodule(&repository_path, &submodule_path)?;
+        let absolute = submodule_recovery::read_path(&repository_path, &submodule_path)?;
         let submodule_repository = absolute.to_string_lossy().into_owned();
         compare_git_snapshots_with_same(&submodule_repository, &relative_path, &left_ref, &right_ref, true, include_same.unwrap_or(false))
     }).await
@@ -9318,7 +9349,7 @@ pub async fn compare_git_revision_file(repository_path: String, relative_path: S
 
 fn compare_submodule_revision_file_inner(repository_path: String, submodule_path: String, relative_path: String, left_ref: String, right_ref: String) -> Result<FileComparison, String> {
     validate_path(&repository_path)?;
-    let absolute = validate_submodule(&repository_path, &submodule_path)?;
+    let absolute = submodule_recovery::read_path(&repository_path, &submodule_path)?;
     let submodule_repository = absolute.to_string_lossy().into_owned();
     compare_git_tree_file(&submodule_repository, &relative_path, &left_ref, &right_ref)
 }
@@ -9422,8 +9453,7 @@ pub async fn export_submodule_compare_snapshots(repository_path: String, submodu
 
 fn export_submodule_compare_snapshots_inner(repository_path: String, submodule_path: String, left_ref: String, right_ref: String, destination_path: String) -> Result<SubmoduleCompareSnapshotExport, String> {
     validate_path(&repository_path)?;
-    let absolute = validate_submodule(&repository_path, &submodule_path)?;
-    internal_submodule_repository(&absolute)?;
+    let absolute = submodule_recovery::read_path(&repository_path, &submodule_path)?;
     export_revision_pair_from_repository(&absolute, &submodule_path, &left_ref, &right_ref, &destination_path)
 }
 
@@ -13923,7 +13953,7 @@ mod tests {
         fs::create_dir_all(base.join("vendor/dep")).unwrap();
         let sub_key = repo_lock_key(&base.join("vendor/dep").to_string_lossy());
         submodule_state_cache().lock().unwrap().insert(sub_key.clone(), (Instant::now(), SubmoduleStateSnapshot {
-            dirty: false, head_oid: None, remote_relation: SubmoduleRemoteRelation::Unknown, attached_branch: None,
+            status_ok: false, dirty: false, head_oid: None, remote_relation: SubmoduleRemoteRelation::Unknown, attached_branch: None,
         }));
 
         let error = init_submodule_inner(root.clone(), "vendor/dep".into()).unwrap_err();

@@ -161,3 +161,24 @@ test('Network reuses complete history, draws each parent once and labels branche
   assert.equal(calls.length, 1);
   find('commit').click(); assert.equal(find('#inspectLayout').hidden, true);
 });
+
+test('stored history inspector uses local readers and comparison, never Add or a remote lookup', async () => {
+  const { controller, find, calls, used, pairs, source, choose } = harness();
+  const selected = [], queries = [];
+  controller.close();
+  controller.open({ ...source, readOnly: true, location: '/parent/module', caption: 'Local history',
+    readHistory: async args => { queries.push(args); return response(main.revision, 'local'); },
+    compare: pair => selected.push(...pair) });
+  assert.equal(find('#inspectUse').hidden, true);
+  choose(main); find('#inspectUse').click();
+  assert.equal(used.length, 0);
+  find('complete').click(); await settle();
+  assert.deepEqual(Array.from(queries[0].revisions), [main.revision, release.revision]);
+  assert.equal(calls.length, 0);
+  find('tag').click(); choose(release, true);
+  find('#inspectCompare').click();
+  assert.deepEqual(selected, [main, release]);
+  assert.equal(pairs.length, 0);
+  controller.open(source);
+  assert.equal(find('#inspectUse').hidden, false);
+});

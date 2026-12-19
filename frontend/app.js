@@ -14,7 +14,7 @@ const MUTATING_COMMANDS = new Set([
   'restore_selected_from_head', 'trash_local_items', 'stage_files', 'unstage_files', 'stage_all', 'commit_files', 'commit_staged', 'commit_path', 'recover_index_lock',
   'remove_git_path', 'delete_local_path', 'switch_branch', 'checkout_remote_tracking_branch', 'create_branch', 'create_branch_at_commit', 'checkout_commit', 'rename_branch', 'delete_branch',
   'stash_changes', 'stash_file', 'apply_stash', 'pop_stash', 'drop_stash', 'restore_stash_paths', 'abort_stash_conflict',
-  'restore_file', 'restore_remote_file', 'restore_folder', 'restore_exact_checkpoint', 'restore_exact_checkpoint_branch', 'clean_branch_from_upstream', 'reset_current_branch', 'add_submodule', 'init_submodule', 'switch_submodule_version', 'reset_submodule', 'reset_submodule_branch_to_upstream', 'change_submodule_url',
+  'restore_file', 'restore_remote_file', 'restore_folder', 'restore_exact_checkpoint', 'restore_exact_checkpoint_branch', 'clean_branch_from_upstream', 'reset_current_branch', 'add_submodule', 'init_submodule', 'repair_submodule_link', 'switch_submodule_version', 'reset_submodule', 'reset_submodule_branch_to_upstream', 'change_submodule_url',
   'commit_submodule', 'push_submodule', 'pull_submodule', 'force_push_submodule', 'fetch_submodule',
   'create_submodule_branch', 'merge_branch', 'apply_submodule_merge_revision', 'open_merge_tool', 'resolve_conflict', 'complete_merge', 'abort_merge',
   'sync_repository', 'publish_branch', 'combine_local_commits', 'fetch_remote', 'fetch_all_remotes', 'fetch_project', 'write_text_file', 'run_git_command', 'run_terminal_command',
@@ -85,7 +85,11 @@ const invoke = rawInvoke && ((command, args) => {
     return Promise.reject('A Git write is still running. Wait for it to finish before switching repositories.');
   }
   if (MUTATING_COMMANDS.has(command) && state.navigationStatusPending) {
-    return Promise.reject('Git status is being verified or its refresh failed. You can keep browsing; wait for verification or use Retry before changing the repository.');
+    const recovery = command === 'init_submodule' || command === 'repair_submodule_link';
+    if (!recovery || !navigationRefresh.allowsRecovery(args?.repositoryPath, args?.relativePath)) {
+      jsPerfLog(`invoke wrapper REFUSED ${command} blocked_before_git=navigation_status`, 0);
+      return Promise.reject('Git status is being verified or its refresh failed. Wait for verification or use Retry before changing the repository.');
+    }
   }
   if (MUTATING_COMMANDS.has(command) && !state.statusReady) {
     const message = 'Still loading status — please wait a moment.';
@@ -1362,10 +1366,10 @@ function defaultBrowserCompareRef() {
     || refsList[0]
     || null;
 }
-async function openGithubModuleCompareFromBrowser(anchorRef = null, inspectedPair = null) {
-  const repo = submoduleBrowserState.selectedRepository;
+async function openGithubModuleCompareFromBrowser(anchorRef = null, inspectedPair = null, model = submoduleBrowserState) {
+  const repo = model.selectedRepository;
   if (!repo) return status('Select a module repository first.', 'error');
-  const selected = submoduleBrowserSelectedCompareRefs();
+  const selected = inspectedPair || submoduleBrowserSelectedCompareRefs();
   const pair = inspectedPair || (selected.length >= 2
     ? selected.slice(0, 2)
     : [defaultBrowserCompareRef(), anchorRef || selected[0]].filter(Boolean));
@@ -1390,18 +1394,19 @@ async function openGithubModuleCompareFromBrowser(anchorRef = null, inspectedPai
     rightRef,
     leftRevision: '',
     rightRevision: '',
-    revisionOptions: submoduleRevisionOptionsFromVersions(submoduleBrowserState.allRefs || []),
+    revisionOptions: submoduleRevisionOptionsFromVersions(model.allRefs || []),
     rows: [],
     leftOnlyCommits: [],
     rightOnlyCommits: [],
   };
-  refs.submoduleBrowserDialog.close();
-  if (refs.submoduleDialog.open) refs.submoduleDialog.close();
+  if (model === submoduleBrowserState) {
+    refs.submoduleBrowserDialog.close();
+    if (refs.submoduleDialog.open) refs.submoduleDialog.close();
+  }
   render();
   await openSubmoduleCompareDirectory('');
 }
-async function exportGithubModuleRevisionFromBrowser(ref, button = null, revision = null) {
-  const repo = submoduleBrowserState.selectedRepository;
+async function exportGithubModuleRevisionFromBrowser(ref, button = null, revision = null, repo = submoduleBrowserState.selectedRepository) {
   if (!repo || !ref?.revision) return status('Select a module revision first.', 'error');
   if (!invoke) return status(`Preview: export ${repo.name} ${revisionDisplay(ref.revision)}`);
   status(`Choose where to export ${repo.name} ${revisionDisplay(ref.revision)}…`, 'busy');
@@ -3693,7 +3698,7 @@ function iconFor(entry) {
 // submodules, so it must fall back to the generic hint, not guess "detached"
 // or a branch name it never verified.
 function submoduleHeadHint(entry) {
-  if (entry.submodule_initialized === false) return 'Submodule · not initialized';
+  if (entry.submodule_initialized === false) return entry.status_known === false ? 'Submodule' : 'Submodule · no checkout';
   if (!entry.submodule_checked) return 'Submodule';
   return entry.submodule_current_branch ? `Submodule · ${entry.submodule_current_branch}` : 'Submodule · detached HEAD';
 }
@@ -3734,8 +3739,8 @@ function gitState(entry) {
   if (entry.status_known === false) addState('loading', 'Loading…', 'loading', 'Git status has not been checked yet.');
   else if (!entry.tracked) addState('?', untrackedItemLabel(entry) || 'Untracked', 'untracked', 'Not tracked by Git yet.');
   else if (entry.kind === 'submodule') {
-    const stateView = SubmoduleStateModel.presentation(entry.submodule_initialized === false ? 'not_initialized' : entry.submodule_state);
-    if (stateView.actionable) addState(entry.submodule_initialized === false ? 'not_initialized' : entry.submodule_state, stateView.row, stateView.tone, stateView.detail);
+    const stateView = SubmoduleStateModel.presentation(entry.submodule_state || 'not_initialized');
+    if (stateView.actionable) addState(entry.submodule_state || 'not_initialized', stateView.row, stateView.tone, stateView.detail);
     else if (entry.status) {
       const state = statusStates[entry.status] || { code: entry.status, label: entry.status, tone: 'changed' };
       addState(state.code, state.label, state.tone, entry.status === '•' ? 'Uncommitted changes in this submodule.' : state.detail);
@@ -3781,7 +3786,7 @@ function entryGitSummary(entry) {
   if (entry.status_known === false) return 'Loading Git status…';
   if (!entry.tracked) return `${untrackedItemLabel(entry)} — not tracked yet`;
   if (entry.kind === 'submodule') {
-    if (entry.submodule_initialized === false) return 'Not initialized';
+    if (entry.submodule_initialized === false) return SubmoduleStateModel.presentation(entry.submodule_state || 'not_initialized').short;
     const stateView = SubmoduleStateModel.presentation(entry.submodule_state);
     if (stateView?.actionable) return stateView.short;
   }
@@ -3961,7 +3966,10 @@ function attachFileListDelegation() {
     if (isDoubleClick && entry && ['folder', 'submodule'].includes(entry.kind)) {
       lastExplorerClick = { path: null, time: 0 };
       if (pendingEntryDetailsTimeout) { clearTimeout(pendingEntryDetailsTimeout); pendingEntryDetailsTimeout = null; }
-      openDirectory(entry.relative_path);
+      if (entry.kind === 'submodule' && entry.submodule_initialized === false && ['not_initialized', 'missing_checkout'].includes(entry.submodule_state)) {
+        selectEntry(entry.relative_path);
+        openSubmoduleMenu(entry, event.clientX, event.clientY);
+      } else openDirectory(entry.relative_path);
       return;
     }
     // Folders/submodules defer their entry_details fetch (see selectEntry) —
@@ -4140,7 +4148,7 @@ function syncNavigationRefreshNotice() {
     ? `Git status not verified (${anonymizeForLog(error.target.repositoryPath)}). Previous data remain visible. ${error.error}`
     : ownUpdate ? 'Repository update in progress. Existing data remain available; status will be verified after the operation finishes.'
     : `Checking local Git status · ${elapsed} s. Previously displayed status is not yet verified; Git changes are unavailable until this finishes.`;
-  notice.querySelector('span').textContent = error ? 'Status not verified' : ownUpdate ? 'Updating repository…' : 'Checking Git status…';
+  notice.querySelector('span').textContent = error ? `Status not verified${error.target.submodulePath ? ' · ' + error.target.submodulePath.split('/').pop() : ''}` : ownUpdate ? 'Updating repository…' : 'Checking Git status…';
   notice.querySelector('button').hidden = !error;
   const entry = refs.details?.displayedEntry;
   const pending = state.view === 'explorer' && refs.details?.displayedRepositoryPath === state.repository?.path &&
@@ -4330,7 +4338,50 @@ function closeSubmoduleMenu() {
   submoduleMenuRepositoryPath = '';
   document.querySelectorAll('[data-version-context]').forEach(menu => menu.remove());
 }
-async function refreshSubmoduleMenu(button = null) {
+async function inspectUnavailableSubmodule(entry, repositoryPath, stillCurrent, serverOnly = false) {
+  const relativePath = entry.relative_path;
+  const args = { repositoryPath, relativePath };
+  const generation = repoOpenGeneration;
+  const valid = () => state.repository?.path === repositoryPath && repoOpenGeneration === generation;
+  const current = () => valid() && stillCurrent() && !refs.submoduleMenu.hidden && submoduleMenuEntry?.relative_path === relativePath;
+  const { info, versions } = await invoke('inspect_submodule_recovery', args);
+  if (!current()) return;
+  const source = { repositoryPath, valid, readOnly: true, ready: () => true, loading: () => false };
+  if (!serverOnly && versions.length) {
+    const history = ({ revisions, offset = 0 }, details = false) => invoke('stored_module_history', { ...args, revisions, offset, details });
+    closeSubmoduleMenu();
+    moduleInspector.open({
+      ...source, repo: { name: entry.name, full_name: entry.name }, versions: () => versions,
+      location: GitDrillDownSubmoduleLocation.localPath(repositoryPath, relativePath),
+      caption: 'Local history · no checkout', readHistory: history, readDetails: async query => (await history(query, true)).commits,
+      download: (ref, button) => downloadSnapshots(entry.name, [{ kind: 'revision', repository_path: repositoryPath,
+        submodule_path: relativePath, revision: ref.revision, relative_path: '' }], button),
+      compare: pair => openSubmoduleCompareFromEntry(entry, { leftRef: pair[0].revision, rightRef: pair[1].revision,
+        versionsData: { versions, parent_revision: info.expected } }).catch(handleError),
+    });
+    return;
+  }
+  if (!info.remote) throw new Error(`${info.reason} No local history or supported server source is available.`);
+  const [owner, name] = info.remote;
+  const repo = { name, owner, full_name: `${owner}/${name}`, html_url: `https://github.vitesco.io/${owner}/${name}` };
+  if (!serverOnly) {
+    refs.currentSubmoduleVersion.textContent = 'No local history';
+    refs.submoduleVersions.innerHTML = `<div class="version-loading">${esc(info.reason)} <button type="button">Inspect ${esc(repo.full_name)} on server…</button></div>`;
+    refs.submoduleVersions.querySelector('button').onclick = () => refreshSubmoduleMenu(null, true);
+    return;
+  }
+  if (!current()) return;
+  refs.currentSubmoduleVersion.textContent = 'Reading server refs…';
+  const allRefs = await invoke('github_module_refs', { repositoryPath, owner, repositoryName: name, query: '', limit: null });
+  if (!current()) return;
+  closeSubmoduleMenu();
+  moduleInspector.open({
+    ...source, repo, versions: () => allRefs, caption: 'Server history · no checkout',
+    compare: pair => openGithubModuleCompareFromBrowser(null, pair, { selectedRepository: repo, allRefs }).catch(handleError),
+    download: (ref, button) => exportGithubModuleRevisionFromBrowser(ref, button, ref.revision, repo),
+  });
+}
+async function refreshSubmoduleMenu(button = null, serverOnly = false) {
   if (!submoduleMenuEntry || refs.submoduleMenu.hidden) return;
   const entry = submoduleMenuEntry;
   const entryPath = entry.relative_path;
@@ -4341,16 +4392,30 @@ async function refreshSubmoduleMenu(button = null) {
   refs.submoduleVersions.innerHTML = '<div class="version-loading"><i class="spinner"></i>Refreshing branches, tags and commits…</div>';
   if (!invoke) { renderSubmoduleVersions(); finishButton(); return; }
   try {
-    const data = await invoke('submodule_versions', { repositoryPath, relativePath: entryPath });
+    let data;
+    if (!serverOnly && (entry.submodule_initialized !== false || entry.status_known === false)) {
+      try { data = await invoke('submodule_versions', { repositoryPath, relativePath: entryPath }); }
+      catch (error) {
+        if (!stillCurrent() || !String(error).includes('not initialized')) throw error;
+      }
+    }
+    if (!data) {
+      refs.submoduleMenu.classList.add('inspect-only');
+      return await inspectUnavailableSubmodule(entry, repositoryPath, stillCurrent, serverOnly);
+    }
     if (!stillCurrent() || state.repository?.path !== repositoryPath || refs.submoduleMenu.hidden || submoduleMenuEntry?.relative_path !== entryPath) return;
+    refs.submoduleMenu.classList?.remove('inspect-only');
     submoduleMenuData = data;
     renderSubmoduleVersions();
     if (button) status(`${entry.name}: local versions refreshed. Use Fetch versions for new server refs.`);
   } catch (error) {
-    if (stillCurrent() && !refs.submoduleMenu.hidden && submoduleMenuEntry?.relative_path === entryPath) refs.submoduleVersions.innerHTML = `<div class="version-loading">${esc(String(error))}</div>`;
+    if (stillCurrent() && !refs.submoduleMenu.hidden && submoduleMenuEntry?.relative_path === entryPath) {
+      refs.currentSubmoduleVersion.textContent = 'Unavailable';
+      refs.submoduleVersions.innerHTML = `<div class="version-loading">${esc(String(error))}</div>`;
+    }
   } finally { finishButton(); }
 }
-async function openSubmoduleMenu(entry, x, y) {
+async function openSubmoduleMenu(entry, x, y, serverOnly = false) {
   submoduleMenuEntry = entry;
   submoduleMenuRepositoryPath = state.repository?.path || '';
   submoduleCrossSelected = null;
@@ -4358,6 +4423,7 @@ async function openSubmoduleMenu(entry, x, y) {
   submoduleCompareSelection = [];
   syncSubmoduleCompareSelection();
   openSubmoduleMenuGuard();
+  refs.submoduleMenu.classList.toggle('inspect-only', serverOnly || entry.submodule_initialized === false);
   refs.submoduleMenu.hidden = false;
   refs.submoduleMenu.querySelector('.version-history-picker').hidden = true;
   placeSubmoduleMenu({ ...submoduleMenuSize, left: x, top: y });
@@ -4376,7 +4442,7 @@ async function openSubmoduleMenu(entry, x, y) {
       { name: 'bd51e40', revision: 'bd51e40ca112', kind: 'commit', current: false, subject: 'Release configuration', author: 'Maria Ionescu', date: '2026-08-12' }
     ] }; renderSubmoduleVersions(); return;
   }
-  await refreshSubmoduleMenu();
+  await refreshSubmoduleMenu(null, serverOnly);
 }
 
 const installedVersionHistory = createInstalledVersionHistory($('#submoduleMenu .version-history-picker'), {
@@ -4696,6 +4762,15 @@ async function selectEntry(path, options = {}) {
       // Stage 2 uses the unchanged complete response. Stage 3 is the existing
       // separate history lookup, which must not show "No commit" while pending.
       const details = { ...result, last_commit_id: undefined };
+      if (details.submodule_recovery || (details.submodule_initialized && state.selectedEntry.submodule_initialized === false)) {
+        const row = [...refs.fileList.querySelectorAll('[data-entry]')].find(el => el.dataset.entry === path);
+        Object.assign(state.selectedEntry, { submodule_state: details.submodule_state, submodule_initialized: details.submodule_initialized,
+          submodule_current_branch: details.submodule_current_branch, submodule_checked: true, submodule_recovery: details.submodule_recovery });
+        if (row) {
+          row.querySelector('.git-state').outerHTML = gitState(state.selectedEntry);
+          row.querySelector('.entry-hint').textContent = entryKindHint(state.selectedEntry);
+        }
+      }
       renderEntryDetails(details);
       traceSelection('details_dom_ready');
       // "Last commit touching this path" is fetched separately — it can be a
@@ -4896,7 +4971,7 @@ function renderEntryLastCommitInner(entry) {
 function submoduleCheckoutBadgeHtml(entry) {
   if (entry.kind !== 'submodule') return '';
   if (entry.details_loading && !(entry.details_inspection && entry.inspection_checkout_available)) return `<span class="submodule-checkout-pill pending">${entry.details_error || entry.details_inspection ? 'Checkout unavailable' : 'Checking checkout…'}</span>`;
-  if (!entry.details_loading && entry.submodule_initialized === false) return '<span class="submodule-checkout-pill not-initialized">Not initialized</span>';
+  if (!entry.details_loading && entry.submodule_initialized === false) return '<span class="submodule-checkout-pill not-initialized">No checkout</span>';
   const branch = entry.submodule_current_branch || '';
   return branch
     ? `<span class="submodule-checkout-pill attached" title="${esc(`This submodule is currently checked out on branch ${branch}`)}">On branch · ${esc(branch)}</span>`
@@ -4914,6 +4989,10 @@ function contextActionSectionHtml(label, actionsHtml, extraClass = '') {
 function submoduleVersionSummaryHtml(entry) {
   if (entry.kind !== 'submodule') return '';
   const pending = entry.details_loading && !(entry.details_inspection && entry.inspection_checkout_available);
+  if (entry.submodule_recovery) {
+    const id = entry.submodule_recovery.expected;
+    return id ? `<section class="submodule-version-summary"><div class="submodule-version-summary-head"><span>Project commit</span><strong title="${esc(id)}">${esc(id.slice(0, 8))}</strong></div></section>` : '';
+  }
   const revision = pending ? (entry.details_error ? 'Unavailable' : entry.details_inspection ? 'Unavailable locally' : 'Checking…')
     : entry.submodule_commit_id ? `<a href="#" class="commit-server-link" data-commit-id="${esc(entry.submodule_commit_id)}" data-submodule-path="${esc(entry.relative_path)}" title="${esc(entry.submodule_commit_id)} · Open on the submodule's server">${esc(entry.submodule_commit_id.slice(0, 8))} ↗</a>`
     : entry.submodule_initialized === false ? 'Not initialized' : 'No commit';
@@ -4930,13 +5009,13 @@ function renderEntryDetails(entry) {
   const waiting = entry.details_error ? 'Unavailable' : 'Checking…';
   const deletedEntry = ['deleted', 'deleted-folder', 'deleted-submodule'].includes(entry.kind);
   const kindLabel = entry.kind === 'submodule' ? 'Git submodule' : entry.kind === 'deleted-submodule' ? 'Deleted Git submodule' : entry.kind === 'deleted-folder' ? 'Deleted tracked folder' : entry.kind === 'deleted' ? 'Deleted tracked file' : entry.kind.charAt(0).toUpperCase() + entry.kind.slice(1);
-  const submoduleState = entry.kind === 'submodule' ? pending ? { short: waiting, actionable: false } : SubmoduleStateModel.presentation(entry.submodule_initialized === false ? 'not_initialized' : entry.submodule_state) : null;
+  const submoduleState = entry.kind === 'submodule' ? pending ? { short: waiting, actionable: false } : SubmoduleStateModel.presentation(entry.submodule_state || 'not_initialized') : null;
   const submoduleBranchName = entry.kind === 'submodule' ? (entry.submodule_current_branch || '') : '';
   const detachedDirtySubmodule = entry.kind === 'submodule' && entry.submodule_initialized !== false && !submoduleBranchName && entry.submodule_is_dirty;
   const changeBanner = pending ? '' : submoduleState?.actionable
     ? detachedDirtySubmodule
       ? `<div class="submodule-guidance" title="${esc(`${submoduleState.detail} Local changes remain safe on disk.`)}"><i></i><div><strong>Local changes · Detached HEAD</strong><span>Commit/Push needs a local branch.</span></div><button data-detail-action="subnewbranch">Create branch here…</button></div>`
-      : `<div class="submodule-guidance" title="${esc(submoduleState.detail)}"><i></i><div><strong>${esc(submoduleState.short)}</strong><span>${esc(submoduleState.detail)}</span></div></div>`
+      : `<div class="submodule-guidance" title="${esc(submoduleState.detail)}"><i></i><div><strong>${esc(submoduleState.short)}</strong><span>${esc(entry.submodule_recovery?.reason || submoduleState.detail)}</span></div></div>`
     : deletedEntry
       ? '<div class="local-change-banner"><i></i><div><strong>Deleted</strong><span>Git still tracks this item, but it no longer exists on disk. Commit this deletion to record it, or restore it from HEAD if the removal was accidental.</span></div></div>'
     : entry.status || !entry.tracked
@@ -4972,7 +5051,10 @@ function renderEntryDetails(entry) {
   const submoduleWorkActions = entry.kind === 'submodule' ? `<button data-detail-action="subcommit" ${canCommitInsideSubmodule ? '' : 'disabled'} data-tooltip="${esc(submoduleCommitTooltip)}">Commit submodule</button><button data-detail-action="substash" ${canStashInsideSubmodule ? '' : 'disabled'} data-tooltip="${canStashInsideSubmodule ? 'Set aside uncommitted files inside this submodule only. The parent project is untouched.' : 'No uncommitted local files inside this submodule to stash.'}">Stash changes</button><button data-detail-action="substashes" data-tooltip="View and restore this submodule's own stashes. The parent project's stash list is separate.">View stashes</button>` : '';
   const submoduleSyncActions = entry.kind === 'submodule' ? `<button data-detail-action="subfetch">Fetch submodule</button><button data-detail-action="subpull" data-tooltip="Fast-forward pull — brings in new commits from the submodule's remote. Refuses if it would require a manual merge.">Pull submodule</button><button data-detail-action="subpush" ${canPushSubmodule ? '' : 'disabled'} data-tooltip="${esc(submodulePushTooltip)}">Push submodule</button><button data-detail-action="submerge" data-tooltip="Merge a branch into this submodule's current branch, with conflict resolution if needed">Merge branch…</button>` : '';
   const submoduleDangerActions = entry.kind === 'submodule' ? `<button data-detail-action="subreset" class="danger-action-soft" ${entry.status ? '' : 'disabled'} data-tooltip="${entry.status ? 'Discard local changes and restore the exact submodule commit recorded by the parent project. This leaves detached HEAD, like git submodule update.' : 'The submodule already uses the version recorded by the parent project'}">↺ Restore project version…</button><button data-detail-action="subforcepush" ${canPushSubmodule ? '' : 'disabled'} class="danger-action-soft" data-tooltip="${canPushSubmodule ? '⚠️ Overwrites the remote branch with your local history, discarding any commits there are not in yours. Only safe if nobody else uses that remote.' : esc(submodulePushTooltip)}">Force push submodule…</button><button data-detail-action="location">Replace repository URL</button>${deleteAction}` : '';
-  const detailActions = entry.kind === 'submodule'
+  const recovery = entry.submodule_recovery;
+  const detailActions = recovery
+    ? contextActionSectionHtml('Inspect / recover', `<button data-detail-action="versions">Inspect versions…</button>${recovery.remote && recovery.local_history ? '<button data-detail-action="subinspectserver">Inspect on server…</button>' : ''}${recovery.action === 'initialize' ? submoduleInitButton : recovery.action === 'repair' ? '<button data-detail-action="subrepair">Repair Git link…</button>' : ''}<button data-detail-action="subrefchanges">Reference changes</button>${entry.submodule_web_url ? '<button data-detail-action="subserver">Repository link ↗</button>' : ''}`)
+    : entry.kind === 'submodule'
     ? `${contextActionSectionHtml('Open / inspect', submoduleOpenActions, 'open-section')}${contextActionSectionHtml('History / version', submoduleHistoryActions)}${contextActionSectionHtml('Local work', submoduleWorkActions)}${contextActionSectionHtml('Remote sync', submoduleSyncActions)}${contextActionSectionHtml('Recovery / danger', submoduleDangerActions, 'danger-section')}`
     : `${contextActionSectionHtml('', `${editAction}${navigationActions}${folderActions}${fileRestoreAction}${commitAction}${deletedRestoreAction}${fileGitActions}${deleteAction}`)}`;
   refs.details.innerHTML = `<div class="entry-details ${entry.kind === 'submodule' ? 'submodule-details' : ''}"><div class="entry-heading"><div class="entry-preview ${esc(entry.kind)}">${entry.kind === 'submodule' ? '◇' : entry.kind === 'folder' ? '▰' : '▤'}</div>
@@ -4984,9 +5066,9 @@ function renderEntryDetails(entry) {
     <div class="detail-section"><h3>GENERAL</h3><div class="detail-grid"><span>Type</span><strong>${kindLabel}</strong><span>Git</span><strong>${esc(entryGitSummary(entry))}</strong>
     ${pending && ['folder', 'submodule'].includes(entry.kind) ? `<span>Items</span><strong>${waiting}</strong>` : entry.item_count != null ? `<span>Items</span><strong>${entry.item_count}</strong>` : `<span>Size</span><strong>${formatSize(entry.size)}</strong>`}<span>Modified</span><strong>${formatModified(entry.modified)}</strong></div></div>
     ${renderPersonalNoteSection(entry)}
-    ${entry.kind === 'submodule' ? `<div class="detail-section"><h3>SUBMODULE</h3><div class="detail-grid">${submoduleRepositoryRowsHtml(entry)}<span>Current checkout</span><strong>${checkoutPending ? entry.details_inspection ? 'Unavailable locally' : waiting : submoduleBranchName ? `On branch ${esc(submoduleBranchName)}` : !pending && entry.submodule_initialized === false ? 'Not initialized' : 'Detached HEAD'}</strong><span>Default branch</span><strong>${esc(configPending ? waiting : entry.submodule_branch || 'Default')}</strong><span>Status</span><strong>${esc(submoduleState.short)}</strong></div>
+    ${entry.kind === 'submodule' ? `<div class="detail-section"><h3>SUBMODULE</h3><div class="detail-grid">${submoduleRepositoryRowsHtml(entry)}<span>Current checkout</span><strong>${checkoutPending ? entry.details_inspection ? 'Unavailable locally' : waiting : submoduleBranchName ? `On branch ${esc(submoduleBranchName)}` : !pending && entry.submodule_initialized === false ? 'No checkout' : 'Detached HEAD'}</strong><span>Default branch</span><strong>${esc(configPending ? waiting : entry.submodule_branch || 'Default')}</strong><span>Status</span><strong>${esc(submoduleState.short)}</strong></div>
     ${entry.submodule_unpushed_commits?.length ? `<div class="submodule-push-banner"><i></i><span>${entry.submodule_unpushed_commits.length} commit${entry.submodule_unpushed_commits.length === 1 ? '' : 's'} not yet pushed to its own remote:</span></div><div class="submodule-unpushed-list">${entry.submodule_unpushed_commits.map(commit => `<div class="submodule-unpushed-commit"><strong>${commitSubjectHtml(commit.subject)}</strong><small>${esc(commit.id.slice(0, 8))} · ${esc(commit.author)} · ${esc(commit.date)}</small></div>`).join('')}</div>` : entry.submodule_push_status ? `<div class="submodule-push-banner"><i></i><span>${esc(entry.submodule_push_status)}</span></div>` : ''}</div>` : ''}
-    ${entry.kind === 'submodule' ? `<div class="detail-section"><h3>SUBMODULE COMMIT (actual change)</h3><div class="detail-grid"><span>Commit</span><strong>${checkoutPending ? entry.details_inspection ? 'Unavailable locally' : waiting : entry.submodule_commit_id ? `<a href="#" class="commit-server-link" data-commit-id="${esc(entry.submodule_commit_id)}" data-submodule-path="${esc(entry.relative_path)}" title="Open this commit on the submodule's own server">${esc(entry.submodule_commit_id.slice(0, 8))} ↗</a>` : 'No commit'}</strong>${entry.submodule_commit_tags?.length ? `<span>Tags</span><strong class="spec-list">${tagListHtml(entry.submodule_commit_tags)}</strong>` : ''}<span>Message</span><strong>${commitSubjectHtml(entry.submodule_commit_subject || '—')}</strong>${specDetailRows(entry.submodule_commit_subject, ...(entry.submodule_commit_tags || []))}<span>Author</span><strong>${esc(entry.submodule_commit_author || '—')}</strong><span>Date</span><strong>${esc(entry.submodule_commit_date || '—')}</strong></div></div>` : ''}
+    ${entry.kind === 'submodule' && !recovery ? `<div class="detail-section"><h3>SUBMODULE COMMIT (actual change)</h3><div class="detail-grid"><span>Commit</span><strong>${checkoutPending ? entry.details_inspection ? 'Unavailable locally' : waiting : entry.submodule_commit_id ? `<a href="#" class="commit-server-link" data-commit-id="${esc(entry.submodule_commit_id)}" data-submodule-path="${esc(entry.relative_path)}" title="Open this commit on the submodule's own server">${esc(entry.submodule_commit_id.slice(0, 8))} ↗</a>` : 'No commit'}</strong>${entry.submodule_commit_tags?.length ? `<span>Tags</span><strong class="spec-list">${tagListHtml(entry.submodule_commit_tags)}</strong>` : ''}<span>Message</span><strong>${commitSubjectHtml(entry.submodule_commit_subject || '—')}</strong>${specDetailRows(entry.submodule_commit_subject, ...(entry.submodule_commit_tags || []))}<span>Author</span><strong>${esc(entry.submodule_commit_author || '—')}</strong><span>Date</span><strong>${esc(entry.submodule_commit_date || '—')}</strong></div></div>` : ''}
     <div class="detail-section" id="entryLastCommitSection">${renderEntryLastCommitInner(entry)}</div></div>`;
   if (entry.kind === 'submodule') GitDrillDownSubmoduleLocation.render(refs.details.querySelector('[data-submodule-location]'), GitDrillDownSubmoduleLocation.localPath(state.repository?.path, entry.relative_path), 'Local path', copyText);
   refs.details.querySelectorAll('[data-detail-action]').forEach(button => {
@@ -5303,33 +5385,38 @@ async function confirmFolderRestore() {
   }
 }
 
-async function initializeSubmodule(entry, button = null) {
+async function initializeSubmodule(entry, button = null, repair = false) {
   if (!state.repository || entry?.kind !== 'submodule') return;
   const repositoryPath = state.repository.path;
-  const finishButton = button ? beginButtonOperation(button, 'Initializing…') : () => {};
-  try {
-    status(`Initializing submodule ${entry.relative_path}…`, 'busy');
-    await invoke('init_submodule', { repositoryPath, relativePath: entry.relative_path });
-    if (state.repository?.path !== repositoryPath) return;
-    directoryCache.clear();
-    await refreshStatusAndFolder(state.repository.path, state.currentPath);
-    if (state.selectedEntry?.relative_path === entry.relative_path || !state.selectedEntry) await selectEntry(entry.relative_path);
-    const message = `Submodule ${entry.name} initialized.`;
-    status(message); showOperationToast(message, 'success');
-  } catch (error) {
-    // Even a failed clone/update can leave new files or an incomplete index.
-    // Refresh once, without another mutation or a speculative cleanup.
-    if (state.repository?.path === repositoryPath) {
-      directoryCache.clear();
-      try { await refreshStatusAndFolder(repositoryPath, state.currentPath); }
-      catch (_) { jsPerfLog('init_submodule: refresh after failure failed', 0); }
-      if (state.repository?.path !== repositoryPath) return;
-      status(String(error), 'error');
-      showOperationToast('Submodule initialization/update is incomplete. Review its current state before committing.', 'error');
-    }
-  } finally {
-    finishButton();
+  const relativePath = entry.relative_path;
+  if (repair) {
+    if (entry.submodule_recovery?.action !== 'repair') return;
+    if (!await customConfirm(`Reconnect ${relativePath} to its stored Git data?\n\nOnly the missing .git link will be created. Files, staged changes and the stored commit will stay in place.`,
+      { title: 'Repair Git link', okLabel: 'Reconnect' }) || state.repository?.path !== repositoryPath) return;
   }
+  const finishButton = button ? beginButtonOperation(button, repair ? 'Reconnecting…' : 'Initializing…') : () => {};
+  const success = repair ? `Git link restored for ${entry.name}.` : `Submodule ${entry.name} initialized.`;
+  try {
+    status(repair ? `Reconnecting ${relativePath}…` : `Initializing submodule ${relativePath}…`, 'busy');
+    let failure = '';
+    try {
+      if (repair) await invoke('repair_submodule_link', { repositoryPath, relativePath, expected: entry.submodule_recovery.expected });
+      else await invoke('init_submodule', { repositoryPath, relativePath: entry.relative_path });
+    } catch (error) { failure = String(error); }
+    if (state.repository?.path !== repositoryPath) return;
+    if (!failure || /incomplete|new Git link/i.test(failure)) {
+      directoryCache.clear();
+      try {
+        await refreshStatusAndFolder(repositoryPath, state.currentPath);
+        if (state.repository?.path === repositoryPath && state.selectedEntry?.relative_path === relativePath) await selectEntry(relativePath);
+      } catch (_) {
+        failure ||= `${success} Status could not be refreshed. Use Refresh.`;
+      }
+    }
+    if (state.repository?.path !== repositoryPath) return;
+    status(failure || success, failure ? 'error' : undefined);
+    showOperationToast(failure || success, failure ? 'error' : 'success');
+  } finally { finishButton(); }
 }
 
 async function openSubmoduleAsFullRepository(entry, button = null, options = {}) {
@@ -5405,6 +5492,8 @@ async function handleDetailAction(action, entry, button) {
   if (action === 'subserver') return openEntryOnServer(entry, true);
   if (action === 'subopenfull') return openSubmoduleAsFullRepository(entry, button);
   if (action === 'subinit') return initializeSubmodule(entry, button);
+  if (action === 'subrepair') return initializeSubmodule(entry, button, true);
+  if (action === 'subinspectserver') return openSubmoduleMenu(entry, innerWidth - 480, 110, true);
   if (action === 'location') return replaceSubmoduleLocation(entry);
   if (action === 'delete') return deleteEntry(entry, button);
   if (action === 'utrud') return runUtrud(entry);
@@ -10935,7 +11024,7 @@ document.addEventListener('click', event => {
   // just Cancel) would hide the versions menu underneath before the push
   // dialog itself even closes.
   const childActionOpen = refs.newBranchDialog.open || $('#newTagDialog').open || $('#submodulePublishDialog').open;
-  if (!childActionOpen && !refs.submoduleMenu.hidden && !refs.submoduleMenu.contains(event.target) && !event.target.closest('[data-version-context]') && !event.target.closest('[data-entry]') && !event.target.closest('[data-detail-action="versions"]')) closeSubmoduleMenu();
+  if (!childActionOpen && !refs.submoduleMenu.hidden && !refs.submoduleMenu.contains(event.target) && !event.target.closest('[data-version-context]') && !event.target.closest('[data-entry]') && !event.target.closest('[data-detail-action="versions"],[data-detail-action="subinspectserver"]')) closeSubmoduleMenu();
 });
 refs.commitScope.addEventListener('click', openScopeCommit);
 refs.showPathHistory.addEventListener('click', showSelectedHistory);
@@ -11198,6 +11287,20 @@ async function findBranchStartCommit() {
   status(`Shared base found: ${sha.slice(0, 8)} against ${baseRef}. Not necessarily the original branch start. Commands are shown in Terminal.`);
 }
 
+function openSubmoduleHealth() {
+  const repositoryPath = state.repository?.path, generation = repoOpenGeneration;
+  if (!repositoryPath || !invoke) return status('Open a local repository first.', 'error');
+  const current = () => generation === repoOpenGeneration && state.repository?.path === repositoryPath;
+  return window.SubmoduleHealth.open({
+    dialog: $('#submoduleHealth'), repositoryPath, invoke, current,
+    refresh: async () => {
+      if (!current()) return;
+      directoryCache.clear();
+      await refreshStatusAndFolder(repositoryPath, state.currentPath);
+    },
+  });
+}
+
 async function initAndUpdateSubmodulesFromActions() {
   if (!state.repository) return status('Open a repository first.', 'error');
   status('Initializing and updating submodules recursively… Large projects can take many minutes (up to 60 minutes).', 'busy');
@@ -11220,7 +11323,8 @@ function buildCommands() {
     { id: 'fetch', name: 'Fetch Remote', description: 'Download new commits/refs from the server without changing your branch', keys: 'Ctrl+Shift+F', tags: ['explorer', 'graph'], fn: () => $('#fetchCurrent').click() },
     { id: 'fetchall', name: 'Fetch All Remotes', description: 'Download new commits/refs from every configured remote, not just the first one', keywords: 'multiple upstream mirror', tags: ['explorer', 'graph'], fn: () => fetchAllRemotes() },
     { id: 'fetch-project', name: 'Fetch Project + Submodules', description: 'Safe update: fetch parent remotes and initialized submodule origins without pull, checkout or branch changes', keywords: 'submodule update all refresh server safe', tags: ['explorer', 'graph'], fn: () => fetchProjectAndSubmodules() },
-    { id: 'init-update-submodules', name: 'Submodule update --init --recursive', description: 'Run git submodule update --init --recursive, then refresh the project. Use when submodule folders are empty or Git metadata is missing.', keywords: 'submodule init initialize recursive update empty missing metadata', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: initAndUpdateSubmodulesFromActions },
+    { id: 'check-submodules', name: 'Check & repair submodules…', description: 'Scan the project and review missing checkouts or Git links before repairing selected modules.', keywords: 'submodule init initialize missing empty metadata repair reconnect health check', tags: ['explorer', 'graph', 'relevant'], fn: () => openSubmoduleHealth() },
+    { id: 'init-update-submodules', name: 'Submodule update --init --recursive', description: 'Update submodules recursively to their recorded commits. This can switch existing checkouts.', keywords: 'submodule init initialize recursive update empty missing metadata', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: initAndUpdateSubmodulesFromActions },
     { id: 'branch-start', name: 'Find Shared Base Commit', description: 'Find the current merge-base against main and mark it on Branch Map. This can advance after merges; it is not necessarily the original branch start.', keys: '', keywords: 'merge-base parent start base fork origin/main', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: findBranchStartCommit },
     { id: 'stash', name: 'Stash Changes in Current Repository', description: 'Set aside changes only in the project or submodule currently being browsed', keys: 'Ctrl+Shift+S', tags: ['explorer'], fn: stashWork },
     { id: 'pop', name: 'View Stashes in Current Repository', description: 'View or restore saved changes for this project or submodule', keys: '', tags: ['explorer'], fn: popStash },
@@ -11234,9 +11338,10 @@ function buildCommands() {
   ];
   if (entry?.kind === 'submodule') {
     if (entry.submodule_initialized === false) {
-      list.push({ id: 'sub-init', name: `Initialize Submodule (${entry.name})`, description: 'Clone/check out this submodule at the commit recorded by the parent project', tags: ['submodule', 'relevant'], keywords: 'empty missing init update checkout', fn: () => initializeSubmodule(entry) });
-    }
-    list.push(
+      list.push({ id: 'sub-inspect', name: `Inspect Versions (${entry.name})`, description: 'Read branches, tags and history without checkout', tags: ['submodule'], fn: () => openSubmoduleMenu(entry, innerWidth - 480, 110) });
+      if (entry.submodule_recovery?.action === 'repair') list.push({ id: 'sub-repair', name: `Repair Git Link (${entry.name})`, description: 'Reconnect existing files without checkout', tags: ['submodule'], fn: () => initializeSubmodule(entry, null, true) });
+      if (entry.submodule_recovery?.action === 'initialize') list.push({ id: 'sub-init', name: `Initialize Submodule (${entry.name})`, description: 'Clone/check out this submodule at the commit recorded by the parent project', tags: ['submodule', 'relevant'], keywords: 'empty missing init update checkout', fn: () => initializeSubmodule(entry) });
+    } else list.push(
       { id: 'sub-pull', name: `Pull Submodule (${entry.name})`, description: 'Fast-forward this submodule from its own remote', tags: ['submodule', 'relevant'], keywords: 'submodule update', fn: () => pullSubmodule(entry) },
       { id: 'sub-push', name: `Push Submodule (${entry.name})`, description: 'Send this submodule\'s local commits to its own remote', tags: ['submodule', 'relevant'], fn: () => pushSubmodule(entry) },
       { id: 'sub-merge', name: `Merge Branch into Submodule (${entry.name})`, description: 'Bring another branch into this submodule\'s current branch', tags: ['submodule', 'relevant'], keywords: 'merge combine', fn: () => openMergeBranchDialog(mergeTargetForSubmodule(entry)) },

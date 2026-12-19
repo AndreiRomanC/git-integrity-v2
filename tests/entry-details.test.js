@@ -289,3 +289,21 @@ test('submodule properties reuse one selected lookup and strict open without enu
   assert.match(details, /submodule_browser_base_in\(repo, sub_repo\.as_ref\(\)\.ok\(\), url\.as_deref\(\)\)/);
   assert.doesNotMatch(browser, /git\(|fetch\(|statuses\(|cached_|OnceLock/);
 });
+
+test('recovery details offer only the verified action and identify the parent commit without claiming checkout', () => {
+  for (const [state,action] of [['metadata_missing','repair'],['invalid_git_link','inspect'],['not_initialized','initialize'],['missing_checkout','inspect']]) {
+    const h = renderHarness();
+    h.sandbox.SubmoduleStateModel = require('../frontend/submodule-state');
+    h.sandbox.renderEntryDetails({ name: 'module', relative_path: 'modules/module', kind: 'submodule', tracked: true, status: '',
+      submodule_initialized: false, submodule_state: state,
+      submodule_recovery: { state, action, reason: 'Reason for this module', expected: 'abcdef00'.repeat(5), local_history: true, remote: ['eng','module'] } });
+    const actions = h.buttons().map(b => b.dataset.detailAction);
+    assert.ok(actions.includes('versions') && actions.includes('subinspectserver'));
+    assert.equal(actions.includes('subrepair'), action === 'repair');
+    assert.equal(actions.includes('subinit'), action === 'initialize');
+    assert.ok(!actions.some(a => ['delete','subreset','subforcepush','subcommit','subpull','subfetch','subnewbranch'].includes(a)));
+    assert.match(h.details.html, /Reason for this module/);
+    assert.match(h.details.html, /Project commit/);
+    assert.doesNotMatch(h.details.html, /Checked-out commit|Detached HEAD|SUBMODULE COMMIT/);
+  }
+});

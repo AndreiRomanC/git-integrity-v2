@@ -183,3 +183,44 @@ test('central mutation barrier covers pending or failed navigation verification'
   assert.match(fn('syncNavigationRefreshNotice'), /state\.navigationStatusPending = jobs\.length > 0/);
   assert.doesNotMatch(fs.readFileSync(require('node:path').join(__dirname, '../frontend/navigation-refresh.js'), 'utf8'), /setInterval|setTimeout|fetch_all|fetch_submodule/);
 });
+
+test('failed errm_fctdg_test only permits recovery in an unrelated child of the same project', async () => {
+  const h = controller();
+  const child = 'work/agf/errm_fctdg_test';
+  const sibling = 'work/agf/errm_cuadp';
+  const p = h.c.ensure({ ...target, repositoryPath: '/repo/' + child, submodulePath: child });
+  await tick();
+  assert.equal(h.c.allowsRecovery('/repo', sibling), false);
+  h.calls[0].reject(new Error('missing checkout'));
+  await assert.rejects(p, /missing checkout/);
+  assert.equal(h.c.allowsRecovery('/repo', sibling), true);
+  assert.equal(h.c.allowsRecovery('/other', sibling), false);
+  for (const unsafe of ['', 'work/agf', child, child + '/child', child.toUpperCase().replaceAll('/', '\\'), '../other']) {
+    assert.equal(h.c.allowsRecovery('/repo', unsafe), false);
+  }
+  const end = h.c.beginUpdate('/repo');
+  assert.equal(h.c.allowsRecovery('/repo', sibling), false);
+  end();
+  const root = h.c.ensure(target); await tick();
+  assert.equal(h.c.allowsRecovery('/repo', sibling), false);
+  h.calls[1].reject(new Error('parent failed')); await assert.rejects(root);
+  assert.equal(h.c.allowsRecovery('/repo', sibling), false);
+});
+
+test('the actual command guard exempts only targeted init and repair, never reset, stage, fetch or a global update', async () => {
+  const h = controller(), child = 'work/agf/errm_fctdg_test';
+  const p = h.c.ensure({ ...target, repositoryPath: '/repo/' + child, submodulePath: child });
+  await tick(); h.calls[0].reject(new Error('missing checkout')); await assert.rejects(p);
+  const scope = vm.createContext({ navigationRefresh: h.c, state: { navigationStatusPending: true }, jsPerfLog() {} });
+  const commands = app.slice(app.indexOf('const MUTATING_COMMANDS'), app.indexOf(']);', app.indexOf('const MUTATING_COMMANDS')) + 3);
+  const guard = app.slice(app.indexOf('  if (MUTATING_COMMANDS.has(command) && state.navigationStatusPending)'), app.indexOf('  if (MUTATING_COMMANDS.has(command) && !state.statusReady)'));
+  vm.runInContext(commands + '\nasync function attempt(command, args) {' + guard + 'return true;}', scope);
+  const other = { repositoryPath: '/repo', relativePath: 'work/agf/errm_cuadp' };
+  for (const command of ['init_submodule', 'repair_submodule_link']) {
+    assert.equal(await scope.attempt(command, other), true);
+    await assert.rejects(scope.attempt(command, { ...other, relativePath: child }), /Retry/);
+  }
+  for (const command of ['reset_submodule', 'stage_files', 'fetch_submodule', 'run_terminal_command']) {
+    await assert.rejects(scope.attempt(command, other), /Retry/);
+  }
+});

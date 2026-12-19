@@ -171,3 +171,47 @@ test('local version refresh captures repository scope and rejects a late result'
   assert.equal(h.calls[0].args.repositoryPath, 'parent');
   assert.equal(h.context.submoduleMenuData, null);
 });
+
+function recoveryHarness() {
+  const h = harness(), sources = [], server = {};
+  Object.assign(h.context, { repoOpenGeneration: 1, submoduleCompareSelection: [], submoduleMenuRepositoryPath: 'parent',
+    moduleInspector: { open: source => sources.push(source) }, GitDrillDownSubmoduleLocation: require('../frontend/submodule-location'),
+    document: { querySelectorAll: () => [] } });
+  h.context.refs.submoduleMenu.classList = { add() {}, remove() {} };
+  h.context.refs.submoduleVersions.querySelector = () => server;
+  h.entry.submodule_initialized = false;
+  return { ...h, sources, server };
+}
+test('missing checkout opens stored versions without network and ignores a late result from another project', async () => {
+  for (const moved of [false, true]) {
+    const h = recoveryHarness();
+    const pending = h.context.refreshSubmoduleMenu();
+    assert.equal(h.calls[0].command, 'inspect_submodule_recovery');
+    if (moved) h.state.repository = { path: 'other' };
+    h.calls[0].resolve({ info: { remote: ['eng','module'] }, versions: [{ name: 'main', kind: 'branch', revision: 'a'.repeat(40) }] });
+    await pending;
+    assert.equal(h.sources.length, moved ? 0 : 1);
+    assert.equal(h.calls.length, 1);
+    if (!moved) {
+      assert.equal(h.sources[0].readOnly, true);
+      const read = h.sources[0].readHistory({ revisions: ['a'.repeat(40)] });
+      assert.equal(h.calls[1].command, 'stored_module_history');
+      assert.equal(h.calls[1].args.relativePath, h.entry.relative_path);
+      h.calls[1].resolve({ commits: [] }); await read;
+    }
+  }
+});
+test('server history is opt-in and does not run fetch or initialize', async () => {
+  const h = recoveryHarness();
+  const response = { info: { remote: ['eng','module'], reason: 'Missing checkout' }, versions: [] };
+  const pending = h.context.refreshSubmoduleMenu();
+  h.calls[0].resolve(response); await pending;
+  assert.equal(h.calls.length, 1);
+  const remote = h.server.onclick();
+  h.calls[1].resolve(response); await turn();
+  assert.equal(h.calls[2].command, 'github_module_refs');
+  h.calls[2].resolve([{ name: 'main' }]); await remote;
+  assert.equal(h.sources[0].repo.full_name, 'eng/module');
+  assert.equal(h.sources[0].readOnly, true);
+  assert.equal(h.calls.length, 3);
+});

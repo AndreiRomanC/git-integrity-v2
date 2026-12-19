@@ -260,7 +260,7 @@ test('a submodule row shows its attached branch or detached state, only when act
   // registered-but-not-initialized submodule is the one exception because
   // that answer comes from a cheap `.git` existence check, not opening the
   // submodule repository.
-  assert.match(app, /function submoduleHeadHint\(entry\) \{\s*if \(entry\.submodule_initialized === false\) return 'Submodule · not initialized';\s*if \(!entry\.submodule_checked\) return 'Submodule';/);
+  assert.match(app, /function submoduleHeadHint\(entry\) \{\s*if \(entry\.submodule_initialized === false\) return entry.status_known === false \? 'Submodule' : 'Submodule · no checkout';\s*if \(!entry\.submodule_checked\) return 'Submodule';/);
   assert.match(app, /entry\.submodule_current_branch \? `Submodule · \$\{entry\.submodule_current_branch\}` : 'Submodule · detached HEAD'/);
   assert.match(app, /if \(entry\.kind === 'submodule'\) return submoduleHeadHint\(entry\);/);
   assert.match(app, /entry-hint">\$\{esc\(entryKindHint\(entry\)\)\}/);

@@ -91,6 +91,18 @@ pub async fn github_module_tip_details(repository_path: String, owner: String, r
     }).await
 }
 
+#[tauri::command]
+pub async fn stored_module_history(repository_path: String, relative_path: String, revisions: Vec<String>, offset: usize, details: bool) -> Result<HistoryPage, String> {
+    off_main_thread(move || {
+        let path = super::submodule_recovery::read_path(&repository_path, &relative_path)?;
+        let repo = Repository::open(&path).or_else(|_| Repository::open_bare(&path)).map_err(|e| e.to_string())?;
+        let tips = revisions.iter().map(|s| exact_commit_oid(s).ok_or("Select a full commit ID.")).collect::<Result<Vec<_>, _>>()?;
+        if !details { return history_page(&repo, &tips, offset); }
+        let commits = tips.iter().filter_map(|&oid| repo.find_commit(oid).ok().map(|c| history_commit(&c))).collect();
+        Ok(HistoryPage { commits, has_more: false })
+    }).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

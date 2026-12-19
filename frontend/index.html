@@ -11,10 +11,10 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261219-compare">
-  <link rel="stylesheet" href="settings.css?v=20261219-compare">
-  <link rel="stylesheet" href="polarion.css?v=20261219-compare">
-  <link rel="stylesheet" href="text-selection.css?v=20261219-compare">
+  <link rel="stylesheet" href="styles.css?v=20261219-check">
+  <link rel="stylesheet" href="settings.css?v=20261219-check">
+  <link rel="stylesheet" href="polarion.css?v=20261219-check">
+  <link rel="stylesheet" href="text-selection.css?v=20261219-check">
 </head>
 <body>
   <div id="startupIntro" class="startup-intro" hidden>
@@ -25,7 +25,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261219-compare"></script>
+  <script src="startup-intro.js?v=20261219-check"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -790,6 +790,19 @@
     </form>
   </dialog>
   <dialog id="branchResetDialog" class="branch-reset-dialog" aria-labelledby="branchResetTitle"></dialog>
+  <dialog id="submoduleHealth" class="merge-preview-dialog" aria-labelledby="healthTitle">
+    <header><div><h2 id="healthTitle">Check &amp; repair submodules</h2><p data-health-project data-copy-text></p></div></header>
+    <div class="health-bar"><span data-health-summary role="status"></span><label><input type="checkbox" data-health-healthy> Show healthy</label></div>
+    <div data-health-list data-copy-text tabindex="0" aria-label="Direct submodules in the project index"></div>
+    <footer>
+      <div><span data-health-status data-copy-text role="status"></span><small>Direct submodules only · Local changes and different commits are protected.</small></div>
+      <button type="button" data-health-rescan>Scan again</button>
+      <button type="button" data-health-select>Select safe</button>
+      <button type="button" data-health-back>Back</button>
+      <button type="button" data-health-close>Close</button>
+      <button type="button" data-health-submit>Repair selected</button>
+    </footer>
+  </dialog>
   <dialog id="mergePreviewDialog" class="merge-preview-dialog" aria-labelledby="mergePreviewTitle">
     <header><div><h2 id="mergePreviewTitle">Merge preview</h2><p data-preview-direction></p></div><span data-preview-snapshots></span><button type="button" data-preview-close aria-label="Close merge preview">×</button></header>
     <div class="merge-preview-toolbar"><span data-preview-summary role="status" aria-live="polite"></span><div><input data-preview-search type="search" aria-label="Find paths in merge preview" placeholder="Find a path…"><select data-preview-filter aria-label="Filter merge report"><option value="all">All items</option><option value="changes">Changes to current</option><option value="conflicts">Conflicts</option><option value="submodules">Submodules</option><option value="review">Needs review</option></select><button type="button" data-preview-refresh title="Recalculate using the latest local branch references. No fetch.">Recalculate</button></div></div>
@@ -1054,37 +1067,38 @@
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261219-compare"></script>
-  <script src="settings.js?v=20261219-compare"></script>
-  <script src="polarion.js?v=20261219-compare"></script>
-  <script src="console-context.js?v=20261219-compare"></script>
-  <script src="graph-model.js?v=20261219-compare"></script>
-  <script src="submodule-state.js?v=20261219-compare"></script>
-  <script src="submodule-versions.js?v=20261219-compare"></script>
-  <script src="inspect-network.js?v=20261219-compare"></script>
-  <script src="submodule-location.js?v=20261219-compare"></script>
-  <script src="module-inspect.js?v=20261219-compare"></script>
-  <script src="local-diff.js?v=20261219-compare"></script>
-  <script src="item-selection.js?v=20261219-compare"></script>
-  <script src="working-tree-selection.js?v=20261219-compare"></script>
-  <script src="local-cleanup.js?v=20261219-compare"></script>
-  <script src="local-drive.js?v=20261219-compare"></script>
-  <script src="pr-status.js?v=20261219-compare"></script>
-  <script src="refresh-coordinator.js?v=20261219-compare"></script>
-  <script src="comparison-folder-filter.js?v=20261219-compare"></script>
-  <script src="comparison-diagnostics.js?v=20261219-compare"></script>
-  <script src="comparison-authors.js?v=20261219-compare"></script>
-  <script src="comparison-csv.js?v=20261219-compare"></script>
-  <script src="git-activity.js?v=20261219-compare"></script>
-  <script src="comparison-session.js?v=20261219-compare"></script>
-  <script src="comparison-navigation.js?v=20261219-compare"></script>
-  <script src="panel-resize.js?v=20261219-compare"></script>
-  <script src="submodule-compare-details.js?v=20261219-compare"></script>
-  <script src="branch-reset.js?v=20261219-compare"></script>
-  <script src="merge-preview.js?v=20261219-compare"></script>
-  <script src="navigation-refresh.js?v=20261219-compare"></script>
-  <script src="ipc-diagnostics.js?v=20261219-compare"></script>
-  <script src="stashes.js?v=20261219-compare"></script>
-  <script src="app.js?v=20261219-compare"></script>
+  <script src="polarion-connection.js?v=20261219-check"></script>
+  <script src="settings.js?v=20261219-check"></script>
+  <script src="polarion.js?v=20261219-check"></script>
+  <script src="console-context.js?v=20261219-check"></script>
+  <script src="graph-model.js?v=20261219-check"></script>
+  <script src="submodule-health.js?v=20261219-check"></script>
+  <script src="submodule-state.js?v=20261219-check"></script>
+  <script src="submodule-versions.js?v=20261219-check"></script>
+  <script src="inspect-network.js?v=20261219-check"></script>
+  <script src="submodule-location.js?v=20261219-check"></script>
+  <script src="module-inspect.js?v=20261219-check"></script>
+  <script src="local-diff.js?v=20261219-check"></script>
+  <script src="item-selection.js?v=20261219-check"></script>
+  <script src="working-tree-selection.js?v=20261219-check"></script>
+  <script src="local-cleanup.js?v=20261219-check"></script>
+  <script src="local-drive.js?v=20261219-check"></script>
+  <script src="pr-status.js?v=20261219-check"></script>
+  <script src="refresh-coordinator.js?v=20261219-check"></script>
+  <script src="comparison-folder-filter.js?v=20261219-check"></script>
+  <script src="comparison-diagnostics.js?v=20261219-check"></script>
+  <script src="comparison-authors.js?v=20261219-check"></script>
+  <script src="comparison-csv.js?v=20261219-check"></script>
+  <script src="git-activity.js?v=20261219-check"></script>
+  <script src="comparison-session.js?v=20261219-check"></script>
+  <script src="comparison-navigation.js?v=20261219-check"></script>
+  <script src="panel-resize.js?v=20261219-check"></script>
+  <script src="submodule-compare-details.js?v=20261219-check"></script>
+  <script src="branch-reset.js?v=20261219-check"></script>
+  <script src="merge-preview.js?v=20261219-check"></script>
+  <script src="navigation-refresh.js?v=20261219-check"></script>
+  <script src="ipc-diagnostics.js?v=20261219-check"></script>
+  <script src="stashes.js?v=20261219-check"></script>
+  <script src="app.js?v=20261219-check"></script>
 </body>
 </html>

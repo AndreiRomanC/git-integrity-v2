@@ -2107,3 +2107,29 @@ dialog .floating-action-menu button { height: auto; margin: 0; border-radius: 0;
 @media (max-width: 720px) { .stash-summary { flex-wrap: wrap; }.stash-expand { flex-basis: 100%; }.stash-file-item { flex-wrap: wrap; padding: 6px 0; }.stash-file-item code { min-width: 60%; }.stash-content { padding-left: 0; } }
 
 .stashes-dialog .stash-feedback { margin: 12px 18px 0; padding: 9px 11px; border-left: 2px solid #d78089; background: #2a1c24; color: #efb4ba; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+#submoduleMenu.inspect-only :is(#fetchSubmoduleVersions, #submoduleMenuNewBranch, .version-help, .version-filters, .version-search, [data-version-map]) { display: none; }
+
+#submoduleMenu.inspect-only .version-loading { flex-direction: column; padding: 16px; height: auto; min-height: 100px; text-align: center; overflow-wrap: anywhere; }
+#submoduleMenu.inspect-only .version-loading button { width: auto; padding: 6px 12px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; }
+
+/* Console → App actions. Share the preview shell, with a denser review list. */
+#submoduleHealth { width: min(940px, 94vw); height: min(620px, 82vh); }
+#submoduleHealth [hidden] { display: none; }
+#submoduleHealth .health-bar, #submoduleHealth footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; font-size: 12px; }
+#submoduleHealth .health-bar { border-bottom: 1px solid var(--border); color: var(--muted); justify-content: space-between; }
+#submoduleHealth .health-bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#submoduleHealth input[type="checkbox"] { width: 15px; height: 15px; min-height: 0; margin: 0; padding: 0; cursor: pointer; accent-color: var(--blue); }
+#submoduleHealth [data-health-list] { overflow: auto; flex: 1; min-height: 0; padding: 12px 18px; font-size: 13px; overflow-wrap: anywhere; }
+#submoduleHealth .health-row { display: grid; align-items: center; grid-template-columns: 16px minmax(0, 1fr) auto 9ch; gap: 10px; padding: 10px 4px; border-bottom: 1px solid var(--border); }
+#submoduleHealth .health-row > div { grid-column: 2; }
+#submoduleHealth .health-row:hover { background: var(--surface); }
+#submoduleHealth .health-row strong { font-size: 12px; font-weight: 550; color: var(--blue); }
+#submoduleHealth .health-row > code { color: var(--muted); text-align: right; }
+#submoduleHealth .health-row:is([data-state="local"],[data-state="attention"],[data-state="Skipped"]) strong { color: var(--amber); }
+#submoduleHealth .health-row:is([data-state="healthy"],[data-state="Initialized"],[data-state="Reconnected"]) strong { color: var(--green); }
+#submoduleHealth .health-row[data-state="Failed"] strong { color: var(--red); }
+#submoduleHealth small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; white-space: pre-wrap; }
+#submoduleHealth footer > div { flex: 1 1 235px; overflow-wrap: anywhere; }
+#submoduleHealth [data-health-submit]:enabled { color: white; background: #226398; border-color: #428bcc; }
+#submoduleHealth [data-health-submit]:enabled:hover { background: #2874ae; }
