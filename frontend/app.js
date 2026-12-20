@@ -3969,7 +3969,9 @@ function attachFileListDelegation() {
     if (isDoubleClick && entry && ['folder', 'submodule'].includes(entry.kind)) {
       lastExplorerClick = { path: null, time: 0 };
       if (pendingEntryDetailsTimeout) { clearTimeout(pendingEntryDetailsTimeout); pendingEntryDetailsTimeout = null; }
-      if (entry.kind === 'submodule' && entry.submodule_initialized === false && ['not_initialized', 'missing_checkout'].includes(entry.submodule_state)) {
+      // A disconnected folder has no Git status of its own. Use the same
+      // read-only inspection as right-click, without a failed child refresh.
+      if (entry.kind === 'submodule' && entry.submodule_initialized === false) {
         selectEntry(entry.relative_path);
         openSubmoduleMenu(entry, event.clientX, event.clientY);
       } else openDirectory(entry.relative_path);
@@ -4311,11 +4313,12 @@ async function paintDirectoryFast(path, requestId) {
   if (!state.statusReady) render(); else renderExplorerAfterStatusRefresh();
   if (!invoke) { state.entries = previewData.entries; render(); return; }
   try {
-    const entries = await invoke('list_directory_fast', { repositoryPath: state.repository.path, relativePath: path });
+    const submodulePaths = (state.submodule_paths || []).filter(sub => parentPathOf(sub) === path);
+    const entries = await invoke('list_directory_fast', { repositoryPath: state.repository.path, relativePath: path, submodulePaths });
     if (requestId !== explorerRequestSeq || state.repository?.path !== repositoryPath || generation !== repoOpenGeneration || state.view !== 'explorer') return;
     const submodules = new Set(state.submodule_paths);
     state.entries = entries.map(entry => submodules.has(entry.relative_path)
-      ? { ...entry, kind: 'submodule', submodule_checked: false, submodule_initialized: undefined } : entry);
+      ? { ...entry, kind: 'submodule', submodule_checked: false, submodule_initialized: entry.submodule_state === 'no_marker' ? false : undefined } : entry);
     renderExplorerAfterStatusRefresh();
   } catch (error) {
     if (requestId !== explorerRequestSeq || state.repository?.path !== repositoryPath || generation !== repoOpenGeneration || state.view !== 'explorer') return;
@@ -4396,7 +4399,7 @@ async function refreshSubmoduleMenu(button = null, serverOnly = false) {
   if (!invoke) { renderSubmoduleVersions(); finishButton(); return; }
   try {
     let data;
-    if (!serverOnly && (entry.submodule_initialized !== false || entry.status_known === false)) {
+    if (!serverOnly && entry.submodule_initialized !== false) {
       try { data = await invoke('submodule_versions', { repositoryPath, relativePath: entryPath }); }
       catch (error) {
         if (!stillCurrent() || !String(error).includes('not initialized')) throw error;
@@ -5463,6 +5466,7 @@ async function openSubmoduleAsFullRepository(entry, button = null, options = {})
 
 async function handleDetailAction(action, entry, button) {
   if (action === 'edit') return openEditor(entry);
+  if (action === 'open' && entry.kind === 'submodule' && entry.submodule_initialized === false) return selectEntry(entry.relative_path);
   if (action === 'open') return openDirectory(entry.relative_path);
   // "View history" for a submodule used to run path_history against the
   // *parent* repository, scoped to the submodule's own path — which shows

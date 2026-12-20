@@ -113,6 +113,7 @@ fn reset_inner(path: &str, branch: &str, expected_head: &str, target: &str, mode
     let started = Instant::now();
     // Explicitly override submodule.recurse: a parent reset changes gitlinks,
     // not nested worktrees. Hard is standard Git reset, NOT git clean -ffd.
+    let _links = submodule_recovery::LinkTrace::start(path, "reset_branch");
     let result = git(path, &["reset", flag, "--no-recurse-submodules", &oid.to_string(), "--"]);
     invalidate_git_metadata(path);
     invalidate_submodule_sync(path);

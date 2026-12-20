@@ -176,6 +176,7 @@ pub(in crate::repository) fn run_terminal_command_with_timeout(repository_path: 
             None
         }
     };
+    let _links = (!read_only).then(|| submodule_recovery::LinkTrace::start(&repository_root, "console"));
     let repo_id = anonymized_repository_id(&repository_root);
     let submodule_update = terminal_command_timeout(command_text).0 == SUBMODULE_UPDATE_TIMEOUT;
     let terminal_git_args = tokenize_git_args(command_text)

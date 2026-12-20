@@ -155,14 +155,9 @@ fn repair_only_recreates_link_preserving_index_worktree_ignored_and_local_commit
     assert_eq!(page["commits"][0]["id"], local);
     assert_eq!(page["commits"].as_array().unwrap().len(), 3);
     let old = read.versions.iter().find(|r| r.kind == "tag").unwrap().revision.clone();
-    let diff = compare_submodule_revision_file_inner(
-        f.root().into(),
-        REL.into(),
-        "file.c".into(),
-        old.clone(),
-        f.expected(),
-    )
-    .unwrap();
+    let diff =
+        compare_submodule_revision_file_inner(f.root().into(), REL.into(), "file.c".into(), old.clone(), f.expected())
+            .unwrap();
     assert_eq!(
         (diff.local_content.as_str(), diff.remote_content.as_str()),
         ("before\n", "after\n")
@@ -387,7 +382,13 @@ fn one_broken_checkout_with_four_entries_does_not_prevent_initializing_its_sibli
     assert_eq!(fs::read_dir(&child).unwrap().count(), 4);
     let before = f.snapshot();
     let rows = load_directory_inner(f.root().into(), "vendor".into(), None).unwrap();
-    let state = |path| rows.iter().find(|r| r.relative_path == path).unwrap().submodule_state.as_str();
+    let state = |path| {
+        rows.iter()
+            .find(|r| r.relative_path == path)
+            .unwrap()
+            .submodule_state
+            .as_str()
+    };
     assert_eq!(state(REL), "metadata_missing");
     assert_eq!(state(other), "missing_checkout");
     assert!(submodule_versions_inner(f.root().into(), REL.into()).is_err());
@@ -426,8 +427,9 @@ fn review_protects_local_changes_and_disconnected_files_while_initializing_a_sib
     let rows = check::scan(f.root()).unwrap();
     assert_eq!(rows.len(), 2);
     let dirty = rows.iter().find(|r| r.path == REL).unwrap();
-    assert_eq!(dirty.state, "local", "{dirty:?}");
-    assert!(dirty.action.is_none() && dirty.token.is_none());
+    assert_eq!(dirty.state, "repairable", "{dirty:?}");
+    assert_eq!(dirty.action, Some("repair"));
+    assert!(dirty.token.is_some());
     let safe = rows.iter().find(|r| r.path == other).unwrap();
     assert_eq!(safe.action, Some("initialize"));
     assert_eq!(f.snapshot(), before);
@@ -487,8 +489,11 @@ fn review_never_updates_different_commits_or_overwrites_existing_markers() {
     assert_eq!(row.state, "attention");
     assert!(row.action.is_none());
     f.disconnect();
-    assert!(reviewed(&f).action.is_none());
+    let review = reviewed(&f);
+    assert_eq!(review.action, Some("repair"));
+    let token = review.token.as_deref().unwrap();
     fs::write(f.folder().join(".git"), "invalid").unwrap();
+    assert!(reconnect_reviewed(f.root(), REL, &review.expected, Some(token)).is_err());
     assert!(reviewed(&f).action.is_none());
     assert_eq!(fs::read(f.folder().join(".git")).unwrap(), b"invalid");
     assert_eq!(fs::read_to_string(f.store().join("HEAD")).unwrap().trim(), local);
@@ -564,9 +569,219 @@ fn review_protects_staged_only_local_commits_and_deleted_files() {
     fs::remove_file(f.folder().join("file.c")).unwrap();
     f.disconnect();
     let row = reviewed(&f);
-    assert_eq!(row.state, "local");
-    assert!(row.action.is_none());
-    assert!(!f.folder().join("file.c").exists());
+    assert_eq!(row.state, "repairable");
+    assert_eq!(row.action, Some("repair"));
     assert!(!f.folder().join(".git").exists());
+    reconnect_reviewed(f.root(), REL, &row.expected, Some(row.token.as_ref().unwrap())).unwrap();
+    assert!(!f.folder().join("file.c").exists());
+    assert_eq!(reviewed(&f).state, "local");
     assert_eq!(git(&f.store(), &["rev-parse", "HEAD"]), commit);
+}
+
+#[test]
+fn batch_reconnect_keeps_staged_unstaged_untracked_ignored_and_unpublished_commit_byte_exact() {
+    let f = Fixture::new();
+    let dir = f.folder();
+    fs::write(dir.join("file.c"), "unpublished").unwrap();
+    git(&dir, &["commit", "-am", "local commit"]);
+    let local = git(&dir, &["rev-parse", "HEAD"]);
+    fs::write(dir.join("file.c"), "stage").unwrap();
+    git(&dir, &["add", "file.c"]);
+    fs::write(dir.join("file.c"), "unstaged").unwrap();
+    fs::write(dir.join("new.txt"), "not tracked").unwrap();
+    fs::write(dir.join("ignored.bin"), [0, 255, 42]).unwrap();
+    f.disconnect();
+    let before = f.snapshot();
+    let row = reviewed(&f);
+    assert_eq!(row.state, "repairable");
+    assert_eq!(row.action, Some(f.info().action));
+    assert_ne!(row.expected, local);
+    let token = row.token.as_deref().unwrap();
+    assert!(check::verify(f.root(), REL, "initialize", token).is_err());
+    assert_eq!(before, f.snapshot());
+    reconnect_reviewed(f.root(), REL, &row.expected, Some(token)).unwrap();
+    assert_eq!(before, f.snapshot());
+    assert_eq!(reviewed(&f).state, "local");
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), local);
+    assert_eq!(git(&dir, &["show", ":file.c"]), "stage");
+    assert!(reconnect_reviewed(f.root(), REL, &row.expected, Some(token)).is_err());
+}
+
+#[test]
+fn blocked_link_stays_visible_and_revalidation_never_writes_to_another_checkout() {
+    let f = Fixture::new();
+    f.disconnect();
+    let review = reviewed(&f);
+    let try_repair = || reconnect_reviewed(f.root(), REL, &review.expected, Some(review.token.as_ref().unwrap()));
+    let lock = f.store().join("index.lock");
+    fs::write(&lock, "busy").unwrap();
+    assert!(try_repair().is_err());
+    assert_eq!(reviewed(&f).state, "link_blocked");
+    fs::remove_file(lock).unwrap();
+    git(
+        &f.store(),
+        &["config", "remote.origin.url", "https://example.invalid/elsewhere.git"],
+    );
+    let blocked = reviewed(&f);
+    assert_eq!(blocked.state, "link_blocked");
+    assert!(blocked.action.is_none() && blocked.token.is_none());
+    assert!(try_repair().is_err());
+    assert!(!f.folder().join(".git").exists());
+}
+
+#[test]
+fn batch_reconnect_different_clean_commit_preserves_detached_head_and_rejects_stale_review() {
+    let f = Fixture::new();
+    git(&f.folder(), &["checkout", "--detach", "HEAD~1"]);
+    let commit = git(&f.folder(), &["rev-parse", "HEAD"]);
+    let file = fs::read(f.folder().join("file.c")).unwrap();
+    f.disconnect();
+    let row = reviewed(&f);
+    assert_eq!(row.action, Some("repair"));
+    let head = f.store().join("HEAD");
+    fs::write(&head, format!("{}\n", f.expected())).unwrap();
+    let reconnect = || reconnect_reviewed(f.root(), REL, &row.expected, Some(row.token.as_ref().unwrap()));
+    assert!(reconnect().is_err());
+    fs::write(head, format!("{commit}\n")).unwrap();
+    reconnect().unwrap();
+    assert_eq!(git(&f.folder(), &["rev-parse", "HEAD"]), commit);
+    assert_eq!(fs::read(f.folder().join("file.c")).unwrap(), file);
+    assert!(Repository::open(f.folder()).unwrap().head_detached().unwrap());
+}
+
+#[test]
+fn trace_distinguishes_existing_missing_newly_missing_and_removed_gitlink() {
+    let f = Fixture::new();
+    let (_, log) = perf_logging::capture_for_test(|| {
+        let mut trace = LinkTrace::start(f.root(), "test");
+        trace.phase("external_removal");
+        f.disconnect();
+        trace.checkpoint();
+    });
+    let module = anonymized_repository_id(REL);
+    assert!(log
+        .iter()
+        .any(|l| l.contains(&module) && l.contains("before=file after=missing")));
+    assert!(log
+        .iter()
+        .any(|l| l.contains("checkpoint=external_removal") && l.contains("missing=1")));
+    assert!(log.iter().all(|l| !l.contains(REL) && !l.contains(f.root())));
+    let (_, log) = perf_logging::capture_for_test(|| {
+        let _trace = LinkTrace::start(f.root(), "test");
+        git(&f.0, &["rm", "--cached", "--", REL]);
+    });
+    assert!(log
+        .iter()
+        .any(|l| l.contains("phase=before module=") && l.contains("marker=missing")));
+    assert!(log.iter().any(|l| l.contains("before=missing after=not_in_index")));
+    assert!(f.folder().join("file.c").is_file());
+}
+
+#[test]
+fn ordinary_branch_switch_keeps_link_and_local_files() {
+    let f = Fixture::new();
+    git(&f.0, &["branch", "other"]);
+    fs::write(f.folder().join("file.c"), "local").unwrap();
+    fs::write(f.folder().join("new.txt"), "untracked").unwrap();
+    fs::write(f.folder().join("ignored.bin"), [255, 0, 42]).unwrap();
+    let before = f.snapshot();
+    let link = fs::read(f.folder().join(".git")).unwrap();
+    let (_, log) = perf_logging::capture_for_test(|| branches::switch_branch(f.root().into(), "other".into()).unwrap());
+    assert_eq!(link, fs::read(f.folder().join(".git")).unwrap());
+    assert_eq!(before, f.snapshot());
+    assert!(log
+        .iter()
+        .any(|l| l.contains("op=switch_branch") && l.contains("changed=0 missing=0")));
+}
+
+#[test]
+fn git_deinit_then_generated_files_does_not_authorize_checkout_or_fake_verified_repair() {
+    let f = Fixture::new();
+    let (_, log) = perf_logging::capture_for_test(|| {
+        let mut trace = LinkTrace::start(f.root(), "test");
+        trace.phase("deinit");
+        f.deinit();
+        trace.checkpoint();
+        assert!(!f.folder().join(".git").exists());
+        fs::write(f.folder().join("new.txt"), "generated").unwrap();
+    });
+    assert!(log
+        .iter()
+        .any(|l| l.contains("checkpoint=deinit") && l.contains("empty=1")));
+    assert!(log.iter().any(|l| l.contains("before=file after=missing")));
+    let row = reviewed(&f);
+    assert_eq!(row.state, "link_blocked");
+    assert!(row.action.is_none());
+    assert_eq!(f.info().action, "inspect");
+    assert!(f.init().is_err());
+    assert_eq!(fs::read(f.folder().join("new.txt")).unwrap(), b"generated");
+}
+
+#[test]
+fn fast_listing_detects_absent_marker_without_git_status_or_writes() {
+    let f = Fixture::new();
+    let list = || {
+        tauri::async_runtime::block_on(list_directory_fast(
+            f.root().into(),
+            "vendor".into(),
+            Some(vec![REL.into()]),
+        ))
+        .unwrap()
+        .pop()
+        .unwrap()
+    };
+    assert!(list().submodule_state.is_empty());
+    f.disconnect();
+    let (row, log) = perf_logging::capture_for_test(list);
+    assert_eq!(row.submodule_state, "no_marker");
+    assert!(!row.status_known);
+    assert!(log.iter().all(|l| !l.contains("status_scan:")));
+    assert!(!f.folder().join(".git").exists());
+}
+
+#[test]
+fn mixed_review_reconnects_only_selected_modules_and_reports_remaining_links_on_every_scan() {
+    let f = Fixture::new();
+    let origin = f.0.parent().unwrap().join("origin");
+    let paths = [
+        REL,
+        "vendor/adpdg",
+        "vendor/dem_genrl",
+        "vendor/envd1",
+        "vendor/fctdg_test",
+    ];
+    for path in &paths[1..] {
+        git(&f.0, &["submodule", "add", origin.to_str().unwrap(), path]);
+    }
+    git(&f.0, &["commit", "-am", "register siblings"]);
+    for path in paths {
+        let folder = f.0.join(path);
+        fs::write(folder.join("file.c"), path).unwrap();
+        fs::remove_file(folder.join(".git")).unwrap();
+    }
+    let rows = check::scan(f.root()).unwrap();
+    assert_eq!(rows.len(), 5);
+    for row in &rows {
+        let info = diagnose(f.root(), &row.path);
+        assert_eq!(row.action, Some("repair"));
+        assert_eq!(row.action, Some(info.action));
+        assert_eq!(row.state, "repairable");
+        assert_eq!(serde_json::to_value(row).unwrap()["reason"], info.reason);
+    }
+    for row in &rows[..3] {
+        reconnect_reviewed(f.root(), &row.path, &row.expected, Some(row.token.as_ref().unwrap())).unwrap();
+    }
+    for _ in 0..2 {
+        let (rescan, log) = perf_logging::capture_for_test(|| check::scan(f.root()).unwrap());
+        assert_eq!(rescan.iter().filter(|r| r.state == "repairable").count(), 2);
+        assert_eq!(rescan.iter().filter(|r| r.state == "local").count(), 3);
+        assert!(log
+            .iter()
+            .any(|s| s.contains("total=5 eligible=2") && s.contains("repairable=2")));
+        for (i, row) in rows.iter().enumerate() {
+            let folder = f.0.join(&row.path);
+            assert_eq!(folder.join(".git").exists(), i < 3);
+            assert_eq!(fs::read_to_string(folder.join("file.c")).unwrap(), row.path);
+        }
+    }
 }

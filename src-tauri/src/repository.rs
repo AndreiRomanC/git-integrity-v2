@@ -6204,8 +6204,22 @@ fn submodule_folder_status_inner(repository_path: String, relative_path: String)
 }
 
 #[tauri::command]
-pub async fn list_directory_fast(repository_path: String, relative_path: String) -> Result<Vec<DirectoryEntry>, String> {
-    off_main_thread(move || list_directory_fast_inner(repository_path, relative_path)).await
+pub async fn list_directory_fast(repository_path: String, relative_path: String, submodule_paths: Option<Vec<String>>) -> Result<Vec<DirectoryEntry>, String> {
+    off_main_thread(move || {
+        let mut rows = list_directory_fast_inner(repository_path.clone(), relative_path)?;
+        if let Some(paths) = submodule_paths {
+            // Hints only. Check actual listed directories, never arbitrary caller
+            // paths. No Git status, history, network or recursive checks here.
+            let paths: HashSet<_> = paths.into_iter().collect();
+            for row in rows.iter_mut().filter(|row| row.kind == "folder" && paths.contains(&row.relative_path)) {
+                let marker = Path::new(&repository_path).join(&row.relative_path).join(".git");
+                if fs::symlink_metadata(marker).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                    row.submodule_state = "no_marker".into();
+                }
+            }
+        }
+        Ok(rows)
+    }).await
 }
 
 fn list_directory_fast_inner(repository_path: String, relative_path: String) -> Result<Vec<DirectoryEntry>, String> {
@@ -6761,6 +6775,7 @@ fn init_submodule_reviewed(repository_path: String, relative_path: String, token
     let lock_handle = repo_write_lock(&repository_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "init_submodule", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &normalized_path, "init_submodule");
     let step = Instant::now();
     let expected = if let Some(token) = token {
         submodule_recovery::check::verify(&repository_path, &normalized_path, "initialize", token)?
@@ -7362,6 +7377,7 @@ fn add_submodule_inner_with_revision(repository_path: String, parent_path: Strin
     let lock_handle = repo_write_lock(&repository_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "add_submodule", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &relative_string, "add_submodule");
     let mut repo = internal_repository(&repository_path)?;
     let configured_url = portable_submodule_configured_url(url);
     let clone_url = resolved_submodule_io_url(&repo, &configured_url)?;
@@ -7531,6 +7547,7 @@ fn switch_submodule_version_inner(repository_path: String, relative_path: String
     let sub_lock_handle = repo_write_lock(&absolute_string);
     let sub_lock = sub_lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&absolute_string, "switch_submodule_version(submodule)", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &relative_path, "switch_submodule_version");
     let repo = internal_submodule_repository(&absolute)?;
     // Resolve the destination first, but do not move HEAD yet. Moving HEAD
     // before checkout makes the old index/worktree look like staged reverse
@@ -7798,6 +7815,7 @@ fn reset_submodule_with_source(repository_path: String, relative_path: String, u
     let lock_handle = repo_write_lock(&absolute_string);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&absolute_string, "reset_submodule", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &relative_string, "reset_submodule");
     let sub_repo = internal_submodule_repository(&absolute)?;
     sub_repo.set_head_detached(target_oid).map_err(|error| error.message().to_string())?;
     let mut checkout = git2::build::CheckoutBuilder::new();
@@ -7845,6 +7863,7 @@ fn reset_submodule_branch_to_upstream_inner(repository_path: String, relative_pa
     let lock_handle = repo_write_lock(&sub_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&sub_path, "reset_submodule_branch_to_upstream", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &relative_path, "reset_submodule_branch_to_upstream");
     let repo = internal_submodule_repository(&absolute)?;
     let branch = branch_name.trim().to_string();
     if branch.is_empty() { return Err("Choose a local branch to match to its upstream".into()); }
@@ -8638,6 +8657,8 @@ fn path_restore_with_clean(repository_path: String, relative_path: String, sourc
     if is_file { validate_path_restore_target(&repo, &repository_path, &relative, &tree, &source_revision, true)?; }
     let source_id = commit.id().to_string();
     let pathspec = format!(":(top,literal){relative_string}");
+    let mut links = (!is_file).then(|| submodule_recovery::LinkTrace::start(&repository_path, "restore_folder"));
+    if let Some(trace) = &mut links { trace.phase("restore"); }
     perf_log(&format!("restore_folder: START scope={relative_string:?} source={source_id} clean_folder={clean_folder} confirmed_paths={} leave_unstaged={leave_unstaged}", clean_relative.len()), Duration::ZERO);
     let result = (|| {
         git(&repository_path, &["restore", "--source", &source_id, "--staged", "--worktree", "--", &pathspec])
@@ -8647,6 +8668,7 @@ fn path_restore_with_clean(repository_path: String, relative_path: String, sourc
         // -x includes ignored leftovers; the second -f permits obsolete nested
         // repositories. Gitlinks still present in the restored index are protected.
         if clean_folder {
+            if let Some(trace) = &mut links { trace.checkpoint(); trace.phase("clean"); }
             let output = git(&repository_path, &["clean", "-ffdx", "--", &pathspec])
                 .map_err(|detail| format!("Folder restored, but Clean did not complete: {detail}. Some paths may already have been removed."))?;
             perf_log(&format!("restore_folder: clean_complete scope={relative_string:?} removed_entries={}", output.lines().filter(|line| line.starts_with("Removing ")).count()), started.elapsed());
@@ -8655,11 +8677,13 @@ fn path_restore_with_clean(repository_path: String, relative_path: String, sourc
             git(&repository_path, &["submodule", "status", "--recursive", "--", &relative_string]).unwrap_or_default()
         };
         if !submodule_status.trim().is_empty() {
+            if let Some(trace) = &mut links { trace.checkpoint(); trace.phase("update"); }
             let _ = git(&repository_path, &["submodule", "sync", "--recursive", "--", &relative_string]);
             git(&repository_path, &["-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", "--force", "--", &relative_string])
                 .map_err(|detail| format!("Folder restored, but submodule checkout failed: {detail}"))?;
         }
         if !clean_folder && !clean_relative.is_empty() {
+            if let Some(trace) = &mut links { trace.phase("clean_selected"); }
             let mut args = vec!["clean".to_string(), "-fd".to_string(), "--".to_string()];
             args.extend(clean_relative.into_iter().map(|path| format!(":(top,literal){path}")));
             git_owned(&repository_path, args).map_err(|detail| format!("Folder restored, but clean failed: {detail}"))?;
@@ -10111,6 +10135,7 @@ fn pull_submodule_inner(repository_path: String, relative_path: String) -> Resul
     let lock_handle = repo_write_lock(&sub_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&sub_path, "pull_submodule", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::one(&repository_path, &relative_path, "pull_submodule");
     let repo = internal_submodule_repository(&absolute)?;
 
     let dirty = internal_statuses(&repo, None)?;

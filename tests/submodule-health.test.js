@@ -60,3 +60,17 @@ test('stopping after the current item or switching repository skips the rest', a
   assert.equal(calls, 1);
   assert.deepEqual(results.map(r => r.result), ['Initialized', 'Skipped']);
 });
+
+test('all missing links stay visible above normal changes and only verified links can reconnect', async () => {
+  const local = { ...link, state: 'local', action: null, token: null };
+  const broken = { ...link, state: 'link_blocked', reason: 'Wrong URL' };
+  const dirty = { ...link, reason: 'Local changes and different commit. Both will be kept.' };
+  const rows = [local, { state: 'healthy' }, broken, dirty];
+  const visible = health.visibleRows(rows, false);
+  assert.deepEqual(visible, [dirty, broken, local]);
+  assert.equal(health.visibleRows(rows, true).length, 4);
+  const calls = [];
+  const results = await health.apply(visible, { ...context, invoke: cmd => calls.push(cmd) });
+  assert.deepEqual(calls, ['repair_submodule_link']);
+  assert.deepEqual(results.map(r => r.result), ['Reconnected', 'Skipped', 'Skipped']);
+});

@@ -2133,7 +2133,7 @@ dialog .floating-action-menu button { height: auto; margin: 0; border-radius: 0;
 #submoduleHealth .health-row:hover { background: var(--surface); }
 #submoduleHealth .health-row strong { font-size: 12px; font-weight: 550; color: var(--blue); }
 #submoduleHealth .health-row > code { color: var(--muted); text-align: right; }
-#submoduleHealth .health-row:is([data-state="local"],[data-state="attention"],[data-state="Skipped"]) strong { color: var(--amber); }
+#submoduleHealth .health-row:is([data-state="local"],[data-state="attention"],[data-state="repairable"],[data-state="link_blocked"],[data-state="Skipped"]) strong { color: var(--amber); }
 #submoduleHealth .health-row:is([data-state="healthy"],[data-state="Initialized"],[data-state="Reconnected"]) strong { color: var(--green); }
 #submoduleHealth .health-row[data-state="Failed"] strong { color: var(--red); }
 #submoduleHealth small { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; white-space: pre-wrap; }

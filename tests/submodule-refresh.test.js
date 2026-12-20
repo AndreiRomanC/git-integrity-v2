@@ -215,3 +215,37 @@ test('server history is opt-in and does not run fetch or initialize', async () =
   assert.equal(h.sources[0].readOnly, true);
   assert.equal(h.calls.length, 3);
 });
+
+test('opening a disconnected module from a fast listing skips child status and version probes', async () => {
+  const h = recoveryHarness();
+  const events = {}, opened = [], inspected = [];
+  h.state.view = 'explorer';
+  h.state.submodule_paths = [h.entry.relative_path, 'other/repo'];
+  Object.assign(h.context, { explorerRequestSeq: 1, renderExplorerAfterStatusRefresh() {},
+    pendingEntryDetailsTimeout: null, EXPLORER_DOUBLE_CLICK_MS: 800, lastExplorerClick: {},
+    selectEntry() {}, openSubmoduleMenu: e => inspected.push(e.relative_path), openDirectory: path => opened.push(path) });
+  h.context.refs.fileList = { addEventListener(name, fn) { events[name] = fn; } };
+  vm.runInContext([
+    section('function normalizeRepositoryRelativePath(', 'function submoduleNameFromPath('),
+    section('async function paintDirectoryFast(', 'async function openDirectoryFast('),
+    section('let fileListDelegationAttached =', '// Bumped on every call'),
+  ].join('\n'), h.context);
+  const pending = h.context.paintDirectoryFast('modules', 1);
+  assert.deepEqual([...h.calls[0].args.submodulePaths], ['modules/engine']);
+  h.calls[0].resolve([{ ...h.entry, kind: 'folder', submodule_state: 'no_marker', status_known: false }]);
+  await pending;
+  h.context.submoduleMenuEntry = h.state.entries[0];
+  h.context.attachFileListDelegation();
+  const click = () => events.click({ target: { closest: s => s === '[data-entry]' && {dataset: { entry: h.entry.relative_path }} } });
+  click(); click();
+  assert.deepEqual(inspected, ['modules/engine']);
+  assert.deepEqual(opened, []);
+  const menu = h.context.refreshSubmoduleMenu();
+  assert.equal(h.calls[1].command, 'inspect_submodule_recovery');
+  h.calls[1].resolve({info:{},versions:[{name:'main'}]});
+  await menu;
+  assert.equal(h.calls.length, 2);
+  h.state.entries[0].submodule_initialized = true;
+  click(); click();
+  assert.deepEqual(opened, ['modules/engine']);
+});

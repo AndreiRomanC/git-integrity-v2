@@ -38,7 +38,9 @@ impl Project {
             token: None,
         };
         if let Err(reason) = self.classify(root, path, &mut row) {
-            row.state = "attention";
+            if row.state != "link_blocked" {
+                row.state = "attention";
+            }
             row.reason = reason;
         }
         row
@@ -46,6 +48,11 @@ impl Project {
 
     fn classify(&self, root: &str, path: &str, row: &mut Row) -> Result<(), &'static str> {
         let folder = checked_path(Path::new(root), path)?;
+        let linked = regular_entry(&folder.join(".git"))?.is_some();
+        if !linked && populated(&folder)? {
+            // Preserve a missing marker even if registration/identity checks fail.
+            row.state = "link_blocked";
+        }
         let entry = self
             .index
             .get_path(Path::new(path), 0)
@@ -56,29 +63,30 @@ impl Project {
             .modules
             .get(path)
             .ok_or("Missing or ambiguous entry in .gitmodules.")?;
-        if regular_entry(&folder.join(".git"))?.is_some() {
-            let child =
-                internal_submodule_repository(&folder).map_err(|_| "Cannot verify the existing Git link.")?;
-            return check_checkout(&child, entry.id, row);
+        if linked {
+            let child = internal_submodule_repository(&folder).map_err(|_| "Cannot verify the existing Git link.")?;
+            let (head, dirty) = checkout_facts(&child)?;
+            if dirty {
+                row.state = "local";
+                row.reason = "Staged, unstaged or untracked changes. Left untouched.";
+            } else if head != entry.id {
+                return Err("Different commit checked out. Kept in place to protect local work.");
+            } else {
+                row.state = "healthy";
+                row.reason = "Checked out at the project commit.";
+            }
+            return Ok(());
         }
-        let p = probe_in(&self.parent, &self.index, &self.modules, folder, path, false)?;
+        let mut p = probe_in(&self.parent, &self.index, &self.modules, folder, path, false)?;
+        // probe_in is also the individual Repair gate. Changes are context
+        // for the review, never a reason to run checkout instead of reconnect.
+        let mut saved_facts = None;
         match p.info.action {
             "repair" => {
-                let saved = Repository::open(p.storage.ok_or("Missing Git storage.")?)
-                    .map_err(|_| "Cannot verify the original checkout.")?;
-                let workdir = saved
-                    .workdir()
-                    .and_then(|d| d.canonicalize().ok())
-                    .ok_or("Cannot verify the saved working directory.")?;
-                if p.folder.canonicalize().ok().as_ref() != Some(&workdir) {
-                    return Err("Saved Git data points to another directory.");
-                }
-                check_checkout(&saved, entry.id, row)?;
-                if row.state == "local" {
-                    return Ok(());
-                }
+                row.state = "link_blocked";
+                saved_facts = Some(p.review_link()?);
                 row.state = "repairable";
-                row.reason = "Restore only the missing .git link. Keep all files in place.";
+                row.reason = p.info.reason;
             }
             "initialize" => {
                 row.state = "missing";
@@ -102,42 +110,13 @@ impl Project {
             &row.expected,
             p.info.state,
             p.info.action,
+            saved_facts,
         )
             .hash(&mut hash);
         row.token = Some(format!("{:016x}", hash.finish()));
         row.action = Some(p.info.action);
         Ok(())
     }
-}
-
-fn check_checkout(child: &Repository, expected: Oid, row: &mut Row) -> Result<(), &'static str> {
-    if child.state() != git2::RepositoryState::Clean || regular_entry(&child.path().join("index.lock"))?.is_some()
-    {
-        return Err("Git operation in progress or unresolved changes.");
-    }
-    let head = child
-        .head()
-        .and_then(|h| h.peel_to_commit())
-        .map_err(|_| "Cannot verify the checked-out commit.")?;
-    let mut options = git2::StatusOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(false)
-        .exclude_submodules(true)
-        .update_index(false);
-    let status = child
-        .statuses(Some(&mut options))
-        .map_err(|_| "Cannot verify local changes.")?;
-    if !status.is_empty() {
-        row.state = "local";
-        row.reason = "Staged, unstaged or untracked changes. Left untouched.";
-    } else if head.id() != expected {
-        return Err("Different commit checked out. Kept in place to protect local work.");
-    } else {
-        row.state = "healthy";
-        row.reason = "Checked out at the project commit.";
-    }
-    Ok(())
 }
 
 pub(super) fn scan(root: &str) -> Result<Vec<Row>, String> {
@@ -151,9 +130,24 @@ pub(super) fn scan(root: &str) -> Result<Vec<Row>, String> {
             rows.push(project.row(root, path));
         }
     }
+    let repo = anonymized_repository_id(root);
+    for row in rows.iter().filter(|r| r.state != "healthy" && r.state != "local") {
+        perf_log(
+            &format!(
+                "submodule_review: repo={repo} module={} state={} action={} reason={}",
+                anonymized_repository_id(&row.path),
+                row.state,
+                row.action.unwrap_or("none"),
+                row.reason
+            ),
+            Duration::ZERO,
+        );
+    }
+    let count = |state: &str| rows.iter().filter(|r| r.state == state).count();
     let eligible = rows.iter().filter(|r| r.action.is_some()).count();
     perf_log(
-        &format!("scan_submodule_health: total={} eligible={eligible}", rows.len()),
+        &format!("scan_submodule_health: total={} eligible={eligible} repo={repo} repairable={} link_blocked={} initialize={} local={} attention={} healthy={}", rows.len(),
+            count("repairable"), count("link_blocked"), count("missing"), count("local"), count("attention"), count("healthy")),
         start.elapsed(),
     );
     Ok(rows)

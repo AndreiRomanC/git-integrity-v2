@@ -4,6 +4,8 @@ use super::*;
 use std::io::{ErrorKind, Write};
 
 pub mod check;
+mod trace;
+pub(super) use trace::LinkTrace;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +23,54 @@ struct Probe {
     info: Diagnosis,
     storage: Option<PathBuf>,
     folder: PathBuf,
+}
+
+// Only review disconnected worktrees when presenting or confirming a repair.
+// Read-only history and version lookups must not scan the worktree.
+impl Probe {
+    fn review_link(&mut self) -> Result<(String, bool), &'static str> {
+        if self.info.action != "repair" {
+            return Err("The original checkout could not be verified.");
+        }
+        let saved = Repository::open(self.storage.as_ref().ok_or("Missing Git storage.")?)
+            .map_err(|_| "Cannot verify the original checkout.")?;
+        let workdir = saved
+            .workdir()
+            .and_then(|d| d.canonicalize().ok())
+            .ok_or("Cannot verify the saved working directory.")?;
+        if self.folder.canonicalize().ok().as_ref() != Some(&workdir) {
+            return Err("Saved Git data points to another directory.");
+        }
+        let (head, dirty) = checkout_facts(&saved)?;
+        let head = head.to_string();
+        self.info.reason = match (dirty, head != self.info.expected) {
+            (true, true) => "Local changes and different commit. Both will be kept.",
+            (true, false) => "Local changes will be kept, including deletions.",
+            (false, true) => "Different commit. Keep the local revision.",
+            _ => "Reconnect only. No files will be checked out.",
+        };
+        Ok((head, dirty))
+    }
+}
+
+fn checkout_facts(child: &Repository) -> Result<(Oid, bool), &'static str> {
+    if child.state() != git2::RepositoryState::Clean || regular_entry(&child.path().join("index.lock"))?.is_some() {
+        return Err("Git operation in progress or unresolved changes.");
+    }
+    let head = child
+        .head()
+        .and_then(|h| h.peel_to_commit())
+        .map_err(|_| "Cannot verify the checked-out commit.")?;
+    let mut options = git2::StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(false)
+        .exclude_submodules(true)
+        .update_index(false);
+    let status = child
+        .statuses(Some(&mut options))
+        .map_err(|_| "Cannot verify local changes.")?;
+    Ok((head.id(), !status.is_empty()))
 }
 
 fn regular_entry(path: &Path) -> Result<Option<fs::Metadata>, &'static str> {
@@ -107,7 +157,9 @@ fn registrations(root: &Path) -> Result<HashMap<String, (String, String)>, &'sta
 pub(super) struct Listing(Option<HashMap<String, (String, String)>>);
 impl Listing {
     pub(super) fn missing(&mut self, parent: Option<&Repository>, key: &str, folder: &Path) -> &'static str {
-        let Some(parent) = parent else { return "unavailable" };
+        let Some(parent) = parent else {
+            return "unavailable";
+        };
         let Some(root) = parent.workdir() else {
             return "unavailable";
         };
@@ -121,10 +173,10 @@ impl Listing {
         let Ok(store) = checked_path(parent.path(), &format!("modules/{name}")) else {
             return "unavailable";
         };
-        match fs::read_dir(folder).and_then(|mut items| items.next().transpose()) {
-            Ok(Some(_)) => "metadata_missing",
-            Ok(None) if store.is_dir() => "missing_checkout",
-            Ok(None) => "not_initialized",
+        match populated(folder) {
+            Ok(true) => "metadata_missing",
+            Ok(false) if store.is_dir() => "missing_checkout",
+            Ok(false) => "not_initialized",
             Err(_) => "unavailable",
         }
     }
@@ -153,6 +205,18 @@ fn protected_index(store: &Path, repo: &Repository, expected: Oid) -> bool {
         .map_or(true, |diff| diff.deltas().len() != 0)
 }
 
+fn populated(folder: &Path) -> Result<bool, &'static str> {
+    match fs::read_dir(folder) {
+        Ok(mut entries) => entries
+            .next()
+            .transpose()
+            .map(|item| item.is_some())
+            .map_err(|_| "Cannot verify folder contents."),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("Cannot read folder contents."),
+    }
+}
+
 fn probe(root: &str, relative: &str) -> Result<Probe, &'static str> {
     let root = Path::new(root);
     let parent = internal_submodule_repository(root).map_err(|_| "Cannot verify the parent repository.")?;
@@ -171,7 +235,7 @@ fn probe_in(
 ) -> Result<Probe, &'static str> {
     let expected = index
         .get_path(Path::new(relative), 0)
-        .filter(|e| e.mode == 0o160000)
+        .filter(|e| e.mode == 0o160000 && e.path == relative.as_bytes())
         .ok_or("The parent index has no unambiguous submodule at this path.")?
         .id;
     let (name, url) = modules
@@ -195,18 +259,9 @@ fn probe_in(
         Ok(None) => "absent",
         _ => "unsafe_or_unreadable",
     };
-    let populated = match fs::read_dir(&folder) {
-        Ok(mut entries) => entries
-            .next()
-            .transpose()
-            .map_err(|_| "Cannot verify folder contents.")?
-            .is_some(),
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
-        Err(_) => return Err("Cannot read folder contents."),
-    };
+    let populated = populated(&folder)?;
     let repo = stored.then(|| Repository::open_bare(&store).ok()).flatten();
-    let config =
-        regular_entry(&store.join("config"))?.and_then(|_| git2::Config::open(&store.join("config")).ok());
+    let config = regular_entry(&store.join("config"))?.and_then(|_| git2::Config::open(&store.join("config")).ok());
     let bare = config
         .as_ref()
         .and_then(|c| c.get_bool("core.bare").ok())
@@ -252,13 +307,24 @@ fn probe_in(
         && matches!(regular_entry(&store.join("index")), Ok(Some(m)) if m.is_file())
         && git2::Index::open(&store.join("index")).is_ok_and(|i| !i.has_conflicts())
     {
-        ("metadata_missing", "The stored Git data points to this folder. Reconnect without restoring files or discarding deletions.", "repair")
-    } else if populated {
         (
             "metadata_missing",
-            "Files exist without a verified Git link. Initialization is blocked to protect them.",
-            "inspect",
+            "The stored Git data points to this folder. Reconnect without restoring files or discarding deletions.",
+            "repair",
         )
+    } else if populated {
+        let reason = if !stored {
+            "Files exist without local Git storage. Initialization is blocked."
+        } else if !points_here {
+            "Stored Git data does not point to this folder. Files kept."
+        } else if !same_url {
+            "Stored origin does not match the project URL. Files kept."
+        } else if !known {
+            "The project commit is missing from local history. Files kept."
+        } else {
+            "Cannot verify the stored HEAD, index or operation state. Files kept."
+        };
+        ("metadata_missing", reason, "inspect")
     } else if stored
         && (!same_url || worktree.is_some() || repo.as_ref().is_none_or(|r| protected_index(&store, r, expected)))
     {
@@ -299,7 +365,22 @@ fn probe_in(
 
 pub(super) fn diagnose(root: &str, relative: &str) -> Diagnosis {
     match probe(root, relative) {
-        Ok(p) => p.info,
+        Ok(mut p) => {
+            if p.info.action == "repair" {
+                if let Err(reason) = p.review_link() {
+                    p.info.action = "inspect";
+                    p.info.reason = reason;
+                    perf_log(
+                        &format!(
+                            "submodule_review: module={} state=link_blocked action=none reason={reason}",
+                            anonymized_repository_id(relative)
+                        ),
+                        Duration::ZERO,
+                    );
+                }
+            }
+            p.info
+        }
         Err(reason) => {
             perf_log(
                 &format!(
@@ -347,20 +428,34 @@ fn reconnect_reviewed(root: &str, relative: &str, expected: &str, token: Option<
     if let Some(token) = token {
         check::verify(root, relative, "repair", token)?;
     }
-    let p = probe(root, relative)?;
+    let mut p = probe(root, relative)?;
     if p.info.action != "repair" || p.info.expected != expected {
-        return Err(
-            "Git link repair stopped. The original checkout could not be verified. Refresh the module.".into(),
-        );
+        return Err("Git link repair stopped. The original checkout could not be verified. Refresh the module.".into());
     }
+    // Batch verify already checked the saved checkout under this lock.
+    if token.is_none() {
+        p.review_link()?;
+    }
+    let _links = LinkTrace::one(root, relative, "reconnect");
     let store = p.storage.ok_or("No local Git data.")?;
     let canonical_root = Path::new(root)
         .canonicalize()
         .map_err(|_| "Cannot verify the project path.")?;
     let canonical_store = store.canonicalize().map_err(|_| "Cannot verify Git storage.")?;
+    // Build the relative link from the verified directory, not the number
+    // of separators in the caller's spelling of the path.
+    let canonical_folder = p
+        .folder
+        .canonicalize()
+        .map_err(|_| "Cannot verify the submodule directory.")?;
+    let depth = canonical_folder
+        .strip_prefix(&canonical_root)
+        .map_err(|_| "Submodule outside project.")?
+        .components()
+        .count();
     let target = canonical_store
         .strip_prefix(&canonical_root)
-        .map(|suffix| PathBuf::from("../".repeat(relative.split('/').count())).join(suffix))
+        .map(|suffix| PathBuf::from("../".repeat(depth)).join(suffix))
         .unwrap_or(store);
     let target = target
         .to_str()
@@ -380,7 +475,13 @@ fn reconnect_reviewed(root: &str, relative: &str, expected: &str, token: Option<
     invalidate_submodule_sync(root);
     result.map_err(|e| format!("Check the new Git link: {e}"))?;
     internal_submodule_repository(&p.folder)
-        .map(|_| ())
+        .and_then(|repo| {
+            if repo.path().canonicalize().ok().as_ref() == Some(&canonical_store) {
+                Ok(())
+            } else {
+                Err("Unexpected Git storage.".to_string())
+            }
+        })
         .map_err(|_| "The new link could not be verified. No project files were restored.".into())
 }
 
@@ -395,9 +496,11 @@ pub async fn repair_submodule_link(
         let result = reconnect_reviewed(&repository_path, &relative_path, &expected, review_token.as_deref());
         perf_log(
             &format!(
-                "repair_submodule_link: module={} result={} checkout=false",
+                "repair_submodule_link: module={} result={} checkout=false repo={} reviewed={}",
                 anonymized_repository_id(&relative_path),
-                if result.is_ok() { "ok" } else { "error" }
+                if result.is_ok() { "ok" } else { "error" },
+                anonymized_repository_id(&repository_path),
+                review_token.is_some()
             ),
             Duration::ZERO,
         );
@@ -460,9 +563,6 @@ fn inspect(root: &str, relative: &str) -> Result<Inspection, String> {
 }
 
 #[tauri::command]
-pub async fn inspect_submodule_recovery(
-    repository_path: String,
-    relative_path: String,
-) -> Result<Inspection, String> {
+pub async fn inspect_submodule_recovery(repository_path: String, relative_path: String) -> Result<Inspection, String> {
     off_main_thread(move || inspect(&repository_path, &relative_path)).await
 }

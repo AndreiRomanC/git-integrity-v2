@@ -169,6 +169,7 @@ fn checkout_inner(path: &str, remote_branch: &str, confirmation: Option<DiscardC
             discard_confirmation: Some(before), refresh_required: false,
         });
     }
+    let _links = submodule_recovery::LinkTrace::start(path, "remote_checkout");
     let created = before.local_revision.is_none();
     let target_revision = before.local_revision.as_ref().unwrap_or(&before.remote_revision).clone();
     let discard = confirmation.is_some();

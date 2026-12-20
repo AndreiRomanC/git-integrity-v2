@@ -496,6 +496,7 @@ pub(in crate::repository) fn merge_branch_inner(
     {
         return Err("A branch changed before the merge. Refresh and preview again.".into());
     }
+    let _links = submodule_recovery::LinkTrace::start(&repository_path, "merge");
     let incoming = plan.incoming.to_string();
     let args = if plan.status == "fast_forward" {
         vec![

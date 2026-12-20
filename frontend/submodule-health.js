@@ -1,9 +1,14 @@
 // The report is local to this dialog. Never reuse a previous review after a write.
 (function (root) {
   const states = {
-    missing: 'Not initialized', repairable: 'Repairable Git link', local: 'Local changes',
+    repairable: 'Git link missing', link_blocked: 'Git link missing · Review', missing: 'Not initialized', local: 'Local changes',
     attention: 'Needs attention', healthy: 'Healthy',
   };
+  function visibleRows(rows, showHealthy) {
+    const priority = ['repairable', 'link_blocked', 'missing', 'attention', 'local', 'healthy'];
+    return rows.filter(row => row.state !== 'healthy' || showHealthy)
+      .sort((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state));
+  }
   function eligible(row) {
     return !!row.token && !!row.expected && (
       (row.state === 'missing' && row.action === 'initialize') ||
@@ -95,7 +100,7 @@
     }
     function review() {
       phase = 'review';
-      const visible = rows.filter(row => row.state !== 'healthy' || healthy.checked);
+      const visible = visibleRows(rows, healthy.checked);
       render(visible);
       if (!visible.length) list.textContent = rows.length ? 'All checked submodules are healthy.' : 'No submodules in the project index.';
     }
@@ -110,7 +115,8 @@
         rows = await invoke('scan_submodule_health', { repositoryPath });
         if (!active()) return;
         find('summary').textContent = Object.entries(states).map(([key, title]) =>
-          `${title} ${rows.filter(r => r.state === key).length}`).join('   ·   ');
+          [title, rows.filter(r => r.state === key).length]).filter(([, count]) => count)
+          .map(([title, count]) => `${title} ${count}`).join('   ·   ') || 'No submodules';
         review();
         list.scrollTop = 0;
       } catch (error) {
@@ -141,13 +147,15 @@
     };
     submit.onclick = async () => {
       if (!active()) { dialog.close(); return; }
-      const selected = rows.filter(r => chosen.has(r) && eligible(r));
+      const selected = visibleRows(rows, false).filter(r => chosen.has(r) && eligible(r));
       if (!selected.length) return;
       if (phase === 'review') {
         phase = 'confirm';
         render(selected);
         list.scrollTop = 0;
-        message.textContent = 'Initialize empty folders or restore missing links only. Git may download files.';
+        message.textContent = selected.some(row => row.action === 'initialize')
+          ? 'Initialize empty folders (may download files). Reconnect links without changing files.'
+          : 'Create missing .git links only. Keep files, staged changes and local commits.';
         back.focus();
         return;
       }
@@ -173,5 +181,5 @@
     dialog.showModal();
     return scan();
   }
-  root.SubmoduleHealth = { open, apply, eligible };
+  root.SubmoduleHealth = { open, apply, eligible, visibleRows };
 })(typeof window === 'undefined' ? module.exports : window);

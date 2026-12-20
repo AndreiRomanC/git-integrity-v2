@@ -175,6 +175,7 @@ pub fn create_branch_at_commit(repository_path: String, branch: String, commit_i
     let lock_handle = repo_write_lock(&repository_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "create_branch_at_commit", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::start(&repository_path, "create_branch_at_commit");
     let repo = internal_repository(&repository_path)?;
     let object = repo.revparse_single(commit_id.trim())
         .or_else(|_| Oid::from_str(commit_id.trim()).and_then(|oid| repo.find_object(oid, Some(ObjectType::Commit))))
@@ -197,6 +198,7 @@ pub fn checkout_commit(repository_path: String, commit_id: String) -> Result<(),
     let lock_handle = repo_write_lock(&repository_path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "checkout_commit", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::start(&repository_path, "checkout_commit");
     let repo = internal_repository(&repository_path)?;
     let object = repo.revparse_single(commit_id.trim())
         .or_else(|_| Oid::from_str(commit_id.trim()).and_then(|oid| repo.find_object(oid, Some(ObjectType::Commit))))
@@ -236,11 +238,11 @@ pub(super) fn restore_exact_checkpoint_inner_with_branch(repository_path: String
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&repository_path, "restore_exact_checkpoint", queue_started.elapsed());
 
-    restore_exact_checkpoint_locked(&repository_path, trimmed, branch)
+    restore_exact_checkpoint_locked(&repository_path, trimmed, branch, "clean_checkout")
 }
 
 // Caller holds repo_write_lock for the whole destructive workflow.
-fn restore_exact_checkpoint_locked(repository_path: &str, commit_id: &str, branch: Option<String>) -> Result<(), String> {
+fn restore_exact_checkpoint_locked(repository_path: &str, commit_id: &str, branch: Option<String>, operation: &'static str) -> Result<(), String> {
     let trimmed = commit_id.trim();
 
     let repo = internal_repository(&repository_path)?;
@@ -281,6 +283,8 @@ fn restore_exact_checkpoint_locked(repository_path: &str, commit_id: &str, branc
         .map_err(|detail| format!("No cleanup or submodule deinitialization was started. No checkout was attempted. {detail}"))?;
     perf_log("restore_exact_checkpoint: clean policy=permanent-delete backup=false", Duration::ZERO);
 
+    let mut links = submodule_recovery::LinkTrace::start(repository_path, operation);
+    links.phase("clean_before");
     let restore_result = (|| -> Result<(), String> {
         // Check every known index before deleting anything. Recheck each
         // target as it is cleaned and the whole set again before deinit.
@@ -291,12 +295,18 @@ fn restore_exact_checkpoint_locked(repository_path: &str, commit_id: &str, branc
         restore_checkpoint_check_indexes(&targets, "before-deinit")?;
         // Checkout alone leaves worktrees for submodules absent from the new
         // checkpoint. Deinitialize the current set before switching.
+        links.phase("deinit");
         restore_checkpoint_step(repository_path, "deinit current submodules", &["submodule", "deinit", "--all", "--force"])
             .map_err(|detail| format!("Could not deinitialize current submodules. HEAD was not changed, but the workspace may need Submodule update --init --recursive. Git said: {detail}"))?;
+        links.checkpoint();
+        links.phase("checkout");
         restore_checkpoint_checkout(repository_path, &oid, branch.as_deref())?;
+        links.phase("sync");
         restore_checkpoint_step(repository_path, "sync submodule urls", &["submodule", "sync", "--recursive"])?;
         // Old gitlinks can become untracked paths only after checkout.
+        links.phase("clean_after");
         restore_checkpoint_clean_untracked(&targets[0].to_string_lossy(), "after-checkout")?;
+        links.phase("update");
         restore_checkpoint_step_with_timeout(
             repository_path,
             "init/update submodules",
@@ -306,11 +316,15 @@ fn restore_exact_checkpoint_locked(repository_path: &str, commit_id: &str, branc
         ).map_err(|detail| format!("Checkpoint {oid} was checked out, but submodule update failed (maximum update time: {RESTORE_SUBMODULE_UPDATE_TIMEOUT_LABEL}). Resolve the reported cause before retrying Clean checkout/Replace or Submodule update --init --recursive. Git said: {detail}"))?;
         // Re-enumerate the new initialized set, which may differ from the
         // previous checkpoint. Fail visibly; never continue after a reset error.
+        links.checkpoint();
+        links.phase("verify_update");
         let current_targets = restore_checkpoint_clean_targets(repository_path, "after-update")?;
+        links.phase("reset_children");
         restore_checkpoint_step(repository_path, "reset submodules hard", &["submodule", "foreach", "--recursive", "git reset --hard"])?;
         for path in current_targets.iter().rev() {
             restore_checkpoint_clean_untracked(&path.to_string_lossy(), "after-update")?;
         }
+        links.phase("verify");
         restore_checkpoint_verify(repository_path)
             .map_err(|detail| format!("Checkpoint {oid} verification found the workspace is not exact yet: {detail}"))?;
         Ok(())
@@ -392,7 +406,7 @@ fn clean_branch_from_upstream_inner(repository_path: String, branch: String, ups
         // Keep the old local branch pointer until the existing recursive clean
         // checkout succeeds. A failed submodule update must not silently report
         // success or move that branch past an incomplete restore.
-        restore_exact_checkpoint_locked(&repository_path, &oid, None)
+        restore_exact_checkpoint_locked(&repository_path, &oid, None, "replace_from_upstream")
             .map_err(|e| format!("Replacing {branch} from {upstream} did not complete. The local branch pointer was not reset. {e}"))?;
         let repo = internal_repository(&repository_path)?;
         if !repo.head_detached().unwrap_or(false) || repo.head().ok().and_then(|h| h.target()).map(|id| id.to_string()).as_deref() != Some(&oid) {
@@ -1178,6 +1192,7 @@ pub fn switch_branch(path: String, branch: String) -> Result<(), String> {
     let lock_handle = repo_write_lock(&path);
     let _lock = lock_handle.lock().unwrap();
     log_repo_write_lock_acquired(&path, "switch_branch", queue_started.elapsed());
+    let _links = submodule_recovery::LinkTrace::start(&path, "switch_branch");
     let repo = internal_repository(&path)?;
     let branch = branch.trim();
     if branch.is_empty() { return Err("Branch name cannot be empty".into()); }

@@ -104,6 +104,7 @@ pub(in crate::repository) fn sync_repository_inner(repository_path: String, acti
                 return Err("Pull requires a merge; only fast-forward pull is allowed".into());
             }
             if analysis.is_fast_forward() {
+                let _links = submodule_recovery::LinkTrace::start(&repository_path, "pull");
                 // Let Git perform its own transactional fast-forward instead
                 // of moving refs manually before checkout.  If checkout cannot
                 // be completed, Git leaves the original branch/index/worktree
