@@ -11,10 +11,10 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261220-link">
-  <link rel="stylesheet" href="settings.css?v=20261220-link">
-  <link rel="stylesheet" href="polarion.css?v=20261220-link">
-  <link rel="stylesheet" href="text-selection.css?v=20261220-link">
+  <link rel="stylesheet" href="styles.css?v=20261221-console">
+  <link rel="stylesheet" href="settings.css?v=20261221-console">
+  <link rel="stylesheet" href="polarion.css?v=20261221-console">
+  <link rel="stylesheet" href="text-selection.css?v=20261221-console">
 </head>
 <body>
   <div id="startupIntro" class="startup-intro" hidden>
@@ -25,7 +25,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261220-link"></script>
+  <script src="startup-intro.js?v=20261221-console"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -352,8 +352,8 @@
     <div id="operationToast" class="operation-toast" hidden role="status"></div>
   </div>
 
-  <dialog id="commandPalette" class="command-palette">
-    <form method="dialog">
+  <dialog id="commandPalette" class="command-palette" aria-label="Git console">
+    <form method="dialog" id="consoleWorkspace">
       <div class="command-tabs">
         <button type="button" class="command-tab active" data-mode="console">Terminal</button>
         <button type="button" class="command-tab" data-mode="commands">App actions</button>
@@ -366,7 +366,7 @@
       </div>
       <div id="commandModeOptions" class="command-mode-options">
         <span id="commandModeHint"></span>
-        <button type="button" id="commandAddSaved" class="command-clear" title="Save a reusable action made of one or more commands" hidden>＋ Save action</button>
+        <button type="button" id="commandAddSaved" class="command-clear" title="Save action with one or more commands" hidden>＋ New action</button>
       </div>
       <div id="terminalScopeBar" class="terminal-scope-bar" hidden>
         <span class="terminal-scope-caption">RUN IN</span>
@@ -391,8 +391,22 @@
         <button type="button" data-terminal-fill="gh pr status">Pull requests</button>
       </div>
       <div id="commandGitHints" class="command-git-hints" hidden></div>
-      <div id="commandList" class="command-list" aria-live="polite"></div>
+      <div class="console-body">
+        <nav id="actionCategories" aria-label="Action categories" hidden></nav>
+        <div id="commandList" class="command-list" aria-live="polite"></div>
+      </div>
       <div class="command-help" id="commandHelp">↑↓ to navigate · Enter to run · Esc to close</div>
+    </form>
+    <form id="actionEditor" hidden>
+      <header><h2 id="editorTitle">Edit saved action</h2><button class="command-close" type="button" data-cancel-editor aria-label="Close editor">×</button></header>
+      <label for="actionName">Action name</label>
+      <input id="actionName" required autocomplete="off" placeholder="e.g. Review before push">
+      <div class="editor-caption"><label for="actionCommands">Commands</label><span id="actionCount"></span></div>
+      <textarea id="actionCommands" required spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="git status --short --branch&#10;git diff --staged --stat"></textarea>
+      <small>One command per line. Commands run in order and stop at the first failure.</small>
+      <div id="actionWarning" hidden></div>
+      <div id="actionValidation" role="alert" hidden></div>
+      <footer><span>Saving does not run commands.</span><button type="button" data-cancel-editor>Cancel</button><button type="submit" class="primary">Save action</button></footer>
     </form>
   </dialog>
 
@@ -896,6 +910,8 @@
           <summary>Terminal and App actions (⌘ or Ctrl/Cmd+K)</summary>
           <p><b>Terminal tab</b> — the default tab. Run shell commands such as <code>git status</code>, <code>git remote -v</code>, <code>gh pr status</code>, <code>pwd</code>, <code>ls</code> (macOS) or <code>dir</code> (Windows), and see their real output. “Run in” shows the exact working directory; use its selector to choose another valid location. Git itself treats commands such as <code>git log</code> as repository-wide even when run from a subfolder; use the “Status here”, “History here” and “Diff here” shortcuts when you want a path filter. “Use again” edits an earlier command, and Copy/Copy all shares diagnostic output. Bare Git subcommands such as <code>status</code> still work. Potentially destructive commands ask for confirmation. Interactive prompts are disabled so a command cannot leave the application frozen waiting for invisible input.</p>
           <p><b>App actions tab</b> — a searchable list of everything this app can do. Type what you want ("commit", "merge", "push submodule"); actions relevant to what's currently selected are boosted to the top.</p>
+          <p>Type <code>git sta</code> in Terminal for examples with descriptions. Choose a suggestion to fill the input. Press Run or Enter to execute.</p>
+          <p><b>Saved actions</b> groups your own commands and included presets. Select Edit to change the name or commands in one place. Run uses the directory shown above the list.</p>
         </details>
         <details>
           <summary>Remotes</summary>
@@ -1071,38 +1087,39 @@
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261220-link"></script>
-  <script src="settings.js?v=20261220-link"></script>
-  <script src="polarion.js?v=20261220-link"></script>
-  <script src="console-context.js?v=20261220-link"></script>
-  <script src="graph-model.js?v=20261220-link"></script>
-  <script src="submodule-health.js?v=20261220-link"></script>
-  <script src="submodule-state.js?v=20261220-link"></script>
-  <script src="submodule-versions.js?v=20261220-link"></script>
-  <script src="inspect-network.js?v=20261220-link"></script>
-  <script src="submodule-location.js?v=20261220-link"></script>
-  <script src="module-inspect.js?v=20261220-link"></script>
-  <script src="local-diff.js?v=20261220-link"></script>
-  <script src="item-selection.js?v=20261220-link"></script>
-  <script src="working-tree-selection.js?v=20261220-link"></script>
-  <script src="local-cleanup.js?v=20261220-link"></script>
-  <script src="local-drive.js?v=20261220-link"></script>
-  <script src="pr-status.js?v=20261220-link"></script>
-  <script src="refresh-coordinator.js?v=20261220-link"></script>
-  <script src="comparison-folder-filter.js?v=20261220-link"></script>
-  <script src="comparison-diagnostics.js?v=20261220-link"></script>
-  <script src="comparison-authors.js?v=20261220-link"></script>
-  <script src="comparison-csv.js?v=20261220-link"></script>
-  <script src="git-activity.js?v=20261220-link"></script>
-  <script src="comparison-session.js?v=20261220-link"></script>
-  <script src="comparison-navigation.js?v=20261220-link"></script>
-  <script src="panel-resize.js?v=20261220-link"></script>
-  <script src="submodule-compare-details.js?v=20261220-link"></script>
-  <script src="branch-reset.js?v=20261220-link"></script>
-  <script src="merge-preview.js?v=20261220-link"></script>
-  <script src="navigation-refresh.js?v=20261220-link"></script>
-  <script src="ipc-diagnostics.js?v=20261220-link"></script>
-  <script src="stashes.js?v=20261220-link"></script>
-  <script src="app.js?v=20261220-link"></script>
+  <script src="polarion-connection.js?v=20261221-console"></script>
+  <script src="settings.js?v=20261221-console"></script>
+  <script src="polarion.js?v=20261221-console"></script>
+  <script src="console-context.js?v=20261221-console"></script>
+  <script src="graph-model.js?v=20261221-console"></script>
+  <script src="submodule-health.js?v=20261221-console"></script>
+  <script src="submodule-state.js?v=20261221-console"></script>
+  <script src="submodule-versions.js?v=20261221-console"></script>
+  <script src="inspect-network.js?v=20261221-console"></script>
+  <script src="submodule-location.js?v=20261221-console"></script>
+  <script src="module-inspect.js?v=20261221-console"></script>
+  <script src="local-diff.js?v=20261221-console"></script>
+  <script src="item-selection.js?v=20261221-console"></script>
+  <script src="working-tree-selection.js?v=20261221-console"></script>
+  <script src="local-cleanup.js?v=20261221-console"></script>
+  <script src="local-drive.js?v=20261221-console"></script>
+  <script src="pr-status.js?v=20261221-console"></script>
+  <script src="refresh-coordinator.js?v=20261221-console"></script>
+  <script src="comparison-folder-filter.js?v=20261221-console"></script>
+  <script src="comparison-diagnostics.js?v=20261221-console"></script>
+  <script src="comparison-authors.js?v=20261221-console"></script>
+  <script src="comparison-csv.js?v=20261221-console"></script>
+  <script src="git-activity.js?v=20261221-console"></script>
+  <script src="comparison-session.js?v=20261221-console"></script>
+  <script src="comparison-navigation.js?v=20261221-console"></script>
+  <script src="panel-resize.js?v=20261221-console"></script>
+  <script src="submodule-compare-details.js?v=20261221-console"></script>
+  <script src="branch-reset.js?v=20261221-console"></script>
+  <script src="merge-preview.js?v=20261221-console"></script>
+  <script src="navigation-refresh.js?v=20261221-console"></script>
+  <script src="ipc-diagnostics.js?v=20261221-console"></script>
+  <script src="stashes.js?v=20261221-console"></script>
+  <script src="console-tools.js?v=20261221-console"></script>
+  <script src="app.js?v=20261221-console"></script>
 </body>
 </html>

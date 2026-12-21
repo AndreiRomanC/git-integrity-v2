@@ -436,12 +436,15 @@ test('Saved actions are a separate persistent command tab and appear in App acti
   assert.match(app, /function runSavedAction/);
   assert.match(app, /commands to run/i);
   assert.match(app, /state\.savedActions\.forEach/);
-  assert.match(app, /Saved action: \$\{action\.name\}/);
+  assert.match(app, /source: ConsoleTools\.isPreset\(action, DEFAULT_SAVED_ACTIONS\)/);
+  assert.match(html, /id="actionEditor"/);
+  assert.match(html, /textarea id="actionCommands"/);
   assert.match(app, /data-saved-run/);
   assert.match(app, /saved-run-primary/);
   assert.match(css, /danger-saved-action/);
   assert.match(css, /danger-run-primary/);
-  assert.match(app, /Saved action selected\. Press Run to execute it\./);
+  assert.match(app, /addOrEditSavedAction\(Number\(item\.dataset\.savedIndex\)\)/);
+  assert.doesNotMatch(app.slice(app.indexOf('function addOrEditSavedAction'), app.indexOf('async function deleteSavedAction')), /customPrompt|runSavedAction\(/);
   assert.match(css, /\.saved-command-actions \.saved-run-primary/);
 });
 

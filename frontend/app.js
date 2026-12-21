@@ -243,6 +243,7 @@ function normalizeSavedAction(item) {
   const cleaned = commands.map(command => String(command).trim()).filter(Boolean);
   if (!cleaned.length) return null;
   const normalized = { name: item.name.trim() || 'Untitled action', commands: cleaned };
+  if (item.custom === true) normalized.custom = true;
   if (item.danger === true) normalized.danger = true;
   if (typeof item.warning === 'string' && item.warning.trim()) normalized.warning = item.warning.trim();
   return normalized;
@@ -264,8 +265,8 @@ function loadSavedActions() {
     return saved;
   } catch { return []; }
 }
-function saveSavedActions() {
-  localStorage.setItem(SAVED_ACTIONS_KEY, JSON.stringify(state.savedActions));
+function saveSavedActions(actions = state.savedActions) {
+  localStorage.setItem(SAVED_ACTIONS_KEY, JSON.stringify(actions));
 }
 
 function loadRepositoryOrigins() {
@@ -11238,7 +11239,7 @@ refs.commitButton.addEventListener('click', async () => {
   }
 });
 
-// Actions and Terminal — two tabs sharing one input:
+// Actions and Terminal — three tabs sharing one input:
 //  - "App actions" is a context-aware palette over the app's own already-tested
 //    actions (no shell access) — suggestions depend on where you are (a
 //    submodule selected, a folder open…), each with a short explanation.
@@ -11332,7 +11333,7 @@ function buildCommands() {
     { id: 'fetchall', name: 'Fetch All Remotes', description: 'Download new commits/refs from every configured remote, not just the first one', keywords: 'multiple upstream mirror', tags: ['explorer', 'graph'], fn: () => fetchAllRemotes() },
     { id: 'fetch-project', name: 'Fetch Project + Submodules', description: 'Safe update: fetch parent remotes and initialized submodule origins without pull, checkout or branch changes', keywords: 'submodule update all refresh server safe', tags: ['explorer', 'graph'], fn: () => fetchProjectAndSubmodules() },
     { id: 'check-submodules', name: 'Check & repair submodules…', description: 'Scan the project and review missing checkouts or Git links before repairing selected modules.', keywords: 'submodule init initialize missing empty metadata repair reconnect health check', tags: ['explorer', 'graph', 'relevant'], fn: () => openSubmoduleHealth() },
-    { id: 'init-update-submodules', name: 'Submodule update --init --recursive', description: 'Update submodules recursively to their recorded commits. This can switch existing checkouts.', keywords: 'submodule init initialize recursive update empty missing metadata', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: initAndUpdateSubmodulesFromActions },
+    { id: 'init-update-submodules', name: 'Update submodules recursively', description: 'Update submodules recursively to their recorded commits. This can switch existing checkouts.', keywords: 'git submodule update --init --recursive initialize empty missing metadata', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: initAndUpdateSubmodulesFromActions },
     { id: 'branch-start', name: 'Find Shared Base Commit', description: 'Find the current merge-base against main and mark it on Branch Map. This can advance after merges; it is not necessarily the original branch start.', keys: '', keywords: 'merge-base parent start base fork origin/main', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: findBranchStartCommit },
     { id: 'stash', name: 'Stash Changes in Current Repository', description: 'Set aside changes only in the project or submodule currently being browsed', keys: 'Ctrl+Shift+S', tags: ['explorer'], fn: stashWork },
     { id: 'pop', name: 'View Stashes in Current Repository', description: 'View or restore saved changes for this project or submodule', keys: '', tags: ['explorer'], fn: popStash },
@@ -11369,12 +11370,13 @@ function buildCommands() {
     const commands = savedActionCommands(action);
     list.push({
       id: `saved-action-${index}`,
-      name: `Saved action: ${action.name}`,
+      name: action.name,
+      source: ConsoleTools.isPreset(action, DEFAULT_SAVED_ACTIONS) ? 'preset' : 'personal',
       description: commands.length === 1 ? commands[0] : `${commands.length} commands · ${commands.join(' → ')}`,
-      keywords: `custom saved preset macro ${commands.join(' ')}`,
+      keywords: `saved macro ${commands.join(' ')}`,
       tags: ['explorer', 'graph', 'commander'],
       keepOpen: true,
-      danger: action.danger === true,
+      danger: action.danger === true || commands.some(looksDestructiveTerminalCommand),
       fn: () => runSavedAction(action),
     });
   });
@@ -11384,152 +11386,60 @@ function buildCommands() {
 let commandPaletteOpen = false;
 let activeCommands = [];
 
-function scoreCommand(cmd, query, tags) {
-  const relevant = cmd.tags?.some(tag => tags.includes(tag)) ? 1 : 0;
-  if (!query) return relevant;
-  const haystack = `${cmd.name} ${cmd.description || ''} ${cmd.keywords || ''}`.toLowerCase();
-  if (!haystack.includes(query)) return -1;
-  const nameMatch = cmd.name.toLowerCase().startsWith(query) ? 2 : cmd.name.toLowerCase().includes(query) ? 1 : 0;
-  return relevant * 10 + nameMatch;
+let actionFilter = '';
+function previewGitInput(value) {
+  setConsoleMode('console');
+  setCommandInputValue(value);
+  $('#commandInput').focus();
+  renderGitHints();
 }
 
-// A word someone very plausibly typed expecting real git output (habit from a
-// terminal) rather than an app-action search — offered as a one-click "run
-// this as raw git instead" suggestion so forgetting the "$" prefix doesn't
-// silently fall back to fuzzy-matching app commands by unrelated description
-// text (e.g. "status" matching "Refresh Repository" because its description
-// happens to mention "status").
-// A small, plain-language git reference — not exhaustive, but covers what
-// someone unfamiliar with git actually reaches for. Powers both the "run as
-// git command" suggestion and the live "what comes next" flag hints while
-// typing a Git command in the Terminal.
-const GIT_COMMAND_HELP = {
-  status: { description: 'Shows what changed in your working folder — modified, staged, untracked files.', flags: [
-    { flag: '-s', desc: 'Short format — one compact line per file' },
-    { flag: '-b', desc: 'Also show the current branch and how far ahead/behind it is' },
-    { flag: '--ignored', desc: 'Also list files excluded by .gitignore' },
-  ] },
-  log: { description: 'Shows commit history, newest first.', flags: [
-    { flag: '--oneline', desc: 'One short line per commit instead of the full message' },
-    { flag: '-10', desc: 'Only the last 10 commits' },
-    { flag: '--graph', desc: 'Draw the branch/merge lines in text form' },
-    { flag: '--author=', desc: 'Only commits by a specific author' },
-    { flag: '-- <path>', desc: 'Only commits that touched this file/folder' },
-  ] },
-  diff: { description: 'Shows the exact line-by-line changes that aren\'t committed yet.', flags: [
-    { flag: '--staged', desc: 'Show only what\'s already staged (about to be committed)' },
-    { flag: 'HEAD~1', desc: 'Compare against the previous commit instead of the working copy' },
-    { flag: '-- <path>', desc: 'Limit the diff to one file/folder' },
-  ] },
-  add: { description: 'Stages a file — marks it to be included in the next commit.', flags: [
-    { flag: '.', desc: 'Stage everything changed in the current folder and below' },
-    { flag: '-A', desc: 'Stage everything in the whole repository, including deletions' },
-    { flag: '-p', desc: 'Choose which parts (hunks) of a file to stage, interactively' },
-  ] },
-  commit: { description: 'Records the currently staged changes as a new commit.', flags: [
-    { flag: '-m ""', desc: 'Provide the commit message inline instead of opening an editor' },
-    { flag: '-am ""', desc: 'Stage every already-tracked modified file AND commit, in one step' },
-    { flag: '--amend', desc: 'Edit the message/contents of the last commit instead of making a new one' },
-  ] },
-  branch: { description: 'Lists, creates, or deletes branches.', flags: [
-    { flag: '-a', desc: 'List local AND remote-tracking branches' },
-    { flag: '-d <name>', desc: 'Delete a branch that\'s already merged (safe)' },
-    { flag: '-D <name>', desc: '⚠ Force-delete a branch even if unmerged (can lose commits)' },
-    { flag: '-m <new>', desc: 'Rename the current branch' },
-  ] },
-  checkout: { description: 'Switches branches, or restores files to a previous state.', flags: [
-    { flag: '-b <name>', desc: 'Create a new branch and switch to it in one step' },
-    { flag: '-- <path>', desc: '⚠ Discard local edits to this file, restoring it from the last commit' },
-  ] },
-  switch: { description: 'Switches to a different branch (the modern, safer alternative to checkout).', flags: [
-    { flag: '-c <name>', desc: 'Create a new branch and switch to it' },
-  ] },
-  merge: { description: 'Brings another branch\'s commits into the one you\'re on.', flags: [
-    { flag: '--no-ff', desc: 'Always create a merge commit, even if a fast-forward is possible' },
-    { flag: '--abort', desc: 'Cancel a merge that has conflicts, back to the pre-merge state' },
-  ] },
-  rebase: { description: '⚠ Replays your commits on top of another branch, rewriting history. Avoid on commits you\'ve already pushed/shared.', flags: [
-    { flag: '--abort', desc: 'Cancel an in-progress rebase, back to how it was before' },
-    { flag: '--continue', desc: 'Continue after resolving a conflict' },
-  ] },
-  reset: { description: 'Moves the current branch pointer — how destructive depends on the flag.', flags: [
-    { flag: 'HEAD -- <path>', desc: 'Unstage a file, keep its edits on disk (safe)' },
-    { flag: '--soft HEAD~1', desc: 'Undo the last commit, keep everything staged' },
-    { flag: '--hard HEAD', desc: '⚠ Discard ALL local edits and staged changes — cannot be undone' },
-  ] },
-  clean: { description: '⚠ Deletes untracked files from disk — not recoverable from git afterward.', flags: [
-    { flag: '-n', desc: 'Dry run — show what WOULD be deleted, without deleting anything' },
-    { flag: '-fd', desc: '⚠ Actually delete untracked files AND untracked folders' },
-  ] },
-  remote: { description: 'Lists or manages configured remotes (like "origin").', flags: [
-    { flag: '-v', desc: 'Show the fetch/push URLs for each remote' },
-    { flag: 'add <name> <url>', desc: 'Add a new remote' },
-  ] },
-  fetch: { description: 'Downloads new commits/branches from a remote, without changing your files.', flags: [
-    { flag: '--all', desc: 'Fetch from every configured remote' },
-    { flag: '--prune', desc: 'Also remove local references to branches deleted on the remote' },
-  ] },
-  pull: { description: 'Fetches from a remote AND merges/fast-forwards into your current branch.', flags: [
-    { flag: '--ff-only', desc: 'Only proceed if it can fast-forward — refuse if it would need a real merge' },
-    { flag: '--rebase', desc: 'Replay your local commits on top instead of merging' },
-  ] },
-  push: { description: 'Uploads your local commits to a remote branch.', flags: [
-    { flag: '-u origin <branch>', desc: 'Push and remember this as the branch\'s default upstream' },
-    { flag: '--force-with-lease', desc: '⚠ Overwrite the remote branch, but refuse if someone else pushed since your last fetch' },
-    { flag: '--force', desc: '⚠⚠ Overwrite the remote branch unconditionally — can destroy others\' work' },
-  ] },
-  show: { description: 'Shows the full details (message + diff) of one commit.', flags: [
-    { flag: 'HEAD', desc: 'Show the most recent commit' },
-    { flag: '--stat', desc: 'Show only which files changed and by how much, not the full diff' },
-  ] },
-  blame: { description: 'Shows who last changed each line of a file, and in which commit.', flags: [
-    { flag: '-- <path>', desc: 'The file to blame (required)' },
-  ] },
-  tag: { description: 'Lists or creates tags (named pointers to a specific commit).', flags: [
-    { flag: '-a <name> -m ""', desc: 'Create an annotated tag with a message' },
-    { flag: '-d <name>', desc: 'Delete a local tag' },
-  ] },
-  stash: { description: 'Temporarily sets aside uncommitted changes so your working folder is clean.', flags: [
-    { flag: 'list', desc: 'Show all saved stashes' },
-    { flag: 'pop', desc: 'Restore the most recent stash and remove it from the list' },
-    { flag: 'drop', desc: 'Delete the most recent stash without restoring it' },
-  ] },
-  reflog: { description: 'Shows a log of everywhere HEAD has pointed — a safety net to recover "lost" commits.', flags: [] },
-  submodule: { description: 'Manages submodules (nested repositories inside this one).', flags: [
-    { flag: 'status', desc: 'Show the commit each submodule is on, and whether it\'s changed' },
-    { flag: 'update --init --recursive', desc: 'Fetch and check out every submodule at the commit the parent expects' },
-    { flag: 'foreach "<cmd>"', desc: 'Run a shell command inside every submodule' },
-  ] },
-  'ls-files': { description: 'Lists files git is tracking.', flags: [] },
-};
-const GIT_SUBCOMMAND_HINTS = new Set(Object.keys(GIT_COMMAND_HELP));
+function actionSource(cmd) {
+  if (cmd.source === 'personal') return 'Mine';
+  if (cmd.source === 'preset') return 'Preset';
+  return 'Built-in';
+}
 
 function renderCommandList(query) {
   const ctx = currentConsoleContext();
-  const q = query.trim().toLowerCase();
-  const scored = activeCommands.map(cmd => ({ cmd, score: scoreCommand(cmd, q, ctx.tags) })).filter(entry => entry.score >= 0);
-  scored.sort((a, b) => b.score - a.score);
+  const groups = ConsoleTools.groupActions(activeCommands, query, ctx.tags);
+  if (!groups.some(group => group.id === actionFilter)) actionFilter = '';
   const list = $('#commandList');
-  // Recognize both "add ." and "git add ." — either way of typing it should
-  // surface the "run as raw git" suggestion.
-  const words = q.split(/\s+/).filter(Boolean);
-  const gitWords = words[0] === 'git' ? words.slice(1) : words;
-  const gitArgsText = words[0] === 'git' ? query.trim().replace(/^git\s+/i, '') : query.trim();
-  const gitHint = gitWords[0] && GIT_SUBCOMMAND_HINTS.has(gitWords[0]) ? `<div class="command-item selected raw-git-item" data-raw-git-suggest="${esc(gitArgsText)}">
-    <div class="command-item-head"><span class="command-name">▸ Run as git command: git ${esc(gitArgsText)}</span><span class="command-keys">Enter</span></div>
-    <span class="command-desc">Looks like a git subcommand — run it directly and see real output</span>
-  </div>` : '';
-  list.innerHTML = gitHint + (scored.map(({ cmd, score }, i) => `<div class="command-item ${i === 0 && !gitHint ? 'selected' : ''} ${score >= 10 ? 'relevant' : ''} ${cmd.danger ? 'danger-command-item' : ''}" data-cmd-id="${esc(cmd.id)}">
-    <div class="command-item-head"><span class="command-name">${esc(cmd.name)}</span>${cmd.keys ? `<span class="command-keys">${esc(cmd.keys)}</span>` : ''}</div>
-    <span class="command-desc">${esc(cmd.description || '')}</span>
-  </div>`).join('') || (gitHint ? '' : '<div class="command-item" style="text-align:center;color:#6b7f96;">No matching commands</div>'));
+  const menu = $('#actionCategories');
+  const category = (id, name, count) => `<button type="button" data-category="${id}" aria-pressed="${actionFilter === id}">${esc(name)}<span>${count}</span></button>`;
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+  menu.innerHTML = category('', 'All actions', total) + groups.map(group => category(group.id, group.title, group.items.length)).join('');
+  const text = query.trim();
+  const isGit = /^git(?:\s|$)/i.test(text);
+  const preview = !actionFilter && (isGit || ConsoleTools.bare.includes(text.split(/\s/)[0]));
+  const full = isGit ? text : `git ${text}`;
+  const hint = preview ? `<div class="command-item selected raw-git-item" data-raw-git-suggest="${esc(full)}">
+    <div class="command-item-head"><span class="command-name">${esc(full)}</span><span class="command-keys">Open in Terminal ↵</span></div>
+    <span class="command-desc">Review the command and its options before running.</span></div>` : '';
+  let selected = preview;
+  list.innerHTML = hint + groups.filter(group => !actionFilter || group.id === actionFilter).map(group =>
+    `<h3 class="action-section">${esc(group.title)}</h3>` + group.items.map(({ cmd }) => {
+      const current = !selected;
+      selected = true;
+      return `<div class="command-item ${current ? 'selected' : ''} ${cmd.danger ? 'danger-command-item' : ''}" data-cmd-id="${esc(cmd.id)}">
+        <div class="command-item-head"><span class="command-name">${esc(cmd.name)}</span>
+        ${cmd.keys ? `<span class="command-keys">${esc(cmd.keys)}</span>` : ''}
+        <span class="action-origin ${cmd.source || ''}">${actionSource(cmd)}</span></div>
+        <span class="command-desc" title="${esc(cmd.description)}">${esc(cmd.description)}</span>
+      </div>`;
+    }).join('')).join('') || '<div class="console-empty">No actions match this search.</div>';
+  list.scrollTop = 0;
 }
+$('#actionCategories').addEventListener('click', event => {
+  const item = event.target.closest('[data-category]');
+  if (!item) return;
+  actionFilter = item.dataset.category;
+  renderCommandList($('#commandInput').value);
+  $('#commandInput').focus();
+});
 
 function savedActionCommands(action) {
   return normalizeSavedAction(action)?.commands || [];
-}
-function splitSavedActionCommandText(text) {
-  return text.split(/\n|&&/).map(command => command.trim()).filter(Boolean);
 }
 async function runSavedAction(action) {
   const normalized = normalizeSavedAction(action);
@@ -11554,50 +11464,110 @@ async function runSavedAction(action) {
 }
 
 function renderSavedActions(query = '') {
-  const list = $('#commandList'); list.classList.remove('console-transcript');
+  const list = $('#commandList');
+  list.classList.remove('console-transcript');
   const q = query.trim().toLowerCase();
   const rows = state.savedActions
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !q || `${item.name} ${savedActionCommands(item).join(' ')}`.toLowerCase().includes(q));
-  list.innerHTML = rows.map(({ item, index }, rowIndex) => `<div class="command-item saved-command-item ${item.danger ? 'danger-saved-action' : ''} ${rowIndex === 0 ? 'selected' : ''}" data-saved-index="${index}" title="Select this saved action. Use Run to execute it.">
-    <div class="saved-command-main"><span class="command-name">${esc(item.name)}</span>
-      <span class="command-desc">${esc(savedActionCommands(item).length === 1 ? savedActionCommands(item)[0] : `${savedActionCommands(item).length} commands · ${savedActionCommands(item).join('  →  ')}`)}</span>
-      ${item.danger ? `<span class="saved-command-warning">${esc(item.warning || 'Dangerous action — review before running.')}</span>` : ''}
+    .map((item, index) => ({
+      index, item, preset: ConsoleTools.isPreset(item, DEFAULT_SAVED_ACTIONS),
+      danger: item.danger || item.commands.some(looksDestructiveTerminalCommand),
+    }))
+    .filter(({ item }) => !q || [item.name, ...item.commands].join(' ').toLowerCase().includes(q))
+    .sort((a, b) => Number(!!a.danger) - Number(!!b.danger) || Number(a.preset) - Number(b.preset));
+  list.innerHTML = rows.map(({ item, index, preset, danger }, rowIndex) => `<div class="command-item saved-command-item ${danger ? 'danger-saved-action' : ''} ${rowIndex === 0 ? 'selected' : ''}" data-saved-index="${index}">
+    <div class="saved-command-main">
+      <div class="command-item-head"><span class="command-name">${esc(item.name)}</span><span class="action-origin ${preset ? 'preset' : 'personal'}">${preset ? 'Preset' : 'Mine'}</span></div>
+      <span class="command-desc" title="${esc(item.commands.join('\n'))}">${item.commands.length > 1 ? `${item.commands.length} commands · ` : ''}${esc(item.commands.join('  →  '))}</span>
+      ${danger ? `<span class="saved-command-warning">${esc(item.warning || 'Review these commands before running.')}</span>` : ''}
     </div>
-    <span class="saved-command-actions"><button type="button" class="saved-run-primary ${item.danger ? 'danger-run-primary' : ''}" data-saved-run="${index}" title="Run this saved action in the selected scope">Run</button><button type="button" data-saved-edit="${index}">Edit</button><button type="button" class="danger" data-saved-delete="${index}">Delete</button></span>
-  </div>`).join('') || '<div class="command-item" style="text-align:center;color:#6b7f96;">No saved actions yet. Press ＋ Save to add a named command group.</div>';
+    <span class="saved-command-actions"><button type="button" data-saved-edit="${index}">Edit</button><button type="button" class="saved-run-primary ${danger ? 'danger-run-primary' : ''}" data-saved-run="${index}" title="Run in the directory shown above">Run</button><button type="button" class="danger" data-saved-delete="${index}">Delete</button></span>
+  </div>`).join('') || `<div class="console-empty">${q ? 'No saved actions match this search.' : 'Choose New action to save your first command.'}</div>`;
+  list.scrollTop = 0;
 }
 
-async function addOrEditSavedAction(index = -1) {
-  const existing = index >= 0 ? state.savedActions[index] : null;
-  const existingCommands = savedActionCommands(existing);
-  const name = await customPrompt('Name for this saved action:', existing?.name || '', { title: existing ? 'Edit saved action' : 'Save action', okLabel: 'Next' });
-  if (name == null) return;
-  const trimmedName = name.trim();
-  if (!trimmedName) return status('Saved action needs a name.', 'error');
-  const defaultCommands = existingCommands.length ? existingCommands.join('\n') : $('#commandInput').value.trim();
-  const commandText = await customPrompt('Commands to run, one per line. You can also separate simple commands with &&. They run in order and stop on first failure:', defaultCommands, { title: existing ? 'Edit saved action commands' : 'Save action commands', okLabel: existing ? 'Save' : 'Add', multiline: true });
-  if (commandText == null) return;
-  const commands = splitSavedActionCommandText(commandText);
-  if (!commands.length) return status('Saved action needs at least one command.', 'error');
-  const item = { name: trimmedName, commands };
-  if (existing?.danger) item.danger = true;
-  if (existing?.warning) item.warning = existing.warning;
-  if (existing) state.savedActions.splice(index, 1, item); else state.savedActions.push(item);
-  saveSavedActions();
-  setConsoleMode('saved');
-  activeCommands = buildCommands();
-  renderSavedActions($('#commandInput').value);
-  status(existing ? 'Saved action updated.' : 'Saved action added.');
+let editingAction = -1;
+function updateActionEditor() {
+  const commands = ConsoleTools.splitCommands($('#actionCommands').value);
+  const existing = state.savedActions[editingAction];
+  $('#actionCount').textContent = `${commands.length} command${commands.length === 1 ? '' : 's'}`;
+  const warning = $('#actionWarning');
+  warning.hidden = !existing?.danger && !commands.some(looksDestructiveTerminalCommand);
+  warning.textContent = existing?.danger && existing.commands.join('\n') === $('#actionCommands').value && existing.warning ||
+    'These commands may overwrite or delete data. Review them carefully before running.';
+  $('#actionValidation').hidden = true;
 }
+function addOrEditSavedAction(index = -1) {
+  const existing = state.savedActions[index];
+  if (index >= 0 && !existing) return;
+  editingAction = index;
+  $('#editorTitle').textContent = existing ? 'Edit saved action' : 'New saved action';
+  $('#actionName').value = existing?.name || '';
+  $('#actionCommands').value = existing ? existing.commands.join('\n') : '';
+  $('#consoleWorkspace').hidden = true;
+  $('#actionEditor').hidden = false;
+  updateActionEditor();
+  $(existing ? '#actionCommands' : '#actionName').focus();
+  $('#actionCommands').setSelectionRange(0, 0);
+  $('#actionCommands').scrollTop = 0;
+}
+function closeActionEditor() {
+  editingAction = -1;
+  $('#actionEditor').hidden = true;
+  $('#consoleWorkspace').hidden = false;
+  if (commandPaletteOpen) $('#commandInput').focus();
+}
+$('#actionEditor').addEventListener('input', updateActionEditor);
+$('#actionEditor').addEventListener('click', e => {
+  if (e.target.closest('[data-cancel-editor]')) closeActionEditor();
+});
+$('#actionEditor').addEventListener('submit', event => {
+  event.preventDefault();
+  const existing = state.savedActions[editingAction];
+  const name = $('#actionName').value.trim();
+  const text = $('#actionCommands').value;
+  const unchanged = existing && text === existing.commands.join('\n');
+  const commands = unchanged ? existing.commands : ConsoleTools.splitCommands(text);
+  const error = $('#actionValidation');
+  if (!name || !commands.length) {
+    error.textContent = name ? 'Enter commands to run.' : 'Enter an action name.';
+    error.hidden = false;
+    $(name ? '#actionCommands' : '#actionName').focus();
+    return;
+  }
+  const item = { name, commands };
+  if (!existing || existing.custom || !unchanged || existing.name !== name) item.custom = true;
+  if (existing?.danger) item.danger = true;
+  if (existing?.warning && unchanged) item.warning = existing.warning;
+  const next = state.savedActions.slice();
+  const index = existing ? editingAction : next.length;
+  next[index] = item;
+  try { saveSavedActions(next); }
+  catch {
+    error.textContent = 'Could not save this action. Check available local storage.';
+    error.hidden = false;
+    return;
+  }
+  state.savedActions = next;
+  closeActionEditor();
+  activeCommands = buildCommands();
+  setCommandInputValue('');
+  renderSavedActions();
+  const saved = $('#commandList').querySelector(`[data-saved-index="${index}"]`);
+  $('#commandList .selected')?.classList.remove('selected');
+  saved.classList.add('selected');
+  saved.scrollIntoView({ block: 'nearest' });
+  status(existing ? 'Saved action updated.' : 'Saved action added.');
+});
 
 async function deleteSavedAction(index) {
   const item = state.savedActions[index];
   if (!item) return;
   const ok = await customConfirm(`Delete saved action "${item.name}"?`, { title: 'Delete saved action', danger: true, okLabel: 'Delete' });
   if (!ok) return;
-  state.savedActions.splice(index, 1);
-  saveSavedActions();
+  const remaining = state.savedActions.filter((_, i) => i !== index);
+  try { saveSavedActions(remaining); }
+  catch { return status('Could not delete the saved action.', 'error'); }
+  state.savedActions = remaining;
   activeCommands = buildCommands();
   renderSavedActions($('#commandInput').value);
   status('Saved action deleted.');
@@ -11619,7 +11589,8 @@ function normalizeTerminalCommand(input) {
 }
 function looksDestructiveTerminalCommand(command) {
   // Redirection writes to disk even when the program itself sounds read-only.
-  return DESTRUCTIVE_TERMINAL_PATTERN.test(command) || />/.test(command);
+  return DESTRUCTIVE_TERMINAL_PATTERN.test(command) || />/.test(command) ||
+    /^git\s+(?:stash\s+(?:drop|clear)\b|restore\s+(?:(?!.*--staged\b)|(?=.*--worktree\b))|checkout\s+--\s|tag\s+-d\b|submodule\s+update\b.*--force\b)/i.test(command);
 }
 
 // Build a context-bound model of every valid working directory. The pure model
@@ -11679,6 +11650,7 @@ function colorizeGitOutput(text) {
 }
 
 function renderConsoleTranscript() {
+  if (state.consoleMode !== 'console') return;
   $('#commandRun').disabled = !!state.consoleCommandRunning;
   const list = $('#commandList'); list.classList.add('console-transcript');
   list.innerHTML = state.consoleTranscript.map((entry, index) => {
@@ -11720,6 +11692,7 @@ async function copyText(text, successMessage) {
 
 function setCommandInputValue(value) {
   const input = $('#commandInput'); input.value = value;
+  if (!value) $('#commandGitHints').hidden = true;
   state.consoleDrafts[state.consoleMode] = value;
   input.setSelectionRange(value.length, value.length);
 }
@@ -11815,14 +11788,8 @@ async function runTerminalFromConsole(input, options = {}) {
   return entry.result;
 }
 
-// Live "what comes next" helper while typing a Git command in the Terminal — shows the
-// recognized subcommand's plain-language description plus its common flags
-// (click to append), or, while still typing the subcommand itself, matching
-// subcommand names to autocomplete. Aimed squarely at someone who doesn't
-// already have git's flags memorized.
-// Extra subcommand names worth typo-correcting even though they don't have
-// their own flag reference above.
-const KNOWN_GIT_SUBCOMMANDS = [...Object.keys(GIT_COMMAND_HELP), 'init', 'clone', 'config', 'describe', 'worktree', 'revert', 'bisect', 'cherry-pick', 'archive', 'rm', 'mv', 'gc', 'apply'];
+// Live "what comes next" helper in the Terminal.
+const KNOWN_GIT_SUBCOMMANDS = ConsoleTools.bare;
 
 function levenshtein(a, b) {
   const dp = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -11833,9 +11800,9 @@ function levenshtein(a, b) {
   return dp[a.length][b.length];
 }
 function closestGitSubcommand(word) {
-  if (word.length < 2) return null;
+  if (word.length < 2 || word.length > 24) return null;
   let best = null; let bestDist = Infinity;
-  for (const name of KNOWN_GIT_SUBCOMMANDS) {
+  for (const name of ConsoleTools.names) {
     const dist = levenshtein(word, name);
     if (dist < bestDist) { bestDist = dist; best = name; }
   }
@@ -11846,48 +11813,38 @@ function closestGitSubcommand(word) {
 
 function renderGitHints() {
   const box = $('#commandGitHints');
-  if (state.consoleMode !== 'console') { box.hidden = true; return; }
   const raw = $('#commandInput').value;
-  const words = raw.split(/\s+/).filter(Boolean);
-  const hasGitPrefix = words[0]?.toLowerCase() === 'git';
-  const sub = words[hasGitPrefix ? 1 : 0]?.toLowerCase();
-  if (!sub) { box.hidden = true; return; }
-  const entry = GIT_COMMAND_HELP[sub];
-  if (!entry) {
-    // Arbitrary shell commands should not receive irrelevant Git typo hints.
-    // Only a literal `git ...` or a prefix of a known bare Git subcommand
-    // participates in the Git helper.
-    const matches = words.length === (hasGitPrefix ? 2 : 1) ? Object.keys(GIT_COMMAND_HELP).filter(name => name.startsWith(sub)) : [];
-    if (matches.length) {
-      box.hidden = false;
-      box.innerHTML = `<div class="hint-subcommands">${matches.map(name => `<button type="button" class="hint-sub" data-fill-sub="${esc(`git ${name}`)}">git ${esc(name)}</button>`).join('')}</div>`;
-      return;
-    }
-    // Not a known subcommand, and not a prefix of one either — check for a typo.
-    const suggestion = hasGitPrefix && !KNOWN_GIT_SUBCOMMANDS.includes(sub) ? closestGitSubcommand(sub) : null;
-    if (suggestion) {
-      const corrected = ['git', suggestion, ...words.slice(2)].join(' ');
-      box.hidden = false;
-      box.innerHTML = `<div class="hint-typo">Did you mean <button type="button" class="hint-sub" data-fill-sub="${esc(corrected)}">${esc(corrected)}</button>?</div>`;
-      return;
-    }
-    box.hidden = true; return;
+  const rows = state.consoleMode === 'console' ? ConsoleTools.suggestions(raw) : [];
+  const typo = !rows.length && state.consoleMode === 'console' && raw.match(/^\s*git\s+([a-z-]+)(\s.*)?$/i);
+  if (typo && !ConsoleTools.names.includes(typo[1].toLowerCase())) {
+    const name = closestGitSubcommand(typo[1].toLowerCase());
+    if (name) rows.push({ command: 'git ' + name + (typo[2] || ''), description: 'Did you mean git ' + name + '? Check the spelling before running.' });
   }
-  const already = new Set(words.slice(hasGitPrefix ? 2 : 1).map(w => w.split('=')[0]));
-  const flags = entry.flags.filter(f => !already.has(f.flag.split(/[\s=]/)[0]));
-  box.hidden = false;
-  box.innerHTML = `<p class="hint-desc"><b>git ${esc(sub)}</b> — ${esc(entry.description)}</p>${flags.length ? `<div class="hint-flags">${flags.map(f => `<button type="button" class="hint-flag" data-append-flag="${esc(f.flag)}"><b>${esc(f.flag)}</b><span>${esc(f.desc)}</span></button>`).join('')}</div>` : ''}`;
+  box.hidden = !rows.length;
+  const partial = (!rows[0]?.current && /^\s*(?:git\s+)?[a-z-]+$/i.test(raw) && raw.trim() !== 'git') ||
+    (/\s-[\w-]*$/.test(raw) && rows[0]?.command !== raw.trim());
+  box.innerHTML = rows.map((row, i) => {
+    const content = `<b>${esc(row.command)}</b><span>${row.warning ? 'Caution · ' : ''}${esc(row.description)}</span>`;
+    const style = `git-example${row.warning ? ' caution' : ''}`;
+    if (row.current) return `<div class="${style} current">${content}</div>`;
+    const complete = partial && !row.warning && !typo && row.command.startsWith('git ' + raw.trim().replace(/^git\s+/i, '')) &&
+      (i === 0 || (i === 1 && rows[0].current));
+    return `<button type="button" class="${style}" data-fill-sub="${esc(row.command)}" ${complete ? 'data-complete' : ''}>${content}</button>`;
+  }).join('');
+  box.scrollTop = 0;
 }
-$('#commandGitHints').addEventListener('click', (e) => {
-  const fillSub = e.target.closest('[data-fill-sub]');
-  if (fillSub) { $('#commandInput').value = `${fillSub.dataset.fillSub} `; $('#commandInput').focus(); renderGitHints(); return; }
-  const appendFlag = e.target.closest('[data-append-flag]');
-  if (appendFlag) {
-    const input = $('#commandInput');
-    const sep = input.value === '' || input.value.endsWith(' ') ? '' : ' ';
-    input.value = `${input.value}${sep}${appendFlag.dataset.appendFlag} `;
-    input.focus(); renderGitHints();
-  }
+$('#commandGitHints').addEventListener('click', event => {
+  const button = event.target.closest('[data-fill-sub]');
+  if (!button) return;
+  const text = button.dataset.fillSub;
+  const field = text.search(/<[^>]+>/);
+  // Never send a template field to the shell as a redirection.
+  const value = field < 0 ? text + ' ' : text.slice(0, field);
+  const input = $('#commandInput');
+  setCommandInputValue(value + (value.endsWith('"') ? '"' : ''));
+  input.focus();
+  input.setSelectionRange(value.length, value.length);
+  renderGitHints();
 });
 
 function setConsoleMode(mode) {
@@ -11899,41 +11856,43 @@ function setConsoleMode(mode) {
     input.value = state.consoleDrafts[mode] || '';
   }
   document.querySelectorAll('.command-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.mode === mode));
+  $('#actionCategories').hidden = mode !== 'commands';
+  if (previousMode !== mode) actionFilter = '';
   $('#terminalQuickCommands').hidden = mode !== 'console';
-  $('#terminalScopeBar').hidden = !['console', 'saved'].includes(mode);
+  $('#terminalScopeBar').hidden = mode === 'commands';
   $('#commandAddSaved').hidden = mode !== 'saved';
-  $('#commandInputLabel').textContent = mode === 'console' ? 'Command · type here' : mode === 'saved' ? 'Search saved actions' : 'Search app actions';
+  $('#commandInputLabel').textContent = mode === 'console' ? 'Command' : mode === 'saved' ? 'Search saved actions' : 'Search app actions';
   $('#commandRun').hidden = mode !== 'console';
   $('#commandPrompt').hidden = mode !== 'console';
   if (mode === 'console') {
-    $('#commandModeHint').textContent = 'Terminal keeps its own transcript and command draft. Use quick Git buttons or type any command.';
+    $('#commandModeHint').textContent = 'Type git to explore commands. Choose a suggestion to fill the input.';
     input.placeholder = 'Type a command… e.g. git status, pwd, gh pr status';
-    $('#commandHelp').textContent = '↑↓ history · Enter to run · “Run in” is the exact working directory · use “… here” shortcuts to path-filter Git';
+    $('#commandHelp').textContent = '↑↓ History   ·   Tab Complete a partial command   ·   Enter Run   ·   Esc Close';
     updateConsoleScopeLabel(); renderConsoleTranscript(); renderGitHints();
   } else if (mode === 'saved') {
-    $('#commandModeHint').textContent = 'Saved actions are your named command groups. They run in order and stop on the first failed command.';
+    $('#commandModeHint').textContent = 'Review or edit reusable commands. Run uses the directory below.';
     input.placeholder = 'Search saved actions…';
-    $('#commandHelp').textContent = 'Click a row to select · only Run executes in “Run in” · ＋ Save adds reusable commands';
+    $('#commandHelp').textContent = 'Select a row to edit   ·   Only Run executes commands';
     updateConsoleScopeLabel(); $('#commandGitHints').hidden = true; $('#commandClearTranscript').hidden = true; $('#commandCopyTranscript').hidden = true; renderSavedActions(input.value);
   } else {
     activeCommands = buildCommands();
-    $('#commandModeHint').textContent = 'App actions include built-in actions plus your Saved actions. Search by name or command.';
-    input.placeholder = 'Search app actions… (Cmd/Ctrl+K)';
-    $('#commandHelp').textContent = '↑↓ to navigate · Enter to run · Esc to close';
-    $('#commandScope').textContent = ''; $('#commandScope').title = ''; $('#commandList').classList.remove('console-transcript'); $('#commandGitHints').hidden = true; $('#commandClearTranscript').hidden = true; $('#commandCopyTranscript').hidden = true; renderCommandList(input.value);
+    $('#commandModeHint').textContent = currentConsoleContext().label;
+    input.placeholder = 'Search actions by name or command…';
+    $('#commandHelp').textContent = '↑↓ Navigate   ·   Enter Open or run   ·   Esc Close';
+    $('#commandList').classList.remove('console-transcript'); $('#commandGitHints').hidden = true; $('#commandClearTranscript').hidden = true; $('#commandCopyTranscript').hidden = true; renderCommandList(input.value);
   }
 }
 
 function openCommandPalette() {
   const input = $('#commandInput');
   commandPaletteOpen = true;
-  activeCommands = buildCommands();
   setConsoleMode(state.consoleMode || 'console');
   $('#commandPalette').showModal();
   input.focus();
 }
 function filterCommands(query) {
   if (isRawGitQuery(query)) { const terminalText = rawGitArgs(query); setConsoleMode('console'); setCommandInputValue(terminalText); renderGitHints(); return; }
+  actionFilter = '';
   renderCommandList(query);
 }
 function submitTerminalCommand() {
@@ -11955,27 +11914,34 @@ $('#commandInput').addEventListener('input', (e) => {
   filterCommands(e.target.value);
 });
 $('#commandInput').addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
   if (state.consoleMode === 'console') {
+    if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const first = $('#commandGitHints:not([hidden]) [data-complete]');
+      if (first && e.target.selectionStart === e.target.value.length) { e.preventDefault(); first.click(); }
+      return;
+    }
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitTerminalCommand(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); recallConsoleHistory(-1); renderGitHints(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); recallConsoleHistory(1); renderGitHints(); }
     return;
   }
-  if (state.consoleMode === 'saved') {
-    const items = Array.from($('#commandList').querySelectorAll('.command-item[data-saved-index]'));
-    const selected = items.find(i => i.classList.contains('selected'));
-    if (e.key === 'ArrowDown') { e.preventDefault(); const next = selected?.nextElementSibling || items[0]; items.forEach(i => i.classList.remove('selected')); next?.classList.add('selected'); next?.scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); const prev = selected?.previousElementSibling || items[items.length - 1]; items.forEach(i => i.classList.remove('selected')); prev?.classList.add('selected'); prev?.scrollIntoView({ block: 'nearest' }); }
-    else if (e.key === 'Enter') { e.preventDefault(); status('Saved action selected. Press Run to execute it.'); }
-    return;
-  }
-  const items = Array.from($('#commandList').querySelectorAll('.command-item'));
+  const items = Array.from($('#commandList').querySelectorAll('.command-item[data-cmd-id], [data-saved-index], [data-raw-git-suggest]'));
   const selected = items.find(i => i.classList.contains('selected'));
-  if (e.key === 'ArrowDown') { e.preventDefault(); const next = selected?.nextElementSibling || items[0]; items.forEach(i => i.classList.remove('selected')); next?.classList.add('selected'); next?.scrollIntoView({ block: 'nearest' }); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); const prev = selected?.previousElementSibling || items[items.length - 1]; items.forEach(i => i.classList.remove('selected')); prev?.classList.add('selected'); prev?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!items.length) return;
+    const target = items[(items.indexOf(selected) + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+    selected?.classList.remove('selected');
+    target.classList.add('selected');
+    target.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && state.consoleMode === 'saved') {
+    e.preventDefault();
+    if (selected) addOrEditSavedAction(Number(selected.dataset.savedIndex));
+  }
   else if (e.key === 'Enter') {
     e.preventDefault();
-    if (selected?.dataset.rawGitSuggest !== undefined) { runTerminalFromConsole(selected.dataset.rawGitSuggest); return; }
+    if (selected?.dataset.rawGitSuggest !== undefined) { previewGitInput(selected.dataset.rawGitSuggest); return; }
     const cmd = activeCommands.find(c => c.id === selected?.dataset.cmdId); if (cmd) { if (cmd.keepOpen) cmd.fn(); else { $('#commandPalette').close(); cmd.fn(); commandPaletteOpen = false; } }
   }
 });
@@ -11985,7 +11951,7 @@ $('#commandList').addEventListener('click', (e) => {
   const copy = e.target.closest('[data-console-copy]');
   if (copy) { const entry = state.consoleTranscript[Number(copy.dataset.consoleCopy)]; if (entry) copyText(consoleEntryAsText(entry), 'Command output copied.'); return; }
   const suggest = e.target.closest('[data-raw-git-suggest]');
-  if (suggest) { runTerminalFromConsole(suggest.dataset.rawGitSuggest); return; }
+  if (suggest) { previewGitInput(suggest.dataset.rawGitSuggest); return; }
   const savedRun = e.target.closest('[data-saved-run]');
   if (savedRun) { const item = state.savedActions[Number(savedRun.dataset.savedRun)]; if (item) runSavedAction(item); return; }
   const savedEdit = e.target.closest('[data-saved-edit]');
@@ -11994,9 +11960,7 @@ $('#commandList').addEventListener('click', (e) => {
   if (savedDelete) { deleteSavedAction(Number(savedDelete.dataset.savedDelete)); return; }
   const item = e.target.closest('.command-item');
   if (item?.dataset.savedIndex !== undefined) {
-    item.parentElement?.querySelectorAll('.command-item.selected').forEach(row => row.classList.remove('selected'));
-    item.classList.add('selected');
-    status('Saved action selected. Press Run to execute it.');
+    addOrEditSavedAction(Number(item.dataset.savedIndex));
     return;
   }
   if (item && item.dataset.cmdId) {
@@ -12011,7 +11975,10 @@ $('#commandScopeSelect').addEventListener('change', (event) => { selectConsoleSc
 $('#commandClearTranscript').addEventListener('click', () => { state.consoleTranscript = []; renderConsoleTranscript(); });
 $('#commandCopyTranscript').addEventListener('click', () => copyText(state.consoleTranscript.map(consoleEntryAsText).join('\n\n'), 'Terminal transcript copied.'));
 $('#closeCommandPalette').addEventListener('click', () => $('#commandPalette').close());
-$('#commandPalette').addEventListener('close', () => { commandPaletteOpen = false; });
+$('#commandPalette').addEventListener('cancel', event => {
+  if (!$('#actionEditor').hidden) { event.preventDefault(); closeActionEditor(); }
+});
+$('#commandPalette').addEventListener('close', () => { commandPaletteOpen = false; closeActionEditor(); });
 $('#openConsole').addEventListener('click', () => openCommandPalette());
 $('#openHelp').addEventListener('click', () => $('#helpDialog').showModal());
 window.GitDrillDownSettings?.create({
@@ -12022,6 +11989,7 @@ window.GitDrillDownSettings?.create({
   rememberPolarion: user => polarionRememberedUser(localStorage, user),
 });
 document.addEventListener('keydown', (e) => {
+  if (commandPaletteOpen && !$('#actionEditor').hidden) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); commandPaletteOpen ? $('#commandPalette').close() : openCommandPalette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key === 'o') { e.preventDefault(); openRepository(); }
   else if ((e.ctrlKey || e.metaKey) && (e.shiftKey && e.key === 'C')) { e.preventDefault(); state.changesScope = 'global'; applyDefaultCommitMessage(); renderChanges(); refs.changesDrawer.classList.add('open'); refreshChangesLightweight(); refs.commitMessage.focus(); }
