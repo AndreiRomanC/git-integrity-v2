@@ -280,6 +280,7 @@ test('file details offer one source-selection restore for root and submodule fil
     entryGitSummary: () => '', formatSize: () => '', formatModified: () => '',
     syncNavigationRefreshNotice() {}, renderPersonalNoteSection: () => '', renderEntryLastCommitInner: () => '' };
   vm.createContext(context);
+  vm.runInContext(app.match(/function iconFor\(entry\) \{[^]*?\n\}/)[0], context);
   vm.runInContext(app.slice(app.indexOf('function contextActionSectionHtml('), app.indexOf('function folderRestoreSourceRevision()')), context);
   for (const kind of ['file', 'deleted']) {
     const entry = { kind, tracked: true, status: 'M', name: 'a.txt', relative_path: 'folder/a.txt' };

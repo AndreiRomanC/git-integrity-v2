@@ -345,11 +345,11 @@ function submoduleVersionRowHtml(item, remotePreview = false) {
 function submoduleVersionRow(item, kindLabel, context = '', actions = '') {
   const esc = escapeSubmoduleVersionHtml;
   const revision = String(item.revision || '');
-  const symbol = { commit: '●', tag: '◆' };
+  const symbol = item.kind === 'commit' ? 'commit' : item.kind === 'tag' ? 'tag' : item.kind === 'remote' ? 'cloud' : 'branch';
   const meta = [item.author, item.date].filter(Boolean).join(' · ');
   const tooltip = [revision, meta, item.message || item.subject].filter(Boolean).join('\n');
   return `<div class="version-row version-kind-${esc(item.kind)} ${item.name === 'origin/main' ? 'primary-remote' : ''} ${item.current ? 'current' : ''} ${item.cross_selected ? 'version-cross-selected' : ''}" tabindex="0" data-revision="${esc(revision)}" data-version-kind="${esc(item.kind)}" data-name="${esc(item.name)}">
-    <span class="version-symbol">${symbol[item.kind] || '⑂'}</span>
+    <span class="version-symbol"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-${symbol}"/></svg></span>
     <span class="version-sha"><code>${esc(revision.slice(0, 8))}</code><span class="version-copy-sha" role="button" tabindex="0" title="Copy full SHA" data-copy-sha="${esc(revision)}">⧉</span></span>
     <span class="version-name"><span class="version-ref-name" title="${esc(item.name)}">${esc(item.name)}</span><b class="version-kind-badge">${esc(kindLabel)}</b>${context}</span>
     <span class="version-copy" title="${esc(tooltip)}"><span class="version-subject">${esc(item.subject)}</span><span class="version-meta">${esc(meta)}</span></span>

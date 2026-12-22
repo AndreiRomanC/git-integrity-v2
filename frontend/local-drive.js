@@ -152,7 +152,7 @@
     function visiblePaths(side) { const query=filter.trim().toLowerCase();return sides[side].entries.filter(entry=>!query||entry.name.toLowerCase().includes(query)).map(entry=>entry.path); }
     function selectedEntry(side = activeSide) { return sides[side].entries.find(entry => entry.path === sides[side].selectedPath && sides[side].selection.has(entry.path)) || selectedEntries(side)[0] || null; }
     function otherSide(side = activeSide) { return side === 'left' ? 'right' : 'left'; }
-    function icon(entry) { return entry.kind === 'folder' ? '▰' : entry.kind === 'symlink' ? '↗' : '▤'; }
+    const iconFor = options.iconFor || (() => '');
 
     function comparisonPair() {
       if (selectedEntries('left').length > 1 || selectedEntries('right').length > 1) return null;
@@ -226,11 +226,11 @@
       const query = filter.trim().toLowerCase();
       const entries = model.entries.filter(entry => !query || entry.name.toLowerCase().includes(query));
       model.selection.sync(model.path,entries.map(entry=>entry.path));
-      const parent = model.parent ? '<button type="button" class="local-drive-entry parent-entry" data-drive-up="1" title="Parent folder"><span class="entry-icon">↰</span><span class="local-drive-entry-copy"><strong>..</strong></span><span class="local-drive-entry-kind">parent</span><span></span></button>' : '';
+      const parent = model.parent ? `<button type="button" class="local-drive-entry parent-entry" data-drive-up="1" title="Parent folder">${iconFor({kind: 'up'})}<span class="local-drive-entry-copy"><strong>..</strong></span><span class="local-drive-entry-kind">parent</span><span></span></button>` : '';
       const rows = entries.map(entry => {
         const index = model.entries.indexOf(entry);
         const detail = entry.kind === 'file' ? formatBytes(entry.size) : entry.kind;
-        return `<button type="button" class="local-drive-entry ${model.selection.has(entry.path) ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}"><span class="entry-icon ${escapeHtml(entry.kind)}">${icon(entry)}</span><span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong><small class="local-entry-markers">${entry.git_state && !['tracked','not-repository'].includes(entry.git_state) ? `<b class="local-git-badge ${escapeHtml(entry.git_state)}" title="${escapeHtml(review.describeTracking(entry.git_state).title)}">${escapeHtml(review.describeTracking(entry.git_state).text)}</b>` : ''}${entry.candidate_reason ? `<b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.toLowerCase().includes('backup') ? 'Backup' : 'Possibly generated'}</b>` : ''}</small></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
+        return `<button type="button" class="local-drive-entry ${model.selection.has(entry.path) ? 'selected' : ''}" data-drive-entry="${index}" title="${escapeHtml(entry.path)}">${iconFor(entry)}<span class="local-drive-entry-copy"><strong>${escapeHtml(entry.name)}</strong><small class="local-entry-markers">${entry.git_state && !['tracked','not-repository'].includes(entry.git_state) ? `<b class="local-git-badge ${escapeHtml(entry.git_state)}" title="${escapeHtml(review.describeTracking(entry.git_state).title)}">${escapeHtml(review.describeTracking(entry.git_state).text)}</b>` : ''}${entry.candidate_reason ? `<b class="local-git-badge candidate" title="${escapeHtml(entry.candidate_reason)} — review before deleting">${entry.candidate_reason.toLowerCase().includes('backup') ? 'Backup' : 'Possibly generated'}</b>` : ''}</small></span><span class="local-drive-entry-kind">${escapeHtml(detail)}</span><span class="local-drive-entry-time">${escapeHtml(displayDate(entry.modified))}</span></button>`;
       }).join('');
       list.innerHTML = parent + rows || '<div class="local-drive-empty">This folder is empty.</div>';
       renderSelection(side);

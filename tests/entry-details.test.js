@@ -189,7 +189,7 @@ function renderHarness() {
     submoduleBoundaryFor: () => null, renderPersonalNoteSection: () => '', commitSubjectHtml: value => value,
     syncNavigationRefreshNotice() {}, specDetailRows: () => '', tagListHtml: () => '', untrackedItemLabel: () => 'Untracked', handleDetailAction() { throw new Error('An unverified action must not execute'); } };
   vm.createContext(sandbox);
-  for (const name of ['entryDetailsProgressText', 'entryGitSummary', 'contextActionSectionHtml', 'submoduleRepositoryLinkHtml', 'submoduleRepositoryRowsHtml', 'submoduleCheckoutBadgeHtml', 'submoduleVersionSummaryHtml', 'renderEntryLastCommitInner', 'renderEntryDetails']) vm.runInContext(functionSource(name), sandbox);
+  for (const name of ['iconFor', 'entryDetailsProgressText', 'entryGitSummary', 'contextActionSectionHtml', 'submoduleRepositoryLinkHtml', 'submoduleRepositoryRowsHtml', 'submoduleCheckoutBadgeHtml', 'submoduleVersionSummaryHtml', 'renderEntryLastCommitInner', 'renderEntryDetails']) vm.runInContext(functionSource(name), sandbox);
   return { sandbox, details, buttons: () => buttons };
 }
 test('pending and failed submodule panels never claim detached, uninitialized, missing remote, or missing commit', () => {

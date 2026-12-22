@@ -76,11 +76,11 @@ test('Folder Compare rows stay flat while header actions keep their button styli
   assert.doesNotMatch(css, /\.local-drive-pane button\b/);
   assert.match(css, /\.local-drive-pane > header button \{[^}]*border: 1px solid/);
   const row = css.match(/\.local-drive-entry \{([^}]*)\}/)[1];
-  for (const expected of ['width: 100%', 'min-height: 24px', 'display: grid', 'border: 0;', 'border-bottom: 1px solid', 'border-radius: 0', 'background: transparent']) {
+  for (const expected of ['width: 100%', 'min-height: 30px', 'display: grid', 'border: 0;', 'border-bottom: 1px solid', 'border-radius: 0', 'background: transparent']) {
     assert.ok(row.includes(expected), expected);
   }
   assert.match(css, /\.local-drive-entry:hover:not\(\.selected\) \{[^}]*background:/);
-  assert.match(css, /\.local-drive-entry\.selected \{[^}]*background: #23517a;[^}]*color: white/);
+  assert.match(css, /\.local-drive-entry\.selected \{[^}]*background: var\(--row-selected\);[^}]*color: white[^}]*box-shadow: var\(--row-marker\)/);
   assert.match(css, /\.local-drive-entry:focus-visible \{[^}]*outline: 1px solid[^}]*outline-offset: -1px/);
 });
 
@@ -137,4 +137,42 @@ test('comparison revision controls share a row and layout buttons share the fold
   assert.match(scope,/compare-inline-controls/,'filters share the existing scope toolbar, not another header row');
   assert.match(css, /\.git-revision-toolbar \{[^}]*flex-wrap: wrap/);
   assert.match(css, /\.git-revision-toolbar select \{[^}]*min-width: 0;[^}]*max-width: none/);
+});
+
+test('Explorer and Compare share a closed icon set with references to real SVG artwork', () => {
+  const app = read('app.js');
+  const context = {};
+  vm.runInNewContext(app.match(/function iconFor\(entry\) \{[^]*?\n\}/)[0], context);
+  for (const [kind, name] of [['file','file'], ['folder','folder'], ['submodule','submodule'], ['deleted-submodule','deleted'],
+    ['deleted-folder','deleted'], ['symlink','symlink'], ['up','up'], ['"><img>','file']]) {
+    const markup = context.iconFor({kind});
+    assert.ok(markup.includes('href="#gdd-' + name + '"'));
+    assert.doesNotMatch(markup, /<img>/);
+    assert.ok(html.includes('id="gdd-' + name + '"'));
+  }
+  for (const [kind, name] of [['remote','cloud'], ['commit','commit'], ['branch','branch'], ['tag','tag']]) {
+    const row = submoduleVersionRowHtml({kind, name:'main', revision:'abc123ef', subject:'demo'}, true);
+    assert.ok(row.includes('href="#gdd-' + name + '"'));
+    assert.ok(html.includes('id="gdd-' + name + '"'));
+  }
+  for (const [, ref] of html.matchAll(/<use href="#(gdd-[^"]+)"/g)) {
+    assert.equal(html.split('id="' + ref + '"').length, 2, ref);
+  }
+});
+
+test('Git comparison rows keep sizes, full names, counts and submodule revisions available', () => {
+  const app = read('app.js');
+  const context = {esc: String, formatSize: bytes => bytes + ' B'};
+  for (const name of ['iconFor','commanderSide','flatCompareSide']) {
+    vm.runInNewContext(app.match(new RegExp('function ' + name + '\\([^]*?\\n\\}'))[0], context);
+  }
+  const folder = { kind: 'folder', name: 'config' };
+  const row = context.commanderSide(folder, 'local');
+  assert.match(row, /href="#gdd-folder"/);
+  assert.doesNotMatch(row, />folder</);
+  assert.match(context.commanderSide(folder, 'remote', 7), /7 matching items inside/);
+  for (const render of [context.commanderSide, context.flatCompareSide]) {
+    assert.match(render({kind:'file', name:'config.c', size:142}, 'local'), /142 B/);
+    assert.match(render({kind:'submodule', name:'core', revision:'0123456789ab'},'remote'), /title="0123456789ab">submodule · 01234567/);
+  }
 });

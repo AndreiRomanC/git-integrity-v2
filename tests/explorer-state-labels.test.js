@@ -11,7 +11,7 @@ test('file change type and staged marker remain independent, including a partial
   assert.equal(html.includes('class="git-stage-label"'),staged);assert.match(html,staged?/Further edits may also remain unstaged/:/git-state/);
  }
  const html=context.gitState({...file,staged:true,stashed:true,unpushed:true});
- for(const token of ['>M</b>','>Staged</b>','>Stash</b>','>Unpushed</b>'])assert.ok(html.includes(token),token);
+ for(const token of ['>M</b>','>Stg</b>','data-status="stash"','>↑</b>','aria-label="Staged"','aria-label="Stash saved"','aria-label="Unpushed"'])assert.ok(html.includes(token),token);
 });
 test('unknown status, conflicts, folders and submodule versions never masquerade as compact modified files',()=>{
  assert.doesNotMatch(context.gitState({...file,status_known:false,staged:true}),/primary-change|git-stage-label/);
@@ -26,4 +26,27 @@ test('stash is a separate available state and absent status knowledge never clai
  assert.match(context.gitState({...file,status:'',stashed:true}),/Stash saved/);
  assert.equal(context.entryGitSummary({...file,status:'',status_known:undefined}),'Tracked');
  assert.equal(context.entryGitSummary({...file,status:'',status_known:false}),'Loading Git status…');
+});
+test('folder badges keep local changes, outgoing commits and stash provenance distinct', () => {
+  const html = context.gitState({ ...file, kind: 'folder', status: '•', unpushed: true, stashed: true,
+    stash_hint: { index: 3, branch: 'test<fix>' } });
+  assert.match(html, /aria-label="Local changes" title="Local changes: Uncommitted changes in this folder\.">M<\/b>/);
+  assert.match(html, /aria-label="Unpushed commits"[^>]*>↑<\/b>/);
+  assert.match(html, /aria-label="Stash saved"[^>]*stash@\{3\} · test&lt;fix>[^>]*><svg/);
+  assert.doesNotMatch(html, />Local changes<|>Unpushed commits<|>Stash saved</);
+});
+test('tracked and pending status remain distinct, and sensitive warnings are spelled out', () => {
+  assert.match(context.gitState({ ...file, status: '' }), /aria-label="Tracked"[^>]*>•</);
+  const pending = context.gitState({ ...file, status_known: false, tracked: false });
+  assert.match(pending, /not been checked yet[^>]*>…</);
+  assert.doesNotMatch(pending, /aria-label="Tracked"|>\?</);
+  const sub = code => context.gitState({ ...file, kind: 'submodule', submodule_state: code });
+  assert.match(sub('on_origin_stage_project'), />Ref<\/b>/);
+  assert.match(sub('on_origin_commit_project'), />Ref · Stg<\/b>/);
+  assert.match(sub('local_commit_push_needed'), />↑<\/b>/);
+  assert.match(sub('project_commit_push_needed'), />↑ Parent<\/b>/);
+  for (const code of ['missing_checkout', 'metadata_missing', 'invalid_git_link', 'not_initialized', 'status_unknown']) {
+    assert.ok(sub(code).includes('>' + SubmoduleStateModel.presentation(code).row + '</b>'));
+  }
+  assert.match(context.gitState({ ...file, status: 'U' }), />Conflict<\/b>/);
 });

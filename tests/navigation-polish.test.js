@@ -71,7 +71,7 @@ test('search labels remain short, with full scope and keyboard help in accessibl
   assert.match(app, /refs\.search\.setAttribute\('aria-label', searchCopy\.description\)/);
   assert.match(css, /\.search \{[^}]*flex: 0 0 170px/);
   assert.match(css, /\.search input \{[^}]*min-width: 0/);
-  assert.match(css, /\.file-grid \{[^}]*minmax\(172px, \.45fr\)/);
+  assert.match(css, /\.file-grid \{[^}]*clamp\(150px, 18%, 190px\)/);
 });
 
 test('Compare uses two columns even after an empty or collapsed details panel, including narrow windows', () => {
@@ -178,4 +178,22 @@ test('fast unknown entries remain neutral; only verified local changes get the a
     assert.equal(changed({kind, status_known:true, tracked:false, status:'??'}), true);
   }
   assert.match(app, /entryHasKnownChanges\(entry\) \? 'has-change'/);
+});
+
+test('Recent shows a checkout once without losing distinct parents, submodule contexts or original indices', () => {
+  const recentRepos = [
+    { name: 'repo', path: '/demo/one/project/repo/' },
+    { name: 'repo', path: '/demo/one/project/repo' },
+    { name: 'repo', path: '/demo/two/project/repo' },
+    { name: 'repo', path: '/demo/one/project/repo/', origin: { parentName: 'project', parentPath: '/demo/one/project', submodulePath: 'repo' } },
+  ];
+  const list = { querySelectorAll: () => [] };
+  vm.runInNewContext(extractFunction('renderRecentRepos') + '\nrenderRecentRepos();', {
+    recentRepos, $: () => list, esc: String, originForRecentRepo: repo => repo.origin,
+  });
+  assert.match(list.innerHTML, />one \/ project \/ repo</);
+  assert.match(list.innerHTML, />two \/ project \/ repo</);
+  assert.match(list.innerHTML, /Submodule of project/);
+  assert.deepEqual([...list.innerHTML.matchAll(/data-recent-index="(\d+)"/g)].map(m => m[1]), ['0', '2', '3']);
+  assert.equal(recentRepos.length, 4);
 });

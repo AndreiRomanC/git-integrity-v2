@@ -821,6 +821,7 @@ async function refreshGitAfterLocalDriveMutation(paths) {
 
 const localDriveWorkspace = globalThis.LocalDriveWorkspace?.create({
   root: refs.localDrivePanel,
+  iconFor,
   invoke,
   notify: status,
   exportSnapshots: downloadSnapshots,
@@ -1803,8 +1804,14 @@ function renderRecentRepos() {
   const nameCounts = new Map();
   recentRepos.forEach(repo => nameCounts.set(repo.name, (nameCounts.get(repo.name) || 0) + 1));
   const parts = recentRepos.map(repo => String(repo.path || '').split(/[\\/]/).filter(Boolean));
+  // The same checkout can be opened with or without a trailing separator.
+  // Keep the original indices and any distinct submodule return paths.
+  const seen = new Set();
   list.innerHTML = recentRepos.map((repo, index) => {
     const origin = originForRecentRepo(repo);
+    const key = JSON.stringify([String(repo.path).replace(/[\\/]+$/, ''), origin]);
+    if (seen.has(key)) return '';
+    seen.add(key);
     const subtitle = origin ? `Submodule of ${origin.parentName}` : repo.path;
     const pathParts = parts[index];
     const parentName = pathParts.at(-2) || '';
@@ -1814,7 +1821,8 @@ function renderRecentRepos() {
     if ((nameCounts.get(repo.name) || 0) > 1) {
       let depth = 2;
       while (depth < pathParts.length && parts.some((other, i) => i !== index &&
-        recentRepos[i].name === repo.name && other.slice(-depth).join('/') === pathParts.slice(-depth).join('/'))) {
+        recentRepos[i].name === repo.name && other.join('/') !== pathParts.join('/') &&
+        other.slice(-depth).join('/') === pathParts.slice(-depth).join('/'))) {
         depth++;
         displayName = pathParts.slice(-depth).join(' / ');
       }
@@ -2058,7 +2066,7 @@ function renderCommanderBreadcrumbs() {
   const target = state.compareMode === 'submodule' ? refs.subCompareBreadcrumbs : refs.commanderBreadcrumbs;
   const rootName = state.compareMode === 'submodule' ? (state.submoduleCompare?.name || 'Submodule') : (comparisonRepository()?.name || 'Repository');
   const parts = state.commanderPath ? state.commanderPath.split('/') : []; let accumulated = '';
-  target.innerHTML = `<button class="crumb root" data-commander-path="">▰ ${esc(rootName)}</button>` + parts.map(part => {
+  target.innerHTML = `<button class="crumb root" data-commander-path=""><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-folder"/></svg> ${esc(rootName)}</button>` + parts.map(part => {
     accumulated = accumulated ? `${accumulated}/${part}` : part; return `<span class="crumb-separator">›</span><button class="crumb" data-commander-path="${esc(accumulated)}">${esc(part)}</button>`;
   }).join('');
   target.querySelectorAll('[data-commander-path]').forEach(button => button.addEventListener('click', () => state.compareMode === 'submodule' ? openSubmoduleCompareDirectory(button.dataset.commanderPath) : openCommanderDirectory(button.dataset.commanderPath)));
@@ -2111,8 +2119,10 @@ function renderBranchCompareSelectors() {
 
 function commanderSide(entry, side, matchingInside = 0) {
   if (!entry) return `<span class="commander-side empty ${side}">— not present —</span>`;
-  const meta = matchingInside && ['folder','submodule'].includes(entry.kind) ? `${matchingInside} matching items inside` : entry.kind === 'submodule' && entry.revision ? `submodule · ${entry.revision.slice(0, 8)}` : `${entry.kind}${entry.kind === 'file' ? ` · ${formatSize(entry.size)}` : ''}`;
-  return `<span class="commander-side ${side}">${iconFor(entry)}<span class="commander-file-copy"><strong>${esc(entry.name)}</strong><small title="${esc(entry.revision || '')}">${esc(meta)}</small></span></span>`;
+  const meta = matchingInside && ['folder', 'submodule'].includes(entry.kind) ? `${matchingInside} matching items inside`
+    : entry.kind === 'submodule' && entry.revision ? `submodule · ${entry.revision.slice(0, 8)}`
+    : entry.kind === 'file' ? formatSize(entry.size) : entry.kind === 'folder' ? '' : entry.kind;
+  return `<span class="commander-side ${side}">${iconFor(entry)}<span class="commander-file-copy"><strong title="${esc(entry.name)}">${esc(entry.name)}</strong>${meta ? `<small title="${esc(entry.revision || meta)}">${esc(meta)}</small>` : ''}</span></span>`;
 }
 function flatCompareSide(entry, side, fallbackPath = '') {
   const sideLabel = side === 'local' ? 'left' : 'right';
@@ -2120,7 +2130,7 @@ function flatCompareSide(entry, side, fallbackPath = '') {
     return `<span class="flat-compare-cell ${side} missing"><span class="flat-file-path">—</span><small>not on ${esc(sideLabel)}</small></span>`;
   }
   const path = entry.relative_path || fallbackPath || entry.name || '';
-  const meta = entry.kind === 'file' ? `file · ${formatSize(entry.size)}` : entry.revision ? `submodule · ${entry.revision.slice(0,8)}` : entry.kind || 'item';
+  const meta = entry.kind === 'file' ? formatSize(entry.size) : entry.revision ? `submodule · ${entry.revision.slice(0,8)}` : entry.kind || 'item';
   return `<span class="flat-compare-cell ${side}"><span class="flat-file-path" title="${esc(path)}">${esc(path)}</span><small title="${esc(entry.revision || '')}">${esc(meta)}</small></span>`;
 }
 function flatCompareRowHtml(row, datasetName) {
@@ -2667,7 +2677,7 @@ function renderCommander() {
   refs.remoteRef.innerHTML = remoteBranches.map(branch => `<option value="${esc(branch.name)}" ${branch.name === state.remoteRef ? 'selected' : ''}>${esc(branch.name)}</option>`).join('') || '<option value="">No remote refs</option>';
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.compareFlatFilter !== 'all' || folderTerms.length > 0);
   const upRow = state.commanderPath && !flatMode ? `<button class="commander-row commander-grid up-row" data-commander-up="1">
-    <span class="commander-side local">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span><span class="compare-state"><i></i></span><span class="commander-side remote">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span>
+    <span class="commander-side local">${iconFor({kind:'up'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span><span class="compare-state"><i></i></span><span class="commander-side remote">${iconFor({kind:'up'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span>
   </button>` : '';
   const rowsHtml = flatMode
     ? comparisonAuthorRowsHtml(rows, candidates, authorModel, 'data-commander-entry')
@@ -2872,7 +2882,7 @@ function renderSubmoduleCompare() {
 
   logComparisonAuthorDisplay(authorModel, scopeRows?.length || 0, matching.length, query || state.subCompareFlatFilter !== 'all' || folderTerms.length > 0);
   const upRow = state.commanderPath && !state.subCompareFlatMode ? `<button class="commander-row commander-grid up-row" data-commander-up="1">
-    <span class="commander-side local">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span><span class="compare-state"><i></i></span><span class="commander-side remote">${iconFor({kind:'folder'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span>
+    <span class="commander-side local">${iconFor({kind:'up'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span><span class="compare-state"><i></i></span><span class="commander-side remote">${iconFor({kind:'up'})}<span class="commander-file-copy"><strong>..</strong><small>Parent folder</small></span></span>
   </button>` : '';
   const rowsHtml = state.subCompareFlatMode
     ? comparisonAuthorRowsHtml(rows, candidates, authorModel, 'data-sub-compare-entry')
@@ -3685,12 +3695,11 @@ function formatModified(seconds) {
   return seconds ? modifiedDateFormat.format(seconds * 1000) : '—';
 }
 
+// Use the same icon for a path in Explorer, Git Compare and Folder Compare.
 function iconFor(entry) {
-  if (entry.kind === 'folder') return '<span class="entry-icon folder">▰</span>';
-  if (entry.kind === 'submodule') return '<span class="entry-icon submodule">◇</span>';
-  if (entry.kind === 'symlink') return '<span class="entry-icon symlink">↗</span>';
-  if (['deleted', 'deleted-folder', 'deleted-submodule'].includes(entry.kind)) return '<span class="entry-icon deleted">×</span>';
-  return `<span class="entry-icon file">${esc((entry.name.split('.').pop() || '').slice(0, 3).toUpperCase())}</span>`;
+  const kind = ['folder', 'submodule', 'up', 'symlink'].includes(entry.kind)
+    ? entry.kind : entry.kind?.startsWith('deleted') ? 'deleted' : 'file';
+  return `<svg class="ui-icon item-icon ${kind}" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-${kind}"/></svg>`;
 }
 
 // Only ever a real answer when the backend actually checked this submodule's
@@ -3766,18 +3775,27 @@ function gitState(entry) {
   const stateHint = item => item.detail === item.label ? item.label : `${item.label}: ${item.detail}`;
   const title = states.map(stateHint).join(' · ') + (staged ? ` · ${stageHint}` : '');
   const tone = states.find(state => state.tone)?.tone || '';
-  const badgeFor = item => `<b class="git-code-badge ${esc(item.tone)}" aria-label="${esc(item.label)}" title="${esc(stateHint(item))}">${esc(item.code === 'stash' ? 'Stash' : item.label)}</b>`;
+  // Keep the full label and guidance on each badge, including the independent
+  // staging, publication and stash indicators. Leave recovery warnings explicit.
+  const shortcuts = {
+    M: 'M', A: 'A', D: 'D', R: 'R', '?': '?', local: 'M', changes_inside: 'M',
+    tracked: '•', loading: '…', unpushed: '↑', local_commit_push_needed: '↑',
+    project_commit_push_needed: '↑ Parent', sync_needed: 'Sync', detached_choose_branch: 'Detached',
+    on_origin_stage_project: 'Ref', on_origin_commit_project: 'Ref · Stg',
+  };
   const primaryState = states.find(item => !['stash', 'unpushed'].includes(item.code)) || states[0];
   const extraStates = states.filter(item => item !== primaryState);
-  // Single-letter badges describe file changes only. Folder and submodule
-  // states stay readable words; detailed explanations belong in the tooltip.
-  const compact = file && ['M', 'A', 'D', 'R', '?'].includes(primaryState.code);
-  const primary = compact
-    ? `<b class="git-code-badge primary-change ${esc(primaryState.tone)}" aria-label="${esc(primaryState.label)}">${esc(primaryState.code)}</b>`
-    : `<em>${esc(primaryState.label)}</em>`;
-  const content = primary + (staged ? `<b class="git-stage-label" title="${stageHint}">Staged</b>` : '')
+  const badgeFor = item => {
+    const fileChange = file && ['M', 'A', 'D', 'R', '?'].includes(item.code);
+    const symbol = item.code === 'stash'
+      ? '<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-archive"/></svg>'
+      : esc(shortcuts[item.code] || item.label);
+    return `<b class="git-code-badge ${fileChange ? 'primary-change ' : ''}${esc(item.tone)}" data-status="${esc(item.code)}" aria-label="${esc(item.label)}" title="${esc(stateHint(item))}">${symbol}</b>`;
+  };
+  const primary = badgeFor(primaryState);
+  const content = primary + (staged ? `<b class="git-stage-label" aria-label="Staged" title="${stageHint}">Stg</b>` : '')
     + (extraStates.length ? `<span class="git-badge-tray">${extraStates.map(badgeFor).join('')}</span>` : '');
-  return `<span class="git-state ${esc(tone)} ${states.length > 1 || staged ? 'combined' : ''}" title="${esc(title)}">${compact ? '' : '<i class="git-dot"></i>'}<span>${content}</span></span>`;
+  return `<span class="git-state ${esc(tone)} ${states.length > 1 || staged ? 'combined' : ''}" title="${esc(title)}">${content}</span>`;
 }
 
 function entryHasKnownChanges(entry) {
@@ -3809,7 +3827,7 @@ function entryGitSummary(entry) {
 function renderBreadcrumbs() {
   const parts = state.currentPath ? state.currentPath.split('/') : [];
   let accumulated = '';
-  refs.breadcrumbs.innerHTML = `<button class="crumb root" data-path="">▰ ${esc(state.repository?.name || 'Repository')}</button>` + parts.map(part => {
+  refs.breadcrumbs.innerHTML = `<button class="crumb root" data-path=""><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-folder"/></svg> ${esc(state.repository?.name || 'Repository')}</button>` + parts.map(part => {
     accumulated = accumulated ? `${accumulated}/${part}` : part;
     return `<span class="crumb-separator">›</span><button class="crumb" data-path="${esc(accumulated)}">${esc(part)}</button>`;
   }).join('');
@@ -3867,11 +3885,11 @@ function renderExplorer(pageStart) {
   explorerRenderState = { path: state.currentPath, query, entries: state.entries, showAll, offset, pendingShowAll: false };
   const entries = capped ? allEntries.slice(offset, offset + EXPLORER_DOM_ROW_CAP) : allEntries;
   const upRow = state.currentPath ? `<button class="file-row file-grid up-row" data-go-up="1">
-    <span class="file-main"><span class="entry-icon folder">▲</span><span class="entry-copy"><span class="entry-name">..</span><span class="entry-hint">Parent folder</span></span></span>
+    <span class="file-main">${iconFor({kind:'up'})}<span class="entry-copy"><span class="entry-name">..</span><span class="entry-hint">Parent folder</span></span></span>
     <span></span><span></span><span></span>
   </button>` : '';
   const rowsHtml = entries.map(entry => `<button class="file-row file-grid ${entryHasKnownChanges(entry) ? 'has-change' : ''} ${entryHasPersonalNote(entry) ? 'has-personal-note' : ''} ${state.selectedEntry?.relative_path === entry.relative_path ? 'selected' : ''}" data-entry="${esc(entry.relative_path)}">
-    <span class="file-main">${iconFor(entry)}<span class="entry-copy"><span class="entry-name">${esc(entry.name)}${entryHasPersonalNote(entry) ? '<b class="personal-note-dot" title="Personal note">✎</b>' : ''}${entry.kind === 'submodule' ? '<b class="inline-submodule-badge">SUBMODULE</b>' : ''}</span><span class="entry-hint">${esc(entryKindHint(entry))}</span></span>${['folder','submodule'].includes(entry.kind) ? '<span class="folder-arrow">›</span>' : ''}</span>
+    <span class="file-main">${iconFor(entry)}<span class="entry-copy"><span class="entry-name" title="${esc(entry.name)}">${esc(entry.name)}${entryHasPersonalNote(entry) ? '<b class="personal-note-dot" title="Personal note">✎</b>' : ''}</span><span class="${['file', 'folder'].includes(entry.kind) && (entry.tracked || entry.status_known === false) ? 'sr-only ' : ''}entry-hint">${esc(entryKindHint(entry))}</span></span>${['folder','submodule'].includes(entry.kind) ? '<span class="folder-arrow">›</span>' : ''}</span>
     ${gitState(entry)}<span class="file-size">${entry.kind === 'file' ? formatSize(entry.size) : '—'}</span><span class="file-modified">${formatModified(entry.modified)}</span>
   </button>`).join('') || (state.currentPath ? '' : '<div class="empty-change">This folder is empty</div>');
   const showAllStub = capped ? `<div class="history-truncated-stub"><span>Showing ${offset ? (offset + 1) + '–' : ''}${offset + entries.length} of ${allEntries.length} items</span><button id="explorerShowAll">Show all ${allEntries.length}</button></div>` : '';
@@ -5064,7 +5082,7 @@ function renderEntryDetails(entry) {
     : entry.kind === 'submodule'
     ? `${contextActionSectionHtml('Open / inspect', submoduleOpenActions, 'open-section')}${contextActionSectionHtml('History / version', submoduleHistoryActions)}${contextActionSectionHtml('Local work', submoduleWorkActions)}${contextActionSectionHtml('Remote sync', submoduleSyncActions)}${contextActionSectionHtml('Recovery / danger', submoduleDangerActions, 'danger-section')}`
     : `${contextActionSectionHtml('', `${editAction}${navigationActions}${folderActions}${fileRestoreAction}${commitAction}${deletedRestoreAction}${fileGitActions}${deleteAction}`)}`;
-  refs.details.innerHTML = `<div class="entry-details ${entry.kind === 'submodule' ? 'submodule-details' : ''}"><div class="entry-heading"><div class="entry-preview ${esc(entry.kind)}">${entry.kind === 'submodule' ? '◇' : entry.kind === 'folder' ? '▰' : '▤'}</div>
+  refs.details.innerHTML = `<div class="entry-details ${entry.kind === 'submodule' ? 'submodule-details' : ''}"><div class="entry-heading"><div class="entry-preview ${esc(entry.kind)}">${iconFor(entry)}</div>
     <h2>${esc(entry.name)}</h2>${entry.kind === 'submodule' ? '<span class="entry-path" data-submodule-location></span>' : `<div class="entry-path">${esc(entry.relative_path)}</div>`}</div>${entry.kind === 'submodule' ? `<div class="submodule-badges"><span class="submodule-badge">◇ Git submodule</span>${submoduleCheckoutBadgeHtml(entry)}</div>` : ''}
     ${pending ? `<div class="entry-details-loading ${entry.details_error ? 'failed' : ''}" role="status">${entry.details_error ? '' : '<i class="spinner"></i> '}<span data-entry-progress>${esc(entryDetailsProgressText(entry))}</span><small>${entry.details_error ? 'Actions remain unavailable.' : entry.details_inspection ? 'Read-only local information. Changes and Git actions remain unverified.' : 'You can keep browsing. Git actions remain unavailable until verification completes.'}</small></div>` : ''}
     ${submoduleVersionSummaryHtml(entry)}
@@ -6987,15 +7005,15 @@ function renderBranches() {
   // neutral (the bullet's plain CSS default) instead of inventing a mapping
   // that would just be a different false correspondence.
   const compareSelectionBar = selectedBranches.length ? `<div class="branch-compare-selection" role="status">
-    <span><b>Compare branches · ${selectedBranches.length}/2</b><small>${selectedBranches.length === 1 ? `${esc(selectedBranches[0])} · Cmd/Ctrl-click one more` : `${esc(selectedBranches[0])} ↔ ${esc(selectedBranches[1])}`}</small></span>
+    <span><b>Selected · ${selectedBranches.length}/2</b><small>${selectedBranches.length === 1 ? `${esc(selectedBranches[0])} · Cmd/Ctrl-click one more` : `${esc(selectedBranches[0])} ↔ ${esc(selectedBranches[1])}`}</small></span>
     <span class="branch-compare-selection-actions"><button type="button" data-clear-branch-compare title="Clear branch selection">×</button><button type="button" data-run-branch-compare ${selectedBranches.length !== 2 ? 'disabled' : ''}>Compare</button></span>
   </div>` : '';
   refs.branches.innerHTML = compareSelectionBar + detachedRow + rows.map(branch => `<div class="branch-row ${branch.isHead ? 'active' : ''} ${branch.remote ? 'remote-branch' : 'local-branch'} ${branch.name === 'origin/main' ? 'primary-remote' : ''} ${compareAnchor?.branch === branch.name ? 'compare-start' : ''} ${selectedBranchSet.has(branch.name) ? 'compare-selected' : ''}" data-branch="${esc(branch.name)}" data-is-remote="${branch.remote ? 'true' : 'false'}" ${selectedBranchSet.has(branch.name) ? `data-compare-order="${selectedBranches.indexOf(branch.name) + 1}" aria-selected="true"` : ''} title="Cmd/Ctrl-click to select this branch for comparison">
     <span class="branch-bullet"></span>
     <span class="branch-name" title="${esc(branch.name)}">${esc(branch.name)}</span>
     <div class="branch-row-actions">
-      ${branch.isHead ? '<small title="Current branch">HEAD</small>' : branch.remote ? `<small title="${branch.name === 'origin/main' ? 'Primary remote branch' : 'Remote branch'}">${branch.name === 'origin/main' ? 'PRIMARY' : 'REMOTE'}</small>` : `<button class="switch-branch" data-branch="${esc(branch.name)}" title="Switch to ${esc(branch.name)}">↔</button>`}
-      <button class="branch-menu" data-branch="${esc(branch.name)}" title="Branch actions">⋮</button>
+      ${branch.isHead ? '<small title="Current branch">HEAD</small>' : branch.remote ? `<small title="${branch.name === 'origin/main' ? 'Primary remote branch' : 'Remote branch'}">${branch.name === 'origin/main' ? 'PRIMARY' : 'REMOTE'}</small>` : `<button class="switch-branch" data-branch="${esc(branch.name)}" title="Switch to ${esc(branch.name)}"><svg class="ui-icon switch-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-swap"/></svg></button>`}
+      <button class="branch-menu" data-branch="${esc(branch.name)}" title="Branch actions"><svg class="ui-icon branch-more" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4h.01M10 10h.01M10 16h.01"/></svg></button>
     </div>
   </div>`).join('') || (detached ? '' : '<div class="empty-change">No branches</div>');
   refs.branches.querySelectorAll('.switch-branch').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); switchBranch(button.dataset.branch, button); }));
@@ -7024,7 +7042,7 @@ function renderSubmodulePrHeading() {
   refs.toggleSubmodulePrStatus.hidden = !active;
   refs.submodulePrStatusPanel.hidden = !active;
   if (active) { refs.submodulePrStatusLabel.textContent = `SUBMODULE PULL REQUEST · ${state.submoduleGraph.name}`; }
-  else { submodulePrStatusPanel?.setExpanded(false); refs.submodulePrStatusArrow.textContent = '▸'; }
+  else { submodulePrStatusPanel?.setExpanded(false); refs.submodulePrStatusArrow.classList.remove('expanded'); }
 }
 
 function showBranchMenu(branchName, event) {
@@ -7172,7 +7190,7 @@ function renderRemotes() {
     const moreBranches = trackingBranches.length > 4 ? `<small>+${trackingBranches.length - 4} more</small>` : '';
     const remoteSummary = remoteTrackingSummary(remote.name);
     return `<article class="remote-card">
-      <div class="remote-symbol">◎</div>
+      <div class="remote-symbol"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-cloud"/></svg></div>
       <div class="remote-card-main">
         <div class="remote-card-head"><h2>${esc(remote.name)}</h2><span>${esc(remoteUrlKind(remote.fetch_url))}</span></div>
         <div class="remote-facts">
@@ -9225,8 +9243,8 @@ function renderChanges() {
   $('#stageAllButton').disabled = state.consoleCommandRunning || scopedChanges.length === 0;
   $('#unstageAllButton').disabled = state.consoleCommandRunning || !scopedChanges.some(change => change.staged);
   refs.changes.innerHTML = scopedChanges.map(change => `<div class="change-row-wrap diffable" role="option" tabindex="0" aria-selected="false" data-change-compare-path="${esc(change.path)}" title="Ctrl/Cmd-click to select multiple · right-click for actions · double-click to compare"><div class="change-row"><input type="checkbox" data-change-path="${esc(change.path)}" aria-label="Stage ${esc(change.path)}" ${state.consoleCommandRunning ? 'disabled' : ''} ${change.staged ? 'checked' : ''}>
-    <span class="status-code">${esc(change.status)}</span><span class="change-path">${esc(change.path)}</span><span class="change-state">${esc(changeDisplayState(change, submoduleRoots))}</span></div>
-    <button class="stash-file-btn" data-stash-path="${esc(change.path)}" title="Set aside just this file in its own repository's stash. Parent projects and submodules have separate stash lists.">⇕ Stash</button></div>`).join('') || `<div class="empty-change">No changes inside /${esc(scope)}</div>`;
+    <span class="status-code" data-status="${esc(change.status)}">${esc(change.status === '??' ? '?' : change.status)}</span><span class="change-path" title="${esc(change.path)}">${esc(change.path)}</span><span class="change-state">${esc(changeDisplayState(change, submoduleRoots))}</span></div>
+    <button class="stash-file-btn" data-stash-path="${esc(change.path)}" title="Set aside just this file in its own repository's stash. Parent projects and submodules have separate stash lists."><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-archive"/></svg> Stash</button></div>`).join('') || `<div class="empty-change">No changes inside /${esc(scope)}</div>`;
   refs.changes.querySelectorAll('[data-stash-path]').forEach(button => button.addEventListener('click', () => stashOneFile(button.dataset.stashPath)));
   refs.changes.querySelectorAll('[data-change-compare-path]').forEach(row => row.addEventListener('dblclick', event => {
     if (event.target.closest('input,button')) return;
@@ -10619,12 +10637,12 @@ if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(() => scheduleGr
 (() => {
   const heading = $('#toggleBranchList'); const arrow = heading.querySelector('.branch-heading-arrow');
   const expanded = localStorage.getItem('branchListExpanded') === '1';
-  if (expanded) { refs.branches.classList.remove('collapsed'); arrow.textContent = '▾'; }
+  if (expanded) { refs.branches.classList.remove('collapsed'); arrow.classList.add('expanded'); }
   heading.addEventListener('click', event => {
     if (event.target.closest('#newBranch')) return;
     const isExpanded = refs.branches.classList.toggle('collapsed') === false;
     localStorage.setItem('branchListExpanded', isExpanded ? '1' : '0');
-    arrow.textContent = isExpanded ? '▾' : '▸';
+    arrow.classList.toggle('expanded', isExpanded);
   });
 })();
 $('#saveFile').addEventListener('click', saveEditor);
@@ -12191,7 +12209,7 @@ const mainPrStatusPanel = createPrStatusPanel(refs.prStatusPanel, {
 });
 refs.togglePrStatus.addEventListener('click', () => {
   const next = !mainPrStatusPanel.isExpanded();
-  refs.prStatusArrow.textContent = next ? '▾' : '▸';
+  refs.prStatusArrow.classList.toggle('expanded', next);
   mainPrStatusPanel.setExpanded(next);
 });
 refs.prStatusPanel.addEventListener('click', event => {
@@ -12216,7 +12234,7 @@ const submodulePrStatusPanel = createPrStatusPanel(refs.submodulePrStatusPanel, 
 });
 refs.toggleSubmodulePrStatus.addEventListener('click', () => {
   const next = !submodulePrStatusPanel.isExpanded();
-  refs.submodulePrStatusArrow.textContent = next ? '▾' : '▸';
+  refs.submodulePrStatusArrow.classList.toggle('expanded', next);
   submodulePrStatusPanel.setExpanded(next);
 });
 refs.submodulePrStatusPanel.addEventListener('click', event => {

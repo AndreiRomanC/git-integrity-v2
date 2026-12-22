@@ -11,8 +11,9 @@
 .polarion-connect-row:is([data-state=required], [data-state=closed]) #polarionConnect { border-color: #a97932; color: #f3c47d; }
 .polarion-workspace-chrome .polarion-project-choice { margin: 0 0 10px; font-size: 12px; }
 .polarion-workspace-tabs { display: flex; gap: 6px; margin: 0; padding-bottom: 12px; }
-.polarion-workspace-tabs button { flex: 1; }
-.polarion-workspace-tabs button[aria-selected=true] { color: var(--blue); border-color: var(--blue); background: var(--surface); }
+.polarion-workspace-tabs button { flex: 1; height: 28px; font-size: var(--section-size); font-weight: 550; border-radius: 5px; background: transparent; color: #a7b9cb; border: 1px solid transparent; }
+.polarion-workspace-tabs button:hover { background: var(--control-hover); color: var(--text); }
+.polarion-workspace-tabs button[aria-selected=true] { color: var(--tab-text); border-color: #3c5a75; background: var(--tab-active); }
 .polarion-task-dialog .polarion-task-body { flex: 1; padding: 18px 20px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .polarion-section-heading { margin: 0 0 16px; }
 .polarion-section-heading h3 { margin: 0 0 5px; font-size: 15px; }
