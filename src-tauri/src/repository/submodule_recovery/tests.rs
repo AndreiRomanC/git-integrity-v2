@@ -785,3 +785,114 @@ fn mixed_review_reconnects_only_selected_modules_and_reports_remaining_links_on_
         }
     }
 }
+
+#[test]
+fn action_reviews_preserve_checkout_and_expose_uncertainty() {
+    let f = Fixture::new();
+    let folder = f.folder();
+    fs::write(folder.join("ignored.bin"), [0, 255, 0]).unwrap();
+    git(&folder, &["checkout", "--detach", "HEAD~1"]);
+    fs::write(folder.join("new.txt"), "untracked").unwrap();
+    fs::write(folder.join("file.c"), "local edit").unwrap();
+    let before = f.snapshot();
+    let versions = review::review(f.root(), "versions").unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].kind, "different");
+    assert_eq!(versions[0].recorded.as_ref().unwrap(), &f.expected());
+    assert_eq!(versions[0].head.as_ref().unwrap(), &git(&folder, &["rev-parse", "HEAD"]));
+    let work = review::review(f.root(), "unpublished").unwrap();
+    assert_eq!(work[0].kind, "unknown"); // project has no remote
+    assert_eq!(work[1].kind, "reachable"); // detached commit in origin's history
+    assert_eq!(before, f.snapshot());
+    git(&folder, &["commit", "-am", "only here"]);
+    let work = review::review(f.root(), "unpublished").unwrap();
+    assert_eq!(work[1].kind, "local");
+    f.disconnect();
+    let before = f.snapshot();
+    for mode in ["versions", "unpublished"] {
+        let rows = review::review(f.root(), mode).unwrap();
+        let module = rows.iter().find(|r| r.path == REL).unwrap();
+        assert_eq!(module.kind, "unknown");
+        assert_eq!(module.head, None);
+        assert!(review::review(folder.to_str().unwrap(), mode).is_err());
+    }
+    assert_eq!(before, f.snapshot());
+    assert!(!folder.join(".git").exists());
+}
+
+#[test]
+fn action_reviews_use_tracking_branch_and_staged_gitlink() {
+    let f = Fixture::new();
+    let folder = f.folder();
+    fs::write(folder.join("ignored.bin"), [0, 255, 0]).unwrap();
+    fs::write(folder.join("new.txt"), "keep").unwrap();
+    git(&folder, &["checkout", "-b", "different-name", "--track", "origin/main"]);
+    let first = review::review(f.root(), "unpublished").unwrap();
+    assert_eq!(first[1].kind, "tracked");
+    assert!(first[1].detail.contains("different-name → origin/main"));
+    git(&folder, &["commit", "--allow-empty", "-m", "unpublished"]);
+    let work = review::review(f.root(), "unpublished").unwrap();
+    assert_eq!(work[1].kind, "ahead");
+    assert!(work[1].detail.contains("1 ahead"));
+    assert_eq!(work[1].commits.len(), 1);
+    assert_eq!(work[1].commits[0].subject, "unpublished");
+    git(&f.0, &["add", REL]);
+    assert_eq!(review::review(f.root(), "versions").unwrap()[0].kind, "same");
+    fs::write(f.0.join("new.txt"), "untracked").unwrap();
+    let lock = f.0.join(".git/index.lock");
+    fs::write(&lock, "busy").unwrap();
+    let before = f.snapshot();
+    let rows = review::review(f.root(), "health").unwrap();
+    assert!(rows.iter().any(|r| r.kind == "lock"));
+    assert!(rows.iter().any(|r| r.kind == "untracked" && r.path == "new.txt"));
+    assert!(rows.iter().any(|r| r.kind == "modified" && r.path == REL));
+    assert_eq!(before, f.snapshot());
+    assert_eq!(fs::read_to_string(lock).unwrap(), "busy");
+}
+
+#[test]
+fn action_review_reports_nested_modules_and_never_opens_a_parent_by_accident() {
+    let f = Fixture::new();
+    let folder = f.folder();
+    let source = f.0.parent().unwrap().join("origin");
+    git(&folder, &["submodule", "add", source.to_str().unwrap(), "nested"]);
+    let nested = folder.join("nested");
+    git(&nested, &["checkout", "--detach", "HEAD~1"]);
+    let expected = git(&folder, &["rev-parse", ":nested"]);
+    let actual = git(&nested, &["rev-parse", "HEAD"]);
+    let nested_rel = format!("{REL}/nested");
+    let rows = review::review(f.root(), "versions").unwrap();
+    let child = rows.iter().find(|r| r.path == nested_rel).unwrap();
+    assert_eq!(child.kind, "different");
+    assert_eq!(child.recorded.as_ref(), Some(&expected));
+    assert_eq!(child.head.as_ref(), Some(&actual));
+    f.disconnect();
+    let rows = review::review(f.root(), "versions").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, "unknown");
+    assert!(!folder.join(".git").exists());
+    assert!(review::review(f.root(), "bad-mode").is_err());
+}
+
+#[test]
+fn action_health_detects_unfinished_merge_and_conflicts_without_touching_index() {
+    let f = Fixture::new();
+    git(&f.0, &["checkout", "-b", "other"]);
+    fs::write(f.0.join("file.c"), "incoming\n").unwrap();
+    git(&f.0, &["commit", "-am", "incoming"]);
+    git(&f.0, &["checkout", "main"]);
+    fs::write(f.0.join("file.c"), "current\n").unwrap();
+    git(&f.0, &["commit", "-am", "current"]);
+    let result = Command::new("git").current_dir(&f.0).args([
+        "-c", "user.name=Test", "-c", "user.email=test@example.com",
+        "-c", "merge.conflictStyle=merge", "merge", "--no-edit", "other",
+    ]).output().unwrap();
+    assert!(!result.status.success());
+    let index = f.0.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let rows = review::review(f.root(), "health").unwrap();
+    assert!(rows.iter().any(|r| r.kind == "operation" && r.detail == "Merge"));
+    assert!(rows.iter().any(|r| r.kind == "conflict" && r.path == "file.c"));
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert!(f.0.join(".git/MERGE_HEAD").exists());
+}

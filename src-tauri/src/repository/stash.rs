@@ -204,8 +204,11 @@ fn apply_stash_checked(
     ensure_stash_operation_safe(&repo, "apply a stash")?;
     verify_target(&repo, target_id)?;
     let oid = resolve_stash(&mut repo, stash_index, expected)?;
-    if !internal_statuses(&repo, None)?.is_empty() {
-        return Err("Cannot apply the complete stash because this repository already has uncommitted work. Commit or stash it first, or restore selected clean files. Nothing was changed.".into());
+    let dirty = internal_statuses(&repo, None)?;
+    if !dirty.is_empty() {
+        let changes = dirty.len();
+        let untracked = dirty.iter().filter(|(_, code, _)| code == "??").count();
+        return Err(format!("Cannot apply the complete stash because this repository already has uncommitted work ({changes} total, {untracked} untracked). Commit or stash local work first, or restore individual clean files. Nothing was changed. The stash was kept."));
     }
     // Native Git performs the merge and restores the staged/worktree split.
     // Never retry with another engine or remove the stash on a failed apply.
@@ -542,15 +545,28 @@ fn restore_stash_paths_checked(
             .iter()
             .find(|f| f.path == path)
             .ok_or_else(|| format!("The selected path is not present in this stash: {path}"))?;
-        if dirty.iter().any(|(p, _, _)| {
+        let overlap = dirty.iter().find(|(p, _, _)| {
             p == &path
                 || p.starts_with(&(path.clone() + "/"))
                 || path.starts_with(&(p.clone() + "/"))
-        }) || repo
-            .status_file(Path::new(&path))
-            .is_ok_and(|s| !s.is_empty())
-        {
-            return Err(format!("Cannot restore because '{path}' already has uncommitted work; it will not be overwritten."));
+        });
+        // Preserve the exact-path fallback for files absent from the status
+        // list, including ignored files. Read it only when needed.
+        let exact = if overlap.is_none() {
+            repo.status_file(Path::new(&path)).ok()
+        } else {
+            None
+        };
+        if overlap.is_some() || exact.is_some_and(|s| !s.is_empty()) {
+            if exact.is_some_and(|s| s.contains(Status::IGNORED)) {
+                return Err(format!("Cannot restore '{path}' because an ignored file is already there. Move it first. No files were overwritten. The stash was kept."));
+            }
+            if overlap.is_some_and(|(p, code, _)| p == &path && code == "??")
+                || exact.is_some_and(|s| s.contains(Status::WT_NEW))
+            {
+                return Err(format!("Cannot restore '{path}' because an untracked file is already there. Move or stash it first. No files were overwritten. The stash was kept."));
+            }
+            return Err(format!("Cannot restore because '{path}' already has uncommitted work. Commit or stash it first. No files were overwritten. The stash was kept."));
         }
         let absolute = Path::new(&repository_path).join(&path);
         for parent in absolute

@@ -10,21 +10,30 @@
     const date = new Date(milliseconds);
     return Number.isNaN(date.getTime()) ? null : date;
   }
+  const calendarDay = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const hoursMinutes = date => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  // File and stash timestamps are Unix seconds. Keep list rendering independent
+  // of locale formatting and avoid shifting the date to UTC near midnight.
+  function displayDate(seconds, withTime = false) {
+    const date = validDate(typeof seconds === 'number' ? seconds * 1000 : null);
+    if (!date) return '';
+    return withTime ? `${calendarDay(date)} ${hoursMinutes(date)}` : calendarDay(date);
+  }
   function clock(milliseconds) {
     const date = validDate(milliseconds);
-    return date ? `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}` : 'time unavailable';
+    return date ? `${hoursMinutes(date)}:${pad(date.getSeconds())}` : 'time unavailable';
   }
   function commitTime(commit = {}) {
     const date = validDate(typeof commit.timestamp === 'number' ? commit.timestamp * 1000 : null);
     if (!date) return { date: commit.date || '—', time: '', title: 'Commit time unavailable in this cached entry', iso: '' };
     return {
-      date: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
-      time: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
+      date: calendarDay(date),
+      time: hoursMinutes(date),
       title: `Commit time (your local timezone): ${localDateTime.format(date)}`,
       iso: date.toISOString(),
     };
   }
-  const api = { clock, commitTime };
+  const api = { clock, commitTime, displayDate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GitActivity = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

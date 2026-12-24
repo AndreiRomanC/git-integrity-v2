@@ -31,6 +31,7 @@ function harness() {
     status: (message, kind) => messages.push({message,kind}), showOperationToast: (message,kind) => messages.push({message,kind}), jsPerfLog() {} };
   context.window = {};
   vm.createContext(context);
+  vm.runInContext(app.match(/function diagnosticErrorCategory\([^]*?\n\}/)[0], context);
   vm.runInContext(app.match(/function watchPublishCredentials\([^]*?\n\}/)[0], context);
   for (const name of ['refreshPublishRisks', 'refreshAfterPublish', 'confirmPublish', 'executePublish', 'finishPublishUi']) {
     const source = app.match(new RegExp(`async function ${name}\\([^]*?\\n\\}`))?.[0];
@@ -134,10 +135,14 @@ test('push rejection does not report success or perform a repository/status relo
 });
 
 test('successful push with failed UI refresh remains successful and does not offer an automatic retry', async () => {
-  const h = harness(); h.context.invoke = async command => { h.calls.push({command}); if (command==='refresh_publish_metadata') throw new Error('disk busy'); };
+  const h = harness(), logs = [];
+  h.context.jsPerfLog = text => logs.push(text);
+  h.context.invoke = async command => { h.calls.push({command}); if (command==='refresh_publish_metadata') throw new Error('Access denied: PRIVATE'); };
   await h.context.confirmPublish({preventDefault(){}});
   assert.ok(h.messages.some(m=>m.kind==='success' && /Published/.test(m.message)));
   assert.ok(h.messages.some(m=>/Display refresh failed/.test(m.message)));
+  assert.match(logs.join(' '), /publish_refresh: .*category=permission-denied/);
+  assert.doesNotMatch(logs.join(' '), /PRIVATE/);
   assert.equal(h.calls.filter(c=>c.command==='publish_branch').length, 1);
   assert.equal(h.refs.publishDialog.open, false);
 });

@@ -24,7 +24,7 @@ function harness() {
   dialog.querySelector = selector => el(selector.match(/"(.*?)"/)[1]);
   dialog.querySelectorAll = selector => selector === '[data-settings-tab]' ? tabs : [el('close')];
   const document = { querySelector: selector => selector === '#settingsDialog' ? dialog : el('open'), createElement: () => new Node() };
-  const context = { window: {}, document, console, Date };
+  const context = { window: { GitActivity: require('../frontend/git-activity.js') }, document, console, Date };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/settings.js'), 'utf8'), context);
   const calls = [], replies = {}, remembered = [], copied = []; let repository = '/repo';
   const session = require('../frontend/polarion-connection.js').create();
@@ -58,7 +58,8 @@ test('explicit GitHub checks use captured repository and selected host; failures
   assert.equal(h.calls.at(-1).args.interactive, false);
   assert.match(h.el('github-user').textContent, /account-user/);
   assert.match(h.el('identity-name').textContent, /Commit Author/);
-  assert.match(h.el('github-checked').textContent, /Last check/);
+  assert.match(h.el('github-checked').textContent, /^Last check · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.match(h.el('github-checked').title, /\d{2}:\d{2}:\d{2}/);
   h.replies.settings_check_github = () => ({ state: 'sign_in_required', detail: 'Sign in' });
   await h.el('github-check').fire('click');
   assert.equal(h.el('github-user').textContent, 'Account not verified');
@@ -69,6 +70,8 @@ test('results are isolated across host and repository; switching host never chec
   h.replies.settings_check_github = () => ({ state: 'connected', login: 'first' }); await h.el('github-check').fire('click');
   h.el('github-hosts').value = 'github.enterprise.test'; await h.el('github-hosts').fire('change');
   assert.equal(h.el('github-state').textContent, 'Not checked');
+  assert.equal(h.el('github-checked').textContent, '');
+  assert.equal(h.el('github-checked').title, '');
   assert.equal(h.calls.filter(c => c.command === 'settings_check_github').length, 1);
   h.dialog.close(); h.repo('/different'); await h.settings.open();
   assert.equal(h.el('github-state').textContent, 'Not checked');
@@ -120,6 +123,7 @@ test('diagnostics load lazily once; copy excludes account and repository data', 
 test('gear and dialog are accessible; auth fields are not added to local storage', () => {
   const html = fs.readFileSync(path.join(__dirname, '../frontend/index.html'), 'utf8');
   assert.match(html, /sidebar-footer.*id="openSettings".*aria-label="Settings"/);
+  assert.match(html, /src="git-activity\.js[^]*src="settings\.js/);
   assert.match(html, /settingsDialog.*aria-labelledby="settingsTitle"/);
   const source = fs.readFileSync(path.join(__dirname, '../frontend/settings.js'), 'utf8');
   assert.doesNotMatch(source, /setItem|setInterval/);

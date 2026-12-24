@@ -197,3 +197,22 @@ test('high-level libgit2 actions show their start clock even without a CLI subpr
   h.context.status('Commit completed');
   assert.equal(h.refs.statusText.textContent, 'Commit completed');
 });
+
+test('Explorer, history and stashes agree on the local calendar day around midnight', () => {
+  const stashes = require('../frontend/stashes.js');
+  const context = { GitActivity };
+  vm.runInNewContext(app.match(/function formatModified\(seconds\) \{[^]*?\n\}/)[0], context);
+  for (const [hour, minute, expected] of [[0, 3, '00:03'], [23, 58, '23:58']]) {
+    const timestamp = new Date(2026, 0, 2, hour, minute, 7).getTime() / 1000;
+    const history = GitActivity.commitTime({ timestamp });
+    const full = '2026-01-02 ' + expected;
+    assert.equal(history.date, '2026-01-02');
+    assert.equal(history.time, expected);
+    assert.equal(GitActivity.displayDate(timestamp), history.date);
+    assert.equal(context.formatModified(timestamp), full);
+    assert.equal(stashes.describe({ timestamp, message: 'Saved' }).date, full);
+  }
+  assert.equal(GitActivity.displayDate(NaN), '');
+  assert.equal(GitActivity.displayDate(null), '');
+  assert.equal(context.formatModified(null), '—');
+});

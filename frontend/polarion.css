@@ -1,78 +1,150 @@
-/* Scoped to the optional P workspace. No global app layout changes. */
+/* Polarion workspace. The title, tabs and footer stay in place as results change. */
 .polarion-task-dialog { width: min(960px, 94vw); height: min(780px, 90vh); max-height: 90vh; overflow: hidden; }
-.polarion-task-dialog > form { height: 100%; max-height: 100%; min-height: 0; }
+.polarion-task-dialog > form { height: 100%; max-height: 100%; min-height: 0; display: flex; flex-direction: column; padding: 0; text-align: left; }
 .polarion-task-dialog [hidden] { display: none !important; }
-.polarion-task-dialog header { padding: 16px 20px 12px; }
-.polarion-task-dialog #polarionContext { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
-.polarion-workspace-chrome { flex: none; padding: 0 20px; border-bottom: 1px solid var(--border); }
-.polarion-workspace-chrome .polarion-connect-row { margin: 0 0 10px; padding: 10px 12px; background: var(--surface); }
-.polarion-workspace-chrome .polarion-connect-row:is([data-state=required], [data-state=closed]) { border-color: #a97932; background: #30261a; }
-.polarion-connect-row:is([data-state=required], [data-state=closed]) #polarionConnection { color: #f3c47d; }
-.polarion-connect-row:is([data-state=required], [data-state=closed]) #polarionConnect { border-color: #a97932; color: #f3c47d; }
-.polarion-workspace-chrome .polarion-project-choice { margin: 0 0 10px; font-size: 12px; }
-.polarion-workspace-tabs { display: flex; gap: 6px; margin: 0; padding-bottom: 12px; }
-.polarion-workspace-tabs button { flex: 1; height: 28px; font-size: var(--section-size); font-weight: 550; border-radius: 5px; background: transparent; color: #a7b9cb; border: 1px solid transparent; }
-.polarion-workspace-tabs button:hover { background: var(--control-hover); color: var(--text); }
+.polarion-task-dialog :is(header, footer, .polarion-workspace-chrome) { display: flex; flex: none; align-items: center; gap: var(--dialog-gap); padding: 12px var(--dialog-inset); }
+.polarion-task-dialog header > :first-child { flex: 1; min-width: 0; }
+.polarion-task-dialog h2 { margin: 0 0 4px; }
+.polarion-task-dialog small { display: block; color: var(--meta-text); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+#polarionContext, #polarionDocumentScope, .polarion-project-choice { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#polarionContext, #polarionDocumentScope, .polarion-item-id { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.polarion-task-dialog button { width: auto; margin: 0; height: var(--control-height); padding: 0 11px; color: var(--control-text); background: var(--control); border: 1px solid var(--border); font-size: 12px; }
+.polarion-task-dialog button:enabled:hover { background: var(--control-hover); color: var(--text); }
+.polarion-task-dialog button:disabled { opacity: .48; }
+.polarion-task-dialog button.confirm { background: var(--action); color: white; border-color: var(--action-border); }
+.polarion-task-dialog button.confirm:enabled:hover { background: #2d78b8; }
+.polarion-task-dialog .dialog-close { padding: 0; width: 30px; border: 0; background: transparent; color: var(--muted); font-size: 21px; }
+.polarion-task-dialog :is(input:not([type=checkbox]), select) { height: var(--control-height); min-width: 0; border: 1px solid var(--border); border-radius: var(--control-radius); padding: 4px 9px; background: var(--field); color: var(--text); font-size: 12px; }
+.polarion-task-dialog input[type=checkbox] { margin: 0; width: auto; accent-color: var(--blue); }
+.polarion-task-dialog select { max-width: 235px; color-scheme: dark; }
+.polarion-task-dialog :is(select, input, button, summary):focus-visible { outline: 1px solid var(--blue); outline-offset: 1px; }
+.polarion-connect-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 11px; }
+#polarionConnection { color: var(--meta-text); font-weight: 500; }
+#polarionConnection::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin: 0 6px 1px 0; }
+#polarionConnection[data-state=connected] { color: #90cfb7; }
+#polarionConnection:is([data-state=required], [data-state=closed]), #polarionConnectionHint { color: #f3c47d; }
+#polarionConnectionHint { padding: 0 var(--dialog-inset) 10px; }
+.polarion-task-dialog .polarion-workspace-chrome { padding-block: 0 11px; border-bottom: 1px solid var(--border); justify-content: space-between; }
+.polarion-workspace-tabs { display: flex; gap: 3px; flex: none; }
+.polarion-workspace-tabs button { display: inline-flex; gap: 7px; align-items: center; border-color: transparent; background: transparent; font-weight: 550; }
 .polarion-workspace-tabs button[aria-selected=true] { color: var(--tab-text); border-color: #3c5a75; background: var(--tab-active); }
-.polarion-task-dialog .polarion-task-body { flex: 1; padding: 18px 20px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
-.polarion-section-heading { margin: 0 0 16px; }
-.polarion-section-heading h3 { margin: 0 0 5px; font-size: 15px; }
-.polarion-section-heading small { line-height: 1.5; }
-.polarion-task-body section > label { display: block; margin: 12px 0 7px; font-size: 12px; }
-.polarion-task-body section > small { margin: 8px 0 12px; line-height: 1.55; }
-.polarion-task-dialog select { min-width: 0; height: 34px; max-width: 230px; font-size: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
-.polarion-task-dialog select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.polarion-task-dialog .polarion-search-row { flex-wrap: wrap; }
-.polarion-task-dialog .polarion-search-row input { flex: 1 1 180px; }
-.polarion-assignee > span { color: var(--muted); overflow-wrap: anywhere; }
-.polarion-task-dialog .polarion-assignee button { height: 28px; padding: 3px 7px; font-size: 11px; }
-.polarion-saved-card { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; margin: 0 0 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
-.polarion-saved-card > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
-.polarion-saved-card strong { font-size: 12px; }
-.polarion-saved-card small { line-height: 1.6; margin-top: 3px; }
-.polarion-saved-card .polarion-card-actions { display: flex; flex: 1 1 100%; gap: 6px; flex-wrap: wrap; }
-.polarion-task-dialog .polarion-card-actions button { font-size: 11px; height: 28px; }
-.polarion-selection-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
-.polarion-task-dialog #polarionAssociate { height: auto; min-height: 38px; padding: 8px 14px; font-weight: 600; white-space: normal; text-align: left; }
-.polarion-task-dialog #polarionAssociate:not(:disabled) { background: #286ca8; color: #fff; border: 1px solid #5ba6ec; box-shadow: 0 1px 3px #0004; }
-.commit-area:has(> .polarion-commit-references:not([hidden])) { min-height: 0; overflow-y: auto; }
-.commit-area:has(> .polarion-commit-references:not([hidden])) textarea { flex: 0 0 96px; min-height: 96px; box-sizing: border-box; }
-.polarion-task-dialog .polarion-results { max-height: 280px; margin-top: 14px; }
+#polarionDocBadge { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; font-size: 11px; color: #f1c57c; }
+#polarionDocBadge[data-state=ready] { color: #88d9b7; }
+#polarionDocBadge::before { content: ''; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.polarion-project-choice { font-size: 12px; color: var(--control-text); }
+.polarion-task-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 16px var(--dialog-inset); background: var(--bg); }
+.polarion-task-body h3, .polarion-task-body h4 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+.polarion-task-body :is(label, summary) { font-size: 12px; color: var(--control-text); }
+.polarion-task-body summary { cursor: pointer; line-height: 1.6; }
+.polarion-task-body summary:hover { color: var(--text); }
+.polarion-task-body details[open] > summary { margin-bottom: 10px; }
+.polarion-search-row, .polarion-assignee, .polarion-assignee label, .polarion-module-filter, .polarion-selection-actions, .polarion-pages { display: flex; align-items: center; gap: var(--dialog-gap); flex-wrap: wrap; }
+.polarion-search-row input, .polarion-assignee > input { flex: 1 1 190px; }
+.polarion-assignee { margin: 10px 0 6px; }
+.polarion-assignee span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.polarion-assignee button, .polarion-card-actions button, .polarion-connect-row button { font-size: 11px; height: var(--compact-height); padding: 0 8px; }
+.polarion-pages { justify-content: flex-end; margin-top: 8px; }
+.polarion-selection-actions { margin-top: 10px; }
+.polarion-saved-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; }
+.polarion-saved-info { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.polarion-saved-info strong { font-size: 11px; font-weight: 500; color: var(--meta-text); }
+.polarion-saved-info span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.polarion-saved-info code { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--control-text); }
+#polarionPanelDocuments:not(:has(#polarionDocumentFinder[open], #polarionDetail:not([hidden]))) .polarion-jump-elements { display: none; }
+.polarion-saved-info small:not([data-state=ready])[data-state] { color: var(--amber); }
+.polarion-saved-card[data-empty=true] { background: none; border: 0; padding: 0; }
+.polarion-saved-card[data-empty=true] strong { font-size: 14px; color: var(--text); font-weight: 600; }
+.polarion-saved-card[data-empty=true] span { font-size: 12px; color: var(--muted); font-weight: 400; }
+#polarionPrimary { margin-bottom: 18px; }
+#polarionDocumentScope { margin-top: 6px; }
+.polarion-card-actions { display: flex; grid-column: 1 / -1; align-items: center; gap: 7px; flex-wrap: wrap; }
+.polarion-card-actions button:last-child { margin-left: auto; background: transparent; border-color: transparent; color: var(--muted); }
+.polarion-card-actions button:last-child:enabled:hover { color: #ffc0c7; background: #3a2027; }
+.polarion-card-actions .polarion-load-elements { order: -1; background: var(--tab-active); border-color: #3c5a75; color: var(--tab-text); }
+#polarionDocumentFinder { margin: 14px 0; }
+#polarionDocumentFinder > summary { color: var(--tab-text); font-weight: 550; }
+#polarionSearchScope, .polarion-document-hint { margin-top: 6px; }
+.polarion-open-document { margin: 12px 0 0; }
+.polarion-open-document > summary { color: #9dc9ed; }
+.polarion-result-summary { margin: 12px 0 4px; font-size: 11px; color: var(--muted); }
+.polarion-results, .polarion-elements { overflow: auto; max-height: 270px; margin-top: 9px; border-block: 1px solid var(--border); }
+.polarion-task-dialog :is(.polarion-result, .polarion-element) { display: grid; width: 100%; align-items: center; grid-template-columns: minmax(95px, 24%) minmax(0, 1fr) auto; gap: 6px 14px; padding: 8px 10px; height: auto; min-height: 36px; border: 0; border-bottom: 1px solid var(--border-soft); border-radius: 0; background: transparent; white-space: normal; overflow-wrap: anywhere; text-align: left; color: var(--text); }
+.polarion-task-dialog :is(.polarion-result, .polarion-element):last-child { border-bottom: 0; }
+.polarion-task-dialog :is(.polarion-result, .polarion-element)[aria-pressed=true] { box-shadow: var(--row-marker); background: var(--row-selected); }
+.polarion-result strong, .polarion-item-id { color: #95c7f7; font-weight: 500; }
+.polarion-empty { padding: 18px 10px; font-size: 12px; text-align: center; color: var(--muted); }
 .polarion-task-dialog .polarion-task-status { display: inline-block; justify-self: start; width: fit-content; padding: 2px 7px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .polarion-task-dialog .polarion-task-status[data-state=inwork] { color: #b9dfff; border-color: #578cba; background: #173752; }
 .polarion-task-dialog .polarion-task-status[data-state=planned] { color: #ffe0a3; border-color: #a17b36; background: #3b2d13; }
 .polarion-task-dialog .polarion-task-status[data-state=realized] { color: #b3edd0; border-color: #477d65; background: #18362a; }
 .polarion-task-dialog .polarion-task-status[data-state=closed] { color: #d2dce5; border-color: #708395; background: #29323b; }
 .polarion-task-dialog .polarion-task-status[data-state=canceled] { color: #ffc8cb; border-color: #a46b70; background: #47272e; }
-/* Native dropdowns vary by host. Explicit foreground AND background keep
-   both the closed control and its option popup readable on Windows. */
-.polarion-task-dialog #polarionTaskStatus { color-scheme: light; background: #e8eff5; color: #142536; border: 1px solid #8eabc2; font-weight: 600; }
+/* Explicit option colors keep the native Windows menu legible. */
+.polarion-task-dialog #polarionTaskStatus { background: var(--field); color: var(--text); min-width: 120px; }
 .polarion-task-dialog #polarionTaskStatus option { color: #142536; background: #e8eff5; }
 .polarion-task-dialog #polarionTaskStatus option:checked { color: #fff; background: #235c8d; }
 .polarion-task-dialog #polarionTaskStatus:disabled { opacity: .65; }
-.polarion-open-document { padding: 14px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 14px; background: var(--surface); }
-.polarion-open-document > summary { cursor: pointer; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.polarion-open-document[open] > summary { margin-bottom: 12px; color: var(--text); }
-.polarion-open-document > label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 8px; }
-.polarion-open-document > small { line-height: 1.6; margin-top: 8px; }
-.polarion-task-dialog #polarionOpenDocument { border-color: var(--blue); color: var(--blue); }
-.polarion-catalog-search { margin: 12px 0; }
-.polarion-catalog-search > summary { font-size: 12px; color: var(--muted); cursor: pointer; padding: 5px 0; }
-.polarion-catalog-search > label { display: block; margin: 10px 0 7px; font-size: 12px; }
-.polarion-catalog-search > small { margin: 8px 0; line-height: 1.6; }
-.polarion-document-hint { margin: 8px 0 12px; line-height: 1.5; }
-.polarion-result-summary { margin: 10px 0 6px; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .polarion-task-dialog .polarion-result-origin { font-size: 10px; letter-spacing: .3px; color: var(--blue); }
 .polarion-task-dialog .polarion-result-origin.local { color: #c4b2ed; }
 .polarion-task-dialog .polarion-result-origin.cache { color: #b6c5d2; }
 .polarion-detail-origin { margin-bottom: 7px; font-size: 10px; letter-spacing: .4px; }
-.polarion-document-elements { padding-top: 14px; margin-top: 16px; border-top: 1px solid var(--border); }
-.polarion-document-elements h4 { margin: 0 0 10px; font-size: 13px; }
-.polarion-document-scope { display: block; overflow-wrap: anywhere; }
-.polarion-task-body .polarion-module-filter { display: flex; align-items: center; gap: 7px; margin: 8px 0; }
-.polarion-module-filter input { flex: none; }
-.polarion-element[aria-pressed=true] { border-color: var(--blue); background: var(--surface); }
-.polarion-element-toolbar { position: sticky; top: -18px; z-index: 1; background: var(--surface); padding: 10px 0; }
+
+.polarion-document-elements { padding-top: 14px; margin-top: 14px; border-top: 1px solid var(--border); }
+.polarion-element-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.polarion-element-heading h4 { margin: 0; }
+.polarion-module-filter { margin-top: 10px; }
+.polarion-task-dialog :is(.polarion-element, .polarion-element-columns) { grid-template-columns: minmax(84px, 15%) minmax(0, 1fr) minmax(90px, 21%) minmax(75px, 13%); }
+.polarion-element-columns { display: grid; gap: 14px; margin-top: 10px; padding: 6px 10px; overflow-y: auto; scrollbar-gutter: stable; font-size: var(--meta-size); color: var(--meta-text); text-transform: uppercase; font-weight: 600; letter-spacing: .5px; background: var(--panel-head); }
+.polarion-element-columns span:last-child { text-align: right; }
+.polarion-elements { margin-top: 0; max-height: 217px; scrollbar-gutter: stable; }
+.polarion-document-elements:has(.polarion-elements:empty) :is(.polarion-element-columns, .polarion-elements) { display: none; }
+#polarionDocumentWorkspace .polarion-result { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; }
+#polarionDocumentWorkspace .polarion-result strong { grid-area: 2 / 1; font: 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--meta-text); }
+#polarionDocumentWorkspace .polarion-result-origin { grid-area: 1 / 2 / span 2; }
+#polarionDocumentWorkspace .polarion-result span { font-weight: 600; }
+.polarion-element small:last-child { text-align: right; }
+.polarion-task-dialog footer { min-height: 72px; padding-block: 8px; background: var(--panel); }
+.polarion-status-area { flex: 1; min-width: 0; }
+#polarionStatus { font-size: 12px; line-height: 17px; color: var(--control-text); overflow-wrap: anywhere; max-height: 34px; overflow-y: auto; }
+.polarion-status-area span { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.polarion-access-tools { display: flex; flex-wrap: wrap; gap: 8px 24px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.polarion-diagnostics[open] { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+.polarion-document-elements:not([hidden]) + .polarion-access-tools { margin-top: 12px; }
+.polarion-selection-actions, .polarion-detail { scroll-margin-block: 12px; }
+.polarion-detail > button { margin-top: 10px; }
+.polarion-diagnostics p { margin: 8px 0; font-size: 12px; }
+.polarion-detail { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 14px 0; }
+.polarion-detail h3 { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; margin: 0 0 6px; }
+.polarion-detail dl { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 3fr); gap: 7px 16px; font-size: 12px; margin: 14px 0; }
+.polarion-detail dt { color: var(--muted); }
+.polarion-detail dd { margin: 0; overflow-wrap: anywhere; }
+.polarion-detail p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; max-height: 240px; overflow: auto; }
+.polarion-diagnostics > small { display: block; line-height: 1.6; margin: 10px 0; }
+.polarion-diagnostic-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.polarion-diagnostic-actions small { flex: 1 1 180px; line-height: 1.5; }
+.polarion-diagnostic-result { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere; }
+.polarion-diagnostic-result small { color: var(--muted); }
+.polarion-diagnostic-result[data-state=ok] small { color: var(--green, var(--text)); }
+@media (max-width: 720px) {
+  .polarion-task-dialog header, .polarion-task-dialog .polarion-workspace-chrome { flex-wrap: wrap; }
+  .polarion-task-dialog header > :first-child { flex: 1 1 70%; }
+  .polarion-connect-row { order: 2; flex: 1 1 100%; justify-content: space-between; }
+  .polarion-task-dialog .polarion-search-row select { max-width: none; flex: 1 1 100%; }
+  .polarion-task-dialog .polarion-element { grid-template-columns: minmax(90px, 26%) minmax(0, 1fr); }
+  .polarion-element-columns { display: none; }
+  .polarion-elements { margin-top: 10px; }
+  .polarion-element small:last-child { text-align: left; }
+  .polarion-detail dl { grid-template-columns: 1fr; gap: 3px; }
+}
+@media (max-width: 450px) {
+  .polarion-workspace-tabs button { padding-inline: 5px; font-size: 11px; }
+  .polarion-task-dialog .polarion-result { grid-template-columns: 1fr; }
+  .polarion-status-area span { display: none; }
+}
+
+/* Shared reference controls in commit dialogs. */
+.commit-area:has(> .polarion-commit-references:not([hidden])) { min-height: 0; overflow-y: auto; }
+.commit-area:has(> .polarion-commit-references:not([hidden])) textarea { flex: 0 0 96px; min-height: 96px; box-sizing: border-box; }
 .polarion-commit-references[hidden] { display: none !important; }
 .polarion-commit-references { margin: 10px 0; border: 1px solid var(--border, #405263); border-radius: 7px; padding: 10px; text-align: left; font-size: 12px; }
 .polarion-commit-references label { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12px; }
@@ -90,27 +162,3 @@
 .polarion-commit-preview code { display: block; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .commit-dialog-blocker[hidden] { display: none !important; }
 #appPromptBlocker { margin: 10px 0; padding: 9px 11px; border-left: 2px solid #c18c3f; background: #30261a; color: #e9c798; font-size: 12px; line-height: 1.5; text-align: left; }
-.polarion-detail { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin: 14px 0; }
-.polarion-detail h3 { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; margin: 0 0 6px; }
-.polarion-detail dl { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 3fr); gap: 7px 16px; font-size: 12px; margin: 14px 0; }
-.polarion-detail dt { color: var(--muted); }
-.polarion-detail dd { margin: 0; overflow-wrap: anywhere; }
-.polarion-detail p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.6; max-height: 240px; overflow: auto; }
-.polarion-elements { max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
-.polarion-task-dialog .polarion-element { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; height: auto; min-height: 42px; gap: 6px; text-align: left; white-space: normal; }
-.polarion-element span { min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
-.polarion-element small { font-size: 10px; text-align: right; }
-.polarion-element-filters { margin-top: 14px; }
-.polarion-status-area { height: 70px; flex: none; padding: 8px 20px; border-top: 1px solid var(--border); box-sizing: border-box; display: flex; align-items: center; }
-.polarion-task-dialog #polarionStatus { width: 100%; margin: 0; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; padding: 0; min-height: 0; max-height: 54px; overflow-y: auto; }
-.polarion-task-dialog footer { height: 64px; box-sizing: border-box; padding: 12px 20px; }
-.polarion-diagnostics { margin: 10px 0; border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; }
-.polarion-diagnostics summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.polarion-diagnostics > small { display: block; line-height: 1.6; margin: 10px 0; }
-.polarion-diagnostics > label { display: block; font-size: 12px; margin: 10px 0 6px; }
-.polarion-diagnostic-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.polarion-diagnostic-actions small { flex: 1 1 180px; line-height: 1.5; }
-.polarion-diagnostic-result { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere; }
-.polarion-diagnostic-result small { color: var(--muted); }
-.polarion-diagnostic-result[data-state=ok] small { color: var(--green, var(--text)); }
-@media (max-width: 650px) { .polarion-task-dialog .polarion-search-row select { max-width: none; flex: 1 1 100%; } .polarion-detail dl { grid-template-columns: 1fr; gap: 3px; } .polarion-detail dd { margin-bottom: 8px; } }

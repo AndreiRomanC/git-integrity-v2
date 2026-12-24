@@ -4,6 +4,7 @@ use super::*;
 use std::io::{ErrorKind, Write};
 
 pub mod check;
+pub mod review;
 mod trace;
 pub(super) use trace::LinkTrace;
 #[cfg(test)]

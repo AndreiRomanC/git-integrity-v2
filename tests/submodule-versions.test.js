@@ -163,11 +163,20 @@ test('detached context offers explicit switch actions ordered by nearest useful 
   assert.deepEqual(candidates.map(item => item.name), ['feature/errm_common_hip', 'IMS.VITESCO.IO_master']);
   const html = submoduleCurrentContextHtml(data);
   assert.ok(html.indexOf('feature/errm_common_hip') < html.indexOf('IMS.VITESCO.IO_master'));
-  assert.match(html, /DETACHED COMMIT — SAFE PLACES TO ATTACH OR CHECKOUT/);
+  assert.match(html, /Branches containing this commit/);
   assert.match(html, /Local branches/);
   assert.match(html, /tip \+1 commit/);
   assert.match(html, /Checkout tip/);
   assert.equal((html.match(/data-switch-version/g) || []).length, 2);
+});
+
+test('related links use the same symbols as version rows without changing the target ref', () => {
+  for (const kind of ['branch', 'tag']) {
+    const row = submoduleVersionRowHtml({ kind: 'commit', revision: 'abc123', related_refs: [{ kind, name: 'ref<1>' }] }, true);
+    assert.ok(row.includes('href="#gdd-' + kind + '"'));
+    assert.ok(row.includes('data-related-kind="' + kind + '" data-related-name="ref&lt;1&gt;"'));
+    assert.doesNotMatch(row, /ref<1>/);
+  }
 });
 
 test('remote-only containing refs are clearly labeled and never pretend to attach HEAD', () => {

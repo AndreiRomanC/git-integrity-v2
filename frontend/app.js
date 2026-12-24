@@ -44,6 +44,7 @@ for (const command of ['compare_git_revisions_directory', 'compare_git_revisions
 for (const command of ['push_submodule_preview', 'open_status_check_url']) DIAGNOSTIC_COMMANDS.add(command);
 for (const command of ['refresh_navigation_status', 'submodule_folder_status']) DIAGNOSTIC_COMMANDS.add(command);
 DIAGNOSTIC_COMMANDS.add('inspect_submodule_checkout');
+for (const command of ['stash_changes', 'stash_file', 'apply_stash', 'pop_stash', 'restore_stash_paths', 'drop_stash', 'abort_stash_conflict', 'stash_entry_details']) DIAGNOSTIC_COMMANDS.add(command);
 let diagnosticRequestSequence = 0;
 let inFlightRepositoryWrites = 0;
 let inFlightBackendRequests = 0;
@@ -53,11 +54,32 @@ const ACTIVITY_OBSERVERS = new Set(['active_git_commands', 'recent_git_commands'
 function detachedPushPreviewBlocked(command, error) {
   return command === 'push_submodule_preview' && /^Push unavailable — detached HEAD at [0-9a-f]{8}\./.test(String(error?.message || error));
 }
-function diagnosticErrorCategory(error) {
+// Only fixed categories leave this function. A Git error can contain an
+// entire command, credential, email, path or branch name.
+function diagnosticErrorCategory(error, command = '') {
   const text = String(error?.message || error).toLowerCase();
   for (const category of ['validation', 'launch', 'wait', 'exit']) {
     if (text.startsWith(`[check-link:${category}]`)) return `check-link-${category}`;
   }
+  if (command.includes('stash')) {
+    if (text.startsWith('cannot apply the complete stash because this repository already has uncommitted work')) return 'stash-blocked-dirty-tree';
+    if (text.startsWith("cannot restore because '") && text.includes('already has uncommitted work')) return 'stash-blocked-local-changes';
+    if (text.startsWith("cannot restore '") && text.includes('because an untracked file is already there')) return 'stash-blocked-untracked';
+    if (text.startsWith("cannot restore '") && text.includes('because an ignored file is already there')) return 'stash-blocked-ignored';
+    if (text.startsWith("cannot restore '") && text.includes('because a file already exists there')) return 'stash-blocked-existing-file';
+    if (text.startsWith('cannot restore through a symbolic-link folder')) return 'stash-blocked-symlink';
+    if (text.startsWith('the destination branch or commit changed')) return 'stash-blocked-target-changed';
+    if (/^(the stash list changed|this stash no longer exists|that stash entry no longer exists)/.test(text)) return 'stash-blocked-stale';
+    if (text.startsWith('cannot ') && text.includes('while a merge, rebase, cherry-pick, or conflict resolution is in progress')) return 'stash-blocked-busy';
+    if (text.startsWith('nothing to stash')) return 'stash-blocked-empty';
+    if (text.startsWith('applied, but') || text.startsWith('applied successfully')) return 'stash-applied-kept';
+    if (text.startsWith('stash apply did not complete')) return 'stash-apply-incomplete';
+    if (text.includes('some selected files may already have been restored')) return 'stash-restore-incomplete';
+    if (text.startsWith('stash did not complete')) return 'stash-save-incomplete';
+  }
+  if (text === 'the selected folder does not exist') return 'folder-missing';
+  if (text === 'the selected path is not a folder') return 'not-a-folder';
+  if (text === 'the selected folder is unavailable') return 'folder-unavailable';
   if (text.includes('comparison is incomplete')) return 'snapshot-read-failed';
   if (text.includes('is not a folder in')) return 'snapshot-type-mismatch';
   if (/binary files|files over 1 mb/.test(text)) return 'binary-or-size-limit';
@@ -68,9 +90,13 @@ function diagnosticErrorCategory(error) {
   if (text.startsWith('git push stopped')) return 'stopped';
   if (/status.*changed|stale.*status|repository changed/.test(text)) return 'stale-status';
   if (/index\.lock|locked file|lock.*exists/.test(text)) return 'git-lock';
-  if (/not found|notfound|does not exist|invalid.*ref/.test(text)) return 'missing-ref-or-object';
   if (/timed? ?out|has not finished/.test(text)) return 'timeout';
+  if (/authentication failed|could not read username|publickey|invalid credentials/.test(text)) return 'authentication';
   if (/permission|access denied/.test(text)) return 'permission-denied';
+  if (/could not resolve host|failed to connect|network is unreachable/.test(text)) return 'network';
+  if (/would be overwritten by (checkout|merge|switch)/.test(text)) return 'local-changes';
+  if (/cannot open git repository|not a git repository/.test(text)) return 'repository-open-failed';
+  if (/not found|notfound|does not exist|invalid.*ref/.test(text)) return 'missing-ref-or-object';
   return 'unclassified';
 }
 const rawInvoke = window.__TAURI__?.core?.invoke;
@@ -132,7 +158,7 @@ const invoke = rawInvoke && ((command, args) => {
     ipcDiagnostics?.finish(delivery, false);
     if (observeActivity) --inFlightBackendRequests;
     if (write) --inFlightRepositoryWrites;
-    if (diagnosticId) jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=throw category=${diagnosticErrorCategory(error)}`, performance.now() - startedAt);
+    if (diagnosticId) jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=throw category=${diagnosticErrorCategory(error, command)}`, performance.now() - startedAt);
     if (command !== 'frontend_perf_log') jsPerfLog(`invoke(${command}) ERROR before promise`, performance.now() - startedAt);
     throw error;
   }
@@ -143,7 +169,11 @@ const invoke = rawInvoke && ((command, args) => {
     if (observeActivity) --inFlightBackendRequests;
     if (write) --inFlightRepositoryWrites;
     const elapsedMs = performance.now() - startedAt;
-    if (diagnosticId) jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=success`, elapsedMs);
+    if (diagnosticId) {
+      // The stash commands resolve with true on conflicts. The saved copy is kept.
+      const conflicts = (command === 'pop_stash' || command === 'apply_stash') && result === true;
+      jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=${conflicts ? 'conflict category=stash-conflicts' : 'success'}`, elapsedMs);
+    }
     if (elapsedMs >= SLOW_INVOKE_LOG_THRESHOLD_MS) jsPerfLog(`invoke(${command}) SUCCESS`, elapsedMs);
     return result;
   }, async error => {
@@ -151,9 +181,11 @@ const invoke = rawInvoke && ((command, args) => {
     ipcDiagnostics?.finish(delivery, false);
     if (observeActivity) --inFlightBackendRequests;
     if (write) --inFlightRepositoryWrites;
-    const blocked = detachedPushPreviewBlocked(command, error);
+    const category = detachedPushPreviewBlocked(command, error) ? 'detached-head' : diagnosticErrorCategory(error, command);
+    const blocked = category === 'detached-head' || category.startsWith('stash-blocked-');
     jsPerfLog(`invoke(${command}) ${blocked ? 'BLOCKED' : 'ERROR'}`, performance.now() - startedAt);
-    if (diagnosticId) jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=${blocked ? 'blocked' : 'error'} category=${blocked ? 'detached-head' : diagnosticErrorCategory(error)}`, performance.now() - startedAt);
+    if (diagnosticId) jsPerfLog(`ipc_trace: request=${diagnosticId} command=${command} event=${blocked ? 'blocked' : 'error'} category=${category}`, performance.now() - startedAt);
+    else if (MUTATING_COMMANDS.has(command)) jsPerfLog(`git_failure: command=${command} event=error category=${category}`, performance.now() - startedAt);
     if (recoveryContext) await refreshAfterMutationFailure(recoveryContext);
     throw error;
   });
@@ -507,7 +539,7 @@ async function ensureDrillDownNotesLoaded(repositoryPath, force = false) {
 async function editEntryPersonalNote(entry) {
   if (!entrySupportsPersonalNote(entry)) return;
   const current = noteForPath(entry.relative_path);
-  const text = await customPrompt(`Note for ${entry.relative_path}:`, current, { title: current ? 'Edit note' : 'Add note', okLabel: 'Save note', multiline: true });
+  const text = await customPrompt(entry.relative_path, current, { note: true, title: current ? 'Edit note' : 'Add note', okLabel: 'Save note', multiline: true });
   if (text === null || text === current) return;
   if (!invoke) {
     const key = normalizeNotePath(entry.relative_path);
@@ -913,11 +945,15 @@ function handleError(error) {
   if (msg.includes('no changes to commit')) { const friendly = 'Nothing to commit — this selection has no uncommitted local changes.'; status(friendly, 'error'); return friendly; }
   const adviceMap = {
     'no upstream': 'Go to Branch Map (Ctrl+Shift+G) → Right-click branch → Set upstream',
-    'not a git': 'Open a valid Git repository with File > Open Repository',
+    'the selected folder does not exist': 'Check that the drive is connected. If the project moved, use Open repository… to choose its new folder.',
+    'the selected folder is unavailable': 'Check that the drive is connected and the folder can be opened, then retry.',
+    'access denied to the selected folder': 'Check your access to this folder before retrying.',
+    'not a git': 'Choose an existing Git folder with Open repository…',
     'merge conflict': 'Resolve conflicts manually in the files, then stage them',
     'diverged': 'To keep both histories, use “Merge branch…”. To throw away the local branch history, open “Change version” and use “Replace with remote…” on that branch.',
     'non-fast-forward': 'Use "Pull submodule" first. If it also refuses (diverged), resolve manually in a terminal: `git fetch`, `git merge origin/<branch>`, fix conflicts, commit, then push.',
     'authentication': 'Check your Git credentials and SSH keys',
+    'permission denied (publickey)': 'Check which SSH key Git is using and whether it has access to this repository.',
     'permission denied': 'Check file permissions and access rights',
     'branch not found': 'Refresh (Ctrl+R) and verify the branch name',
     'remote not found': 'Add a remote in the Remotes view',
@@ -971,6 +1007,9 @@ function customPrompt(message, defaultValue = '', options = {}) {
     $('#appPromptMessage').textContent = message;
     const singleInput = $('#appPromptInput');
     const textarea = $('#appPromptTextarea');
+    dialog.classList.toggle('note-editor', !!options.note);
+    textarea.placeholder = options.note ? 'Write a note…' : '';
+    if (options.note) $('#appPromptShortcut').textContent = (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl') + ' + Enter to save';
     singleInput.hidden = !!options.multiline;
     textarea.hidden = !options.multiline;
     const input = options.multiline ? textarea : singleInput;
@@ -987,6 +1026,10 @@ function customPrompt(message, defaultValue = '', options = {}) {
     const onKeydown = (event) => { if (event.key === 'Enter' && (!options.multiline || event.metaKey || event.ctrlKey)) { event.preventDefault(); onOk(); } };
     okButton.addEventListener('click', onOk); cancelButton.addEventListener('click', onCancel); input.addEventListener('keydown', onKeydown); dialog.addEventListener('cancel', onCancel);
     dialog.showModal(); input.focus(); input.select();
+    if (options.note) {
+      const path = $('#appPromptMessage');
+      path.scrollTop = path.scrollHeight;
+    }
   });
 }
 
@@ -996,8 +1039,8 @@ function openRepository() {
   jsPerfLog('choose_folder START', 0);
   const startedAt = performance.now();
   invoke('choose_folder')
-    .then(path => { jsPerfLog(`choose_folder result (${(performance.now() - startedAt).toFixed(0)}ms): ${path || '(cancelled — no path chosen)'}`, 0); return path && openRepositoryFast(path); })
-    .catch(error => { jsPerfLog(`choose_folder ERROR (${(performance.now() - startedAt).toFixed(0)}ms): ${String(error)}`, 0); handleError(error); });
+    .then(path => { jsPerfLog(`choose_folder result (${(performance.now() - startedAt).toFixed(0)}ms): ${path ? 'selected' : 'cancelled'}`, 0); return path && openRepositoryFast(path); })
+    .catch(error => { jsPerfLog(`choose_folder ERROR (${(performance.now() - startedAt).toFixed(0)}ms) category=${diagnosticErrorCategory(error)}`, 0); handleError(error); });
 }
 function closeRepoPickerMenu() { $('#repoPickerMenu').hidden = true; }
 function toggleRepoPickerMenu() { const menu = $('#repoPickerMenu'); menu.hidden = !menu.hidden; }
@@ -1159,7 +1202,7 @@ function renderSubmoduleRefResults() {
         <span class="submodule-ref-meta"><code>${esc(revisionDisplay(ref.revision))}</code>${ref.date ? `<small>${esc(ref.date)}</small>` : ''}</span>
       </button>
       <button type="button" class="submodule-ref-action" data-submodule-ref-download="${index}" title="Download this exact revision to a local folder"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg><b>Export</b></button>
-      <button type="button" class="submodule-ref-action" data-submodule-ref-compare="${index}" title="Compare this revision with the repository default branch, or with another selected revision"><span>⇄</span><b>Compare</b></button>
+      <button type="button" class="submodule-ref-action" data-submodule-ref-compare="${index}" title="Compare this revision with the repository default branch, or with another selected revision"><span><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-swap"/></svg></span><b>Compare</b></button>
     </div>`;
   }).join('') || '<div class="version-loading">No refs found. Type a branch, tag or SHA and press Find.</div>';
   refs.submoduleRefResults.querySelectorAll('.submodule-ref-main').forEach(button => button.addEventListener('click', event => {
@@ -1659,7 +1702,7 @@ async function openRepositoryFast(path, options = {}) {
   // repository, this one included, has no cache-hit path at all). Logged
   // explicitly so a missing open_repository_fast line in the log is never
   // ambiguous with "it was served from somewhere else".
-  jsPerfLog(`openRepositoryFast START (${path})`, 0);
+  jsPerfLog('openRepositoryFast START', 0);
   const openStarted = performance.now();
   // Everything, including the flush, is inside this try — see loadRepository's
   // identical comment for why: this call used to happen before any try
@@ -1671,11 +1714,19 @@ async function openRepositoryFast(path, options = {}) {
     await flushPendingTogglesNow({}, 'the Stage operation');
     const generation = ++repoOpenGeneration;
     status('Opening repository…', 'busy');
-    jsPerfLog(`invoke(open_repository_fast) START (${path})`, 0);
+    jsPerfLog('invoke(open_repository_fast) START', 0);
     const invokeStarted = performance.now();
     const data = await invoke('open_repository_fast', { path }).then(
       result => { jsPerfLog(`invoke(open_repository_fast) SUCCESS (${(performance.now() - invokeStarted).toFixed(0)}ms)`, 0); return result; },
-      error => { jsPerfLog(`invoke(open_repository_fast) ERROR (${(performance.now() - invokeStarted).toFixed(0)}ms): ${String(error)}`, 0); throw error; },
+      error => {
+        const category = diagnosticErrorCategory(error);
+        jsPerfLog(`invoke(open_repository_fast) ERROR (${(performance.now() - invokeStarted).toFixed(0)}ms) category=${category}`, 0);
+        if (generation === repoOpenGeneration && options.recent && ['folder-missing', 'not-a-folder', 'folder-unavailable', 'permission-denied'].includes(category)) {
+          recentFolderIssues.set(options.recent, category === 'permission-denied' ? 'Access denied' : String(error?.message || error));
+          syncRecentFolderIssues();
+        }
+        throw error;
+      },
     );
     if (generation !== repoOpenGeneration) { jsPerfLog('openRepositoryFast generation mismatch, discarding result', 0); return; }
     directoryCache.clear();
@@ -1704,7 +1755,7 @@ async function openRepositoryFast(path, options = {}) {
     if (generation !== repoOpenGeneration || state.repository?.path !== data.repository.path) return;
     completeRepositoryOpenStatus(data.repository.path, generation, openStarted);
     jsPerfLog(`openRepositoryFast END (${(performance.now() - openStarted).toFixed(0)}ms)`, 0);
-  } catch (error) { jsPerfLog(`openRepositoryFast ERROR (${(performance.now() - openStarted).toFixed(0)}ms): ${String(error)}`, 0); handleError(error); }
+  } catch (error) { jsPerfLog(`openRepositoryFast ERROR (${(performance.now() - openStarted).toFixed(0)}ms) category=${diagnosticErrorCategory(error)}`, 0); handleError(error); }
 }
 
 async function completeRepositoryOpenStatus(path, generation, openStarted) {
@@ -1797,9 +1848,62 @@ async function returnToParentRepository() {
   }
 }
 
+// Availability belongs to this session only. A successful open replaces the
+// entry object, so a delayed probe can never mark a reopened checkout.
+const recentFolderIssues = new WeakMap();
+let recentCheckAt = -Infinity, checkingRecent = false;
+
+function recentRepoKey(repo) {
+  const clean = path => String(path || '').replace(/[\\/]+$/, '');
+  const origin = originForRecentRepo(repo);
+  return JSON.stringify([clean(repo.path), clean(origin?.parentPath), clean(origin?.submodulePath)]);
+}
+
+function removeRecentRepo(repo) {
+  // Remove only this visible shortcut, including its trailing-slash aliases.
+  // Leave the checkout, its saved parent navigation and other contexts alone.
+  const key = recentRepoKey(repo);
+  const remaining = recentRepos.filter(item => recentRepoKey(item) !== key);
+  localStorage.setItem('recentRepos', JSON.stringify(remaining));
+  recentRepos.splice(0, recentRepos.length, ...remaining);
+  renderRecentRepos();
+}
+
+function syncRecentFolderIssues() {
+  $('#recentReposList').querySelectorAll('.recent-repo-btn').forEach(button => {
+    const repo = recentRepos[Number(button.dataset.recentIndex)];
+    const issue = recentFolderIssues.get(repo);
+    button.parentElement.classList.toggle('recent-unavailable', !!issue);
+    const title = button.dataset.repoTitle;
+    button.title = issue ? `${issue}. Click to retry.\n${title}` : title;
+    button.setAttribute('aria-label', button.title);
+  });
+}
+
+async function checkRecentFolders() {
+  if (!invoke || checkingRecent || !recentRepos.length || $('#recentReposBar').hidden ||
+      performance.now() - recentCheckAt < 60000) return;
+  checkingRecent = true;
+  recentCheckAt = performance.now();
+  const snapshot = recentRepos.slice(0, 10);
+  const previous = snapshot.map(repo => recentFolderIssues.get(repo));
+  try {
+    const issues = await invoke('check_recent_folders', { paths: snapshot.map(repo => repo.path) });
+    if (!Array.isArray(issues) || issues.length !== snapshot.length) return;
+    snapshot.forEach((repo, index) => {
+      if (recentFolderIssues.get(repo) !== previous[index]) return;
+      if (issues[index]) recentFolderIssues.set(repo, issues[index]);
+      else recentFolderIssues.delete(repo);
+    });
+    syncRecentFolderIssues();
+  } catch {
+    // Optional hints must not disrupt an open or disable a shortcut.
+  } finally { checkingRecent = false; }
+}
+
 function renderRecentRepos() {
   const list = $('#recentReposList');
-  if (recentRepos.length === 0) { $('#recentReposBar').hidden = true; return; }
+  if (recentRepos.length === 0) { list.innerHTML = ''; $('#recentReposBar').hidden = true; return; }
   $('#recentReposBar').hidden = false;
   const nameCounts = new Map();
   recentRepos.forEach(repo => nameCounts.set(repo.name, (nameCounts.get(repo.name) || 0) + 1));
@@ -1809,7 +1913,7 @@ function renderRecentRepos() {
   const seen = new Set();
   list.innerHTML = recentRepos.map((repo, index) => {
     const origin = originForRecentRepo(repo);
-    const key = JSON.stringify([String(repo.path).replace(/[\\/]+$/, ''), origin]);
+    const key = recentRepoKey(repo);
     if (seen.has(key)) return '';
     seen.add(key);
     const subtitle = origin ? `Submodule of ${origin.parentName}` : repo.path;
@@ -1827,14 +1931,27 @@ function renderRecentRepos() {
         displayName = pathParts.slice(-depth).join(' / ');
       }
     }
-    return `<button class="recent-repo-btn ${origin ? 'submodule-recent' : ''}" data-recent-index="${index}" data-path="${esc(repo.path)}" title="${esc(origin ? `${repo.path}\nSubmodule ${origin.submodulePath} of ${origin.parentPath}` : repo.path)}"><strong>${esc(displayName)}</strong>${origin ? `<small>${esc(subtitle)}</small>` : ''}</button>`;
+    const title = origin ? `${repo.path}\nSubmodule ${origin.submodulePath} of ${origin.parentPath}` : repo.path;
+    return `<span class="recent-repo-item">
+      <button type="button" class="recent-repo-btn ${origin ? 'submodule-recent' : ''}" data-recent-index="${index}" data-path="${esc(repo.path)}" data-repo-title="${esc(title)}"><strong>${esc(displayName)}</strong>${origin ? `<small>${esc(subtitle)}</small>` : ''}</button>
+      <button type="button" class="recent-repo-remove" aria-label="Remove ${esc(repo.path)} from Recent" title="Remove from Recent only">×</button>
+    </span>`;
   }).join('');
-  list.querySelectorAll('.recent-repo-btn').forEach(btn => btn.addEventListener('click', () => {
-    const repo = recentRepos[Number(btn.dataset.recentIndex)] || { path: btn.dataset.path };
-    openRepositoryFast(repo.path, { origin: originForRecentRepo(repo) });
-  }));
+  list.querySelectorAll('.recent-repo-btn').forEach(btn => {
+    const repo = recentRepos[Number(btn.dataset.recentIndex)];
+    btn.addEventListener('click', () => openRepositoryFast(repo.path, { origin: originForRecentRepo(repo), recent: repo }));
+    btn.nextElementSibling.addEventListener('click', () => {
+      const index = [...list.children].indexOf(btn.parentElement);
+      removeRecentRepo(repo);
+      const next = list.children[index] || list.lastElementChild;
+      next?.querySelector('.recent-repo-btn').focus({ preventScroll: true });
+    });
+  });
+  syncRecentFolderIssues();
 }
 
+$('#recentReposList').addEventListener('pointerenter', checkRecentFolders);
+$('#recentReposList').addEventListener('focusin', checkRecentFolders);
 $('#closeRecentRepos').addEventListener('click', () => $('#recentReposBar').hidden = true);
 refs.parentRepositoryButton.addEventListener('click', () => {
   returnToParentRepository();
@@ -2135,7 +2252,7 @@ function flatCompareSide(entry, side, fallbackPath = '') {
 }
 function flatCompareRowHtml(row, datasetName) {
   const path = row.relative_path || row.name || '';
-  const status = compareStatusText(row.status, state.compareMode === 'submodule' ? 'submodule' : 'branch');
+  const status = compareStatusText(row.status);
   return `<button class="flat-compare-row ${row.relative_path === state.commanderFocus ? 'focused' : ''} ${esc(row.status)}" ${datasetName}="${esc(path)}" title="Open diff for ${esc(path)}">
     ${flatCompareSide(row.local, 'local', path)}
     <span class="flat-compare-status compare-state ${esc(row.status)}"><i></i>${esc(status)}</span>
@@ -2625,14 +2742,14 @@ function renderCommander() {
     refs.gitCompareFlatFilter.closest('label').hidden = false;
     refs.gitCompareFlatFilter.value = state.compareFlatFilter;
   }
-  refs.gitCompareLeftLabel.textContent = branchCompareMode ? 'LEFT SNAPSHOT' : 'WORKING TREE · FILES ON DISK';
-  refs.gitCompareRightLabel.textContent = historyMode ? 'RIGHT SNAPSHOT' : branchCompareMode ? 'RIGHT SNAPSHOT' : 'CACHED REMOTE SNAPSHOT';
+  refs.gitCompareLeftLabel.textContent = branchCompareMode ? 'LEFT REVISION' : 'LEFT · WORKING TREE';
+  refs.gitCompareRightLabel.textContent = historyMode || branchCompareMode ? 'RIGHT REVISION' : 'RIGHT · CACHED REMOTE';
   if (branchCompareMode && !historyMode) renderBranchCompareSelectors();
   const resolved = state.commanderComparisonResult;
   const head = resolved?.local_revision || (spec.leftRef === 'HEAD' ? resolved?.left_revision : spec.rightRef === 'HEAD' ? resolved?.right_revision : null) || comparisonRepository()?.head_oid;
-  $('#compareSnapshotSummary').textContent = state.commanderComparisonLoading ? 'Resolving selected snapshots…' : resolved
+  $('#compareSnapshotSummary').textContent = state.commanderComparisonLoading ? 'Resolving selected revisions…' : resolved
     ? `${spec.leftRef}${spec.workspace ? ' (may include uncommitted changes)' : ` · ${(resolved.left_revision || '').slice(0, 12)}`} ↔ ${spec.rightRef} · ${(resolved.right_revision || resolved.remote_revision || '').slice(0, 12)} · HEAD${resolved.local_revision || spec.leftRef === 'HEAD' || spec.rightRef === 'HEAD' ? '' : ' at context load'} ${head?.slice(0, 12) || 'unknown'} · No checkout`
-    : 'Choose snapshots to compare. HEAD is the committed version, not necessarily the files currently on disk.';
+    : 'Choose versions to compare. HEAD is the current commit. The working tree includes local edits.';
   if (state.commanderComparisonLoading) {
     refs.commanderRows.innerHTML = '<div class="loading-row"><i class="spinner"></i>Loading comparison…</div>';
     return;
@@ -2669,8 +2786,8 @@ function renderCommander() {
     const filtered = flatMode && branchCompareMode;
     if (filtered) download.disabled = !ComparisonCsv.ready(exportReport) || !!download.dataset.exporting;
     download.title = filtered ? 'Download only the displayed items · all active filters included · Old / New folders'
-      : 'Download both complete folder snapshots';
-    download.setAttribute('aria-label', filtered ? 'Download displayed items' : 'Download both folder snapshots');
+      : 'Download both complete folder versions';
+    download.setAttribute('aria-label', filtered ? 'Download displayed items' : 'Download both folder versions');
   }
 
   const remoteBranches = (comparisonBranches() || []).filter(branch => branch.remote);
@@ -2682,7 +2799,7 @@ function renderCommander() {
   const rowsHtml = flatMode
     ? comparisonAuthorRowsHtml(rows, candidates, authorModel, 'data-commander-entry')
     : rows.map(row => `<button class="commander-row commander-grid ${row.relative_path === state.commanderFocus ? 'focused' : ''}" data-commander-entry="${esc(row.relative_path)}">
-    ${commanderSide(row.local, 'local', descendants.get(row.relative_path))}<span class="compare-state ${esc(row.status)}"><i></i>${esc(compareStatusText(row.status, branchCompareMode ? 'branch' : state.compareMode))}</span>${commanderSide(row.remote, 'remote', descendants.get(row.relative_path))}</button>${comparisonEvidenceRowHtml(row,authorModel)}`).join('');
+    ${commanderSide(row.local, 'local', descendants.get(row.relative_path))}<span class="compare-state ${esc(row.status)}"><i></i>${esc(compareStatusText(row.status))}</span>${commanderSide(row.remote, 'remote', descendants.get(row.relative_path))}</button>${comparisonEvidenceRowHtml(row,authorModel)}`).join('');
   refs.commanderRows.innerHTML = (resolved?.scope_note ? `<p class="comparison-scope-note" role="note">${esc(resolved.scope_note)}</p>` : '') + upRow + (rowsHtml || `<div class="loading-row">${scopeMessage || (comparisonAuthorMode(authorModel) !== 'all' || flatMode ? comparisonAuthorEmptyMessage(authorModel) : 'No items to compare')}</div>`)
     + (!flatMode ? comparisonExcludedRowsHtml(candidates,authorModel,'data-commander-entry') : '');
   bindComparisonEvidence(refs.commanderRows, rows, authorModel);
@@ -2734,8 +2851,12 @@ function openSubmoduleComparisonDetails(row, nested = false, evidence = null) {
       await openRepositoryRevisionCompare(details.left.revision, details.right.revision, '', '', target);
     },
   });
+  // The dialog also opens from a commit's evidence, even in a working tree comparison.
+  const labels = !evidence && spec?.workspace
+    ? ['Left · Working tree', state.compareMode === 'history' ? 'Right revision' : 'Right · Cached remote']
+    : undefined;
   return submoduleDetailsPanel.open({ repositoryPath, relativePath: row.relative_path, leftRef, rightRef,
-    workspaceRevision: !evidence && !nested && spec.workspace ? row.local?.revision || null : null }, isCurrent);
+    workspaceRevision: !evidence && !nested && spec.workspace ? row.local?.revision || null : null }, isCurrent, labels);
 }
 
 function revisionDisplay(value = '') { return value ? value.slice(0, 8) : '—'; }
@@ -2750,12 +2871,16 @@ function compactRevisionValue(value = '') {
   const text = String(value || '').trim();
   return /^[0-9a-f]{16,40}$/i.test(text) ? text.slice(0, 12) : text;
 }
-function compareStatusText(status = '', mode = state.compareMode) {
-  if (mode === 'submodule' || mode === 'branch') {
-    if (status === 'local-only') return 'left only';
-    if (status === 'remote-only') return 'right only';
+// The wire status names are historical. The sides can be two local commits.
+function compareStatusText(status = '') {
+  switch (status) {
+    case 'local-only': return 'Only left';
+    case 'remote-only': return 'Only right';
+    case 'modified': return 'Modified';
+    case 'same': return 'Same';
+    case 'type-changed': return 'Type changed';
+    default: return String(status).replaceAll('-', ' ');
   }
-  return String(status).replace('-', ' ');
 }
 function submoduleRevisionOptionLabel(item = {}) {
   const kind = item.kind === 'parent-current' ? 'parent + current' : item.kind === 'remote' ? 'remote branch' : item.kind || 'revision';
@@ -2887,7 +3012,7 @@ function renderSubmoduleCompare() {
   const rowsHtml = state.subCompareFlatMode
     ? comparisonAuthorRowsHtml(rows, candidates, authorModel, 'data-sub-compare-entry')
     : rows.map(row => `<button class="commander-row commander-grid ${row.relative_path === state.commanderFocus ? 'focused' : ''}" data-sub-compare-entry="${esc(row.relative_path)}">
-    ${commanderSide(row.local, 'local', descendants.get(row.relative_path))}<span class="compare-state ${esc(row.status)}"><i></i>${esc(compareStatusText(row.status, 'submodule'))}</span>${commanderSide(row.remote, 'remote', descendants.get(row.relative_path))}</button>${comparisonEvidenceRowHtml(row,authorModel)}`).join('');
+    ${commanderSide(row.local, 'local', descendants.get(row.relative_path))}<span class="compare-state ${esc(row.status)}"><i></i>${esc(compareStatusText(row.status))}</span>${commanderSide(row.remote, 'remote', descendants.get(row.relative_path))}</button>${comparisonEvidenceRowHtml(row,authorModel)}`).join('');
   refs.subCompareRows.innerHTML = (compare?.scopeNote ? `<p class="comparison-scope-note" role="note">${esc(compare.scopeNote)}</p>` : '') + upRow + (rowsHtml || `<div class="loading-row">${scopeMessage || (comparisonAuthorMode(authorModel) !== 'all' || state.subCompareFlatMode ? comparisonAuthorEmptyMessage(authorModel) : 'No differences in this folder')}</div>`)
     + (!state.subCompareFlatMode ? comparisonExcludedRowsHtml(candidates,authorModel,'data-sub-compare-entry') : '');
   bindComparisonEvidence(refs.subCompareRows, rows, authorModel);
@@ -2934,7 +3059,7 @@ async function openCommanderDirectory(path, options = {}) {
   state.branchCompareLeftRevision = ''; state.branchCompareRightRevision = '';
   if (!spec.leftRef || !spec.rightRef || spec.rightRef === ComparisonNavigation.WORKTREE) {
     state.commanderComparisonLoading = null;
-    state.commanderComparisonError = spec.workspace && !spec.rightRef ? 'No cached remote ref selected. Fetch explicitly or choose Folder History to compare with HEAD.' : 'Choose both snapshots. Working tree is available on the left only.';
+    state.commanderComparisonError = spec.workspace && !spec.rightRef ? 'No cached remote ref selected. Fetch explicitly or choose Folder History to compare with HEAD.' : 'Choose both revisions. Working tree is available on the left only.';
     render(); return;
   }
   const loading = {};
@@ -3690,9 +3815,8 @@ function formatSize(bytes) {
   if (!bytes) return '—'; if (bytes < 1024) return `${bytes} B`; if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 
-const modifiedDateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 function formatModified(seconds) {
-  return seconds ? modifiedDateFormat.format(seconds * 1000) : '—';
+  return (seconds && GitActivity.displayDate(seconds, true)) || '—';
 }
 
 // Use the same icon for a path in Explorer, Git Compare and Folder Compare.
@@ -3765,7 +3889,7 @@ function gitState(entry) {
   if (entry.kind !== 'submodule' && entry.unpushed) addState('unpushed', entry.kind === 'folder' ? 'Unpushed commits' : 'Unpushed', 'unpushed', 'Changes recorded in local commits have not reached the branch’s upstream.');
   const saved = entry.stash_hint;
   if (entry.stashed) addState('stash', 'Stash saved', 'stashed', saved
-    ? `Saved in stash@{${saved.index}} · ${saved.branch}${saved.timestamp ? ' · ' + new Date(saved.timestamp * 1000).toLocaleDateString() : ''}. Open Stashes to compare with local files.`
+    ? `Saved in stash@{${saved.index}} · ${saved.branch}${saved.timestamp ? ' · ' + GitActivity.displayDate(saved.timestamp) : ''}. Open Stashes to compare with local files.`
     : 'A saved stash includes this item. Open Stashes in its repository.');
   if (!states.length) addState('tracked', 'Tracked', '', 'Tracked by Git.');
 
@@ -3854,6 +3978,8 @@ const EXPLORER_DOM_ROW_CAP = 500;
 let explorerRenderState = { path: null, query: null, entries: null, showAll: false, pendingShowAll: false };
 let lastExplorerClick = { path: null, time: 0 };
 const EXPLORER_DOUBLE_CLICK_MS = 800;
+// Show the summary immediately. Only debounce the more expensive details read.
+const EXPLORER_DETAILS_DELAY_MS = 250;
 function renderExplorer(pageStart) {
   if (!state.repository) return;
   syncNavigationRefreshNotice();
@@ -3948,7 +4074,7 @@ function jumpToExplorerInitial(event) {
     const offset = Math.floor(index / EXPLORER_DOM_ROW_CAP) * EXPLORER_DOM_ROW_CAP;
     if (!explorerRenderState.showAll && offset !== explorerRenderState.offset) renderExplorer(offset);
     lastExplorerClick = { path: null, time: 0 };
-    selectEntry(entry.relative_path, { deferMs: 250 });
+    selectEntry(entry.relative_path, { deferMs: EXPLORER_DETAILS_DELAY_MS });
     const row = refs.fileList.querySelector('[data-entry="' + CSS.escape(entry.relative_path) + '"]');
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -3987,20 +4113,17 @@ function attachFileListDelegation() {
     const entry = state.entries.find(item => item.relative_path === row.dataset.entry);
     if (isDoubleClick && entry && ['folder', 'submodule'].includes(entry.kind)) {
       lastExplorerClick = { path: null, time: 0 };
-      if (pendingEntryDetailsTimeout) { clearTimeout(pendingEntryDetailsTimeout); pendingEntryDetailsTimeout = null; }
+      const detailsPending = pendingEntryDetailsTimeout !== null;
+      if (detailsPending) { clearTimeout(pendingEntryDetailsTimeout); pendingEntryDetailsTimeout = null; }
       // A disconnected folder has no Git status of its own. Use the same
       // read-only inspection as right-click, without a failed child refresh.
       if (entry.kind === 'submodule' && entry.submodule_initialized === false) {
-        selectEntry(entry.relative_path);
+        if (detailsPending || state.selectedEntry !== entry) selectEntry(entry.relative_path);
         openSubmoduleMenu(entry, event.clientX, event.clientY);
       } else openDirectory(entry.relative_path);
       return;
     }
-    // Folders/submodules defer their entry_details fetch (see selectEntry) —
-    // this first click is the common case where a second one follows right
-    // after to navigate in, at which point the branch above cancels this
-    // before it ever reaches the backend.
-    selectEntry(row.dataset.entry, { deferMs: entry && ['folder', 'submodule'].includes(entry.kind) ? EXPLORER_DOUBLE_CLICK_MS : 0 });
+    selectEntry(row.dataset.entry, { deferMs: entry && ['folder', 'submodule'].includes(entry.kind) ? EXPLORER_DETAILS_DELAY_MS : 0 });
   });
   refs.fileList.addEventListener('contextmenu', event => {
     const row = event.target.closest('[data-entry]');
@@ -4412,7 +4535,7 @@ async function refreshSubmoduleMenu(button = null, serverOnly = false) {
   const entryPath = entry.relative_path;
   const repositoryPath = state.repository.path;
   const stillCurrent = openSubmoduleMenuGuard();
-  const finishButton = button ? beginButtonOperation(button, '↻') : () => {};
+  const finishButton = button ? beginButtonOperation(button, 'Refreshing versions…') : () => {};
   refs.currentSubmoduleVersion.textContent = 'Refreshing…';
   refs.submoduleVersions.innerHTML = '<div class="version-loading"><i class="spinner"></i>Refreshing branches, tags and commits…</div>';
   if (!invoke) { renderSubmoduleVersions(); finishButton(); return; }
@@ -4482,6 +4605,7 @@ function renderSubmoduleVersions() {
   if (!submoduleMenuData) return;
   const current = submoduleCurrentPresentation(submoduleMenuData);
   refs.currentSubmoduleVersion.textContent = current.text;
+  refs.currentSubmoduleVersion.title = current.text;
   $('#submoduleVersionHelp').textContent = current.help;
   const newVersionButton = $('#submoduleMenuNewBranch');
   newVersionButton.textContent = versionFilter === 'tag' ? '＋ Tag current commit…' : '＋ New branch…';
@@ -4826,14 +4950,8 @@ async function selectEntry(path, options = {}) {
       if (inspectionTimer !== null) clearTimeout(inspectionTimer);
     }
   };
-  // Selecting a folder/submodule this way happens on the *first* click of
-  // what's very often actually a double-click to navigate into it — without
-  // this, that first click always fired a real backend scan
-  // (entry_details -> cached_git_metadata, a full scoped status scan) for a
-  // details panel that gets thrown away a moment later when the second
-  // click navigates away. Deferring it, and letting the double-click
-  // handler cancel it outright, means a genuine double-click costs one scan
-  // (openDirectory's) instead of two.
+  // A fast double click cancels the timer. A slower one can arrive during a
+  // read, so stillCurrent() also guards each repaint and the history lookup.
   if (options.deferMs) { pendingEntryDetailsTimeout = setTimeout(() => { pendingEntryDetailsTimeout = null; fetchDetails(); }, options.deferMs); }
   else { await fetchDetails(); }
 }
@@ -5069,13 +5187,13 @@ function renderEntryDetails(entry) {
   // Keep the HEAD shortcut only where the source-selection dialog is unavailable.
   const headRestoreAction = fileRestoreAction ? '' : '<button data-detail-action="head" class="danger-action-soft" data-tooltip="Restore from your last local commit (HEAD) — git checkout HEAD -- file. Permanently discards ALL edits; the file on disk becomes identical to what you last committed. Cannot be undone.">↶ Restore from last commit (HEAD)</button>';
   const deletedRestoreAction = entry.kind === 'deleted' ? headRestoreAction : '';
-  const fileGitActions = entry.kind === 'file' && (entry.status || !entry.tracked) ? `<button data-detail-action="stage" data-tooltip="git add — add this file's current content to staging">＋ Stage this file</button><button data-detail-action="unstage" data-tooltip="Remove from staging and keep your edits on disk.">− Unstage</button><button data-detail-action="stashfile" data-tooltip="Sets this file aside in this repository's own stash. Parent projects and submodules have separate stash lists.">⇕ Stash this file</button>${headRestoreAction}<button data-detail-action="compare" data-tooltip="Open side-by-side compare with restore options">⇄ Compare with remote</button>` : '';
+  const fileGitActions = entry.kind === 'file' && (entry.status || !entry.tracked) ? `<button data-detail-action="stage" data-tooltip="git add — add this file's current content to staging">＋ Stage this file</button><button data-detail-action="unstage" data-tooltip="Remove from staging and keep your edits on disk.">− Unstage</button><button data-detail-action="stashfile" data-tooltip="Sets this file aside in this repository's own stash. Parent projects and submodules have separate stash lists.">⇕ Stash this file</button>${headRestoreAction}<button data-detail-action="compare" data-tooltip="Open side-by-side compare with restore options"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-swap"/></svg> Compare with remote</button>` : '';
   const deleteAction = deletedEntry ? '' : '<button class="danger-action" data-detail-action="delete">Delete…</button>';
   const submoduleOpenActions = entry.kind === 'submodule' ? `${submoduleInitButton}<button data-detail-action="subopenfull" ${entry.submodule_initialized === false ? 'disabled' : ''} data-tooltip="${entry.submodule_initialized === false ? 'Initialize this submodule before opening it as a full repository.' : 'Open this submodule as a normal Git Drill Down repository. This does not modify the parent gitlink or push anything.'}">Open as Full Repository</button><button data-detail-action="subserver">Repository link ↗</button><button data-detail-action="subcompare" data-tooltip="Compare two exact revisions of this submodule without checkout">Compare submodule…</button><button data-detail-action="utrud" data-tooltip="Launches UTRUD with this folder path. UTRUD decides whether the selected folder is valid. Windows only.">▶ Run UTRUD</button>` : '';
   const submoduleHistoryActions = entry.kind === 'submodule' ? `<button data-detail-action="subgraph" data-tooltip="Open this submodule's own branch/commit history — never the parent project's">Submodule Branch Map</button><button data-detail-action="subrefchanges" data-tooltip="A different, narrower question: which commits in the PARENT project changed this submodule's recorded version. Not the submodule's own history.">Reference changes</button><button data-detail-action="versions">Change version</button><button data-detail-action="subnewbranch" data-tooltip="Create a new local branch in this submodule, starting from its current commit, and switch to it">＋ New branch…</button>` : '';
   const submoduleWorkActions = entry.kind === 'submodule' ? `<button data-detail-action="subcommit" ${canCommitInsideSubmodule ? '' : 'disabled'} data-tooltip="${esc(submoduleCommitTooltip)}">Commit submodule</button><button data-detail-action="substash" ${canStashInsideSubmodule ? '' : 'disabled'} data-tooltip="${canStashInsideSubmodule ? 'Set aside uncommitted files inside this submodule only. The parent project is untouched.' : 'No uncommitted local files inside this submodule to stash.'}">Stash changes</button><button data-detail-action="substashes" data-tooltip="View and restore this submodule's own stashes. The parent project's stash list is separate.">View stashes</button>` : '';
   const submoduleSyncActions = entry.kind === 'submodule' ? `<button data-detail-action="subfetch">Fetch submodule</button><button data-detail-action="subpull" data-tooltip="Fast-forward pull — brings in new commits from the submodule's remote. Refuses if it would require a manual merge.">Pull submodule</button><button data-detail-action="subpush" ${canPushSubmodule ? '' : 'disabled'} data-tooltip="${esc(submodulePushTooltip)}">Push submodule</button><button data-detail-action="submerge" data-tooltip="Merge a branch into this submodule's current branch, with conflict resolution if needed">Merge branch…</button>` : '';
-  const submoduleDangerActions = entry.kind === 'submodule' ? `<button data-detail-action="subreset" class="danger-action-soft" ${entry.status ? '' : 'disabled'} data-tooltip="${entry.status ? 'Discard local changes and restore the exact submodule commit recorded by the parent project. This leaves detached HEAD, like git submodule update.' : 'The submodule already uses the version recorded by the parent project'}">↺ Restore project version…</button><button data-detail-action="subforcepush" ${canPushSubmodule ? '' : 'disabled'} class="danger-action-soft" data-tooltip="${canPushSubmodule ? '⚠️ Overwrites the remote branch with your local history, discarding any commits there are not in yours. Only safe if nobody else uses that remote.' : esc(submodulePushTooltip)}">Force push submodule…</button><button data-detail-action="location">Replace repository URL</button>${deleteAction}` : '';
+  const submoduleDangerActions = entry.kind === 'submodule' ? `<button data-detail-action="subreset" class="danger-action-soft" ${entry.status ? '' : 'disabled'} data-tooltip="${entry.status ? 'Discard local changes and restore the exact submodule commit recorded by the parent project. This leaves detached HEAD, like git submodule update.' : 'The submodule already uses the version recorded by the parent project'}"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-restore"/></svg> Restore project version…</button><button data-detail-action="subforcepush" ${canPushSubmodule ? '' : 'disabled'} class="danger-action-soft" data-tooltip="${canPushSubmodule ? '⚠️ Overwrites the remote branch with your local history, discarding any commits there are not in yours. Only safe if nobody else uses that remote.' : esc(submodulePushTooltip)}">Force push submodule…</button><button data-detail-action="location">Replace repository URL</button>${deleteAction}` : '';
   const recovery = entry.submodule_recovery;
   const detailActions = recovery
     ? contextActionSectionHtml('Inspect / recover', `<button data-detail-action="versions">Inspect versions…</button>${recovery.remote && recovery.local_history ? '<button data-detail-action="subinspectserver">Inspect on server…</button>' : ''}${recovery.action === 'initialize' ? submoduleInitButton : recovery.action === 'repair' ? '<button data-detail-action="subrepair">Repair Git link…</button>' : ''}<button data-detail-action="subrefchanges">Reference changes</button>${entry.submodule_web_url ? '<button data-detail-action="subserver">Repository link ↗</button>' : ''}`)
@@ -6931,7 +7049,7 @@ async function openSubmoduleGraph(entry, options = {}) {
     jsPerfLog(`openSubmoduleGraph before renderGraph (generation=${generation}, submoduleGraph.name=${state.submoduleGraph.name}, submoduleGraph.repository.path=${anonymizeForLog(state.submoduleGraph.repository.path)}, submoduleGraph.commits.length=${state.submoduleGraph.commits.length})`, 0);
     render();
   }
-  catch (error) { if (generation === submoduleGraphGeneration && state.repository?.path === parentRepositoryPath) { jsPerfLog(`openSubmoduleGraph ERROR: ${String(error)}`, 0); handleError(error); } }
+  catch (error) { if (generation === submoduleGraphGeneration && state.repository?.path === parentRepositoryPath) { jsPerfLog(`openSubmoduleGraph ERROR category=${diagnosticErrorCategory(error)}`, 0); handleError(error); } }
 }
 
 // Closes the submodule context (see closeSubmoduleGraph below for the same
@@ -7186,7 +7304,7 @@ function renderRemotes() {
     const orderedBranches = currentCandidate
       ? [currentCandidate, ...trackingBranches.map(branch => branch.name).filter(name => name !== currentCandidate)]
       : trackingBranches.map(branch => branch.name);
-    const sampleBranches = orderedBranches.slice(0, 4).map(name => `<code class="${name === currentCandidate ? 'current-remote-candidate' : ''}">${esc(name)}</code>`).join('');
+    const sampleBranches = orderedBranches.slice(0, 4).map(name => `<code title="${esc(name)}" class="${name === currentCandidate ? 'current-remote-candidate' : ''}">${esc(name)}</code>`).join('');
     const moreBranches = trackingBranches.length > 4 ? `<small>+${trackingBranches.length - 4} more</small>` : '';
     const remoteSummary = remoteTrackingSummary(remote.name);
     return `<article class="remote-card">
@@ -7196,7 +7314,7 @@ function renderRemotes() {
         <div class="remote-facts">
           <span>${esc(remoteSummary.value)} · ${esc(remoteSummary.detail)}</span>
           ${currentCandidate ? `<span>Same-name remote branch: ${esc(currentCandidate)} (not proof of tracking)</span>` : ''}
-          <span>${trackingBranches.length} available remote branch${trackingBranches.length === 1 ? '' : 'es'}; checkout one to create a local tracking branch</span>
+          <span>${trackingBranches.length ? `${trackingBranches.length} remote branch${trackingBranches.length === 1 ? '' : 'es'} · checkout one to create a local tracking branch` : 'No remote branches listed locally'}</span>
         </div>
         <div class="remote-branch-strip">${sampleBranches}${moreBranches}</div>
         <div class="remote-url-list">${urlRows}</div>
@@ -7317,10 +7435,13 @@ async function refreshAfterStashContext(context) {
   await loadRepository(state.repository.path, { reopenPath: state.currentPath });
 }
 
-async function stashWork() {
+async function stashWork({ projectOnly = false } = {}) {
   if (!state.repository) return;
+  const generation = repoOpenGeneration;
   try {
-    const context = await resolveStashContext(); if (!context) return;
+    const context = projectOnly && invoke
+      ? await invoke('list_stashes', { repositoryPath: state.repository.path }) : await resolveStashContext();
+    if (!context || generation !== repoOpenGeneration) return;
     if (!invoke) { status(`Preview: changes stashed in ${context.repository_name}`); return; }
     status(`Saving changes in ${context.repository_name}…`, 'busy');
     await invoke('stash_changes', { repositoryPath: context.repository_path });
@@ -7886,7 +8007,7 @@ function buildCommitRowHtml(commit, index, ctx) {
   return `<article class="commit-row ${node.isHead ? 'is-head' : ''} ${hasPrimaryRemoteRef ? 'has-primary-remote-tip' : hasLocalBranchRef ? 'has-local-branch-tip' : hasRemoteBranchRef ? 'has-remote-branch-tip' : ''} ${isBranchPoint ? 'is-branch-point' : ''} ${isCommonAncestorWithMain ? 'is-common-ancestor-main' : ''} ${isMergeCommit ? 'is-merge-commit' : ''} ${isCommandBranchStart ? 'is-command-branch-start' : ''} ${isCommitCompareStart ? 'is-commit-compare-start' : ''} ${isMatch ? 'is-search-match' : ''} ${isSearchCurrent ? 'is-search-current' : ''} ${isSearchDimmed || isFilterDimmed ? 'is-search-dimmed' : ''}"${ctx.story ? ` data-story-path="${ctx.story.spine.has(commit.id) ? 'first-parent' : 'incoming'}"` : ''} data-id="${esc(commit.id)}" data-lane="${node.lane}">
     <div class="graph-cell"></div>
     <div class="commit-body">
-      <div class="commit-card"><div class="commit-main"><div class="commit-title-line">${structuralBadges}<span class="commit-title" title="${esc(commit.subject)}">${commitSubjectHtml(commit.subject)}</span></div><div class="commit-ref-line">${refsBadges(node.refs, node.isHead, ctx.currentBranch)}${stashPills}${ahead ? `<span class="ahead-annotation" title="${esc(ahead)}">${esc(aheadLabel)}</span>` : ''}</div></div><span class="commit-id-wrap"><button type="button" class="commit-copy-sha" data-copy-commit-sha="${esc(commit.id)}" title="Copy full commit SHA">${esc(commit.id.slice(0, 8))} ⧉</button></span>
+      <div class="commit-card"><div class="commit-main"><div class="commit-title-line">${structuralBadges}<span class="commit-title" title="${esc(commit.subject)}">${commitSubjectHtml(commit.subject)}</span></div><div class="commit-ref-line">${refsBadges(node.refs, node.isHead, ctx.currentBranch)}${stashPills}${ahead ? `<span class="ahead-annotation" title="${esc(ahead)}">${esc(aheadLabel)}</span>` : ''}</div></div><span class="commit-id-wrap"><button type="button" class="commit-copy-sha" data-copy-commit-sha="${esc(commit.id)}" title="Copy full commit SHA">${esc(commit.id.slice(0, 8))} <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-copy"/></svg></button></span>
       <span class="commit-date" title="${esc(commitTime.title)}"><span>${esc(commitTime.date)}</span>${commitTime.time ? `<time datetime="${esc(commitTime.iso)}">${esc(commitTime.time)}</time>` : ''}</span><span class="topology-badges">${mergeBadge}</span><span class="commit-author" title="${esc(commit.author)}">${esc(commit.author)}</span></div>
       ${stashDetails}
     </div>
@@ -9282,7 +9403,7 @@ function updateCommitMessageControls() {
   refs.commitButton.title = detached ? detachedHeadWorkMessage('commit') : '';
 }
 
-async function openPublish() {
+async function openPublish({ projectOnly = false } = {}) {
   if (publishInFlight) return status('A publish operation is already running.', 'busy');
   if (!state.repository) return;
   if (blockDetachedHeadWork('publish')) return;
@@ -9291,7 +9412,7 @@ async function openPublish() {
   // selected silently shows the main project's own history instead, which
   // reads as if the submodule's branch dumped its whole history "to push".
   // Make the scope explicit instead of guessing.
-  if (state.selectedEntry?.kind === 'submodule') {
+  if (!projectOnly && state.selectedEntry?.kind === 'submodule') {
     const entry = state.selectedEntry;
     const showMain = await customConfirm(`"${entry.name}" (a submodule) is currently selected, but "Unpublished commits" always shows the MAIN project — not the submodule. To push the submodule's own commits, cancel this and use "Push submodule" in ${entry.name}'s own details panel instead.`, { title: 'Unpublished commits — main project only', okLabel: 'Show main project anyway' });
     if (!showMain) return pushSubmodule(entry);
@@ -9683,7 +9804,7 @@ async function finishPublishUi(request, combined, message) {
   // (nor invite retrying it). Keep this separate from the Git operation.
   try { await refreshAfterPublish(request, combined); }
   catch (error) {
-    jsPerfLog(`publish_refresh: failed after successful operation: ${String(error)}`, 0);
+    jsPerfLog(`publish_refresh: failed after successful operation category=${diagnosticErrorCategory(error)}`, 0);
     if (state.repository?.path === request.repositoryPath) {
       const warning = `${message} Display refresh failed; use Refresh to update the project view.`;
       status(warning, 'error'); showOperationToast(warning, 'error');
@@ -10378,7 +10499,7 @@ async function refreshStatusAndFolderInBackground(repositoryPath, folder, reason
     });
     jsPerfLog(`postStageRefresh END (${reason}, completed)`, performance.now() - startedAt);
   } catch (error) {
-    jsPerfLog(`postStageRefresh ERROR (${reason}): ${String(error)}`, performance.now() - startedAt);
+    jsPerfLog(`postStageRefresh ERROR (${reason}) category=${diagnosticErrorCategory(error)}`, performance.now() - startedAt);
   }
 }
 
@@ -11257,55 +11378,47 @@ refs.commitButton.addEventListener('click', async () => {
   }
 });
 
-// Actions and Terminal — three tabs sharing one input:
-//  - "App actions" is a context-aware palette over the app's own already-tested
-//    actions (no shell access) — suggestions depend on where you are (a
-//    submodule selected, a folder open…), each with a short explanation.
-//  - "Terminal" is a persistent shell transcript: every command you run (and
-//    its actual stdout/stderr) stays visible as a scrolling
-//    log, with ↑↓ command history, and an explicit working-directory selector
-//    so "runs on the current location" is never a guess.
+// Actions and Terminal — app checks use the project (or the open submodule graph). A Terminal directory
+// override belongs to the interactive prompt and must not retarget a project action.
 function currentConsoleContext() {
-  const entry = state.selectedEntry;
-  if (!state.repository) return { label: 'No repository open', tags: ['no-repo'] };
-  if (entry?.kind === 'submodule') return { label: `Submodule: ${entry.relative_path}`, tags: ['submodule', 'has-selection'] };
-  if (entry) return { label: `Selected: ${entry.relative_path}`, tags: ['file', 'has-selection'] };
-  // Must read through activeGraphData(), never state.repository directly —
-  // state.repository always stays the *parent* while a submodule's own
-  // graph is open (see activeGraphData's own doc comment), so reading it
-  // here directly would show the parent's branch/name under a
-  // "Submodule Branch Map" console context, exactly the kind of mix-up this
-  // whole area is about not letting happen.
-  if (state.view === 'graph') { const g = activeGraphData(); return state.submoduleGraph ? { label: `Submodule Branch Map · ${state.submoduleGraph.name} · ${g.headDetached ? 'detached' : (g.currentBranch || 'detached')}`, tags: ['graph', 'submodule'] } : { label: `Branch Map · ${g.headDetached ? 'detached' : (g.currentBranch || 'detached')}`, tags: ['graph'] }; }
-  if (state.view === 'commander') return { label: state.compareMode === 'local-drive' ? 'Compare & Sync · Local Drive' : state.compareMode === 'submodule' ? 'Compare & Sync · Submodule' : 'Compare & Sync · Git', tags: ['commander'] };
-  return { label: `${state.currentPath || state.repository.name} · branch ${state.repository.current_branch || 'detached'}`, tags: ['explorer'] };
+  if (!state.repository) return { label: 'No repository open' };
+  const entry = state.view === 'explorer' ? state.selectedEntry : null;
+  const moduleGraph = state.view === 'graph' && !!state.submoduleGraph?.repository?.path;
+  const target = consoleAvailableScopes().scopes.find(item => item.kind === (moduleGraph ? 'submodule' : 'root'));
+  if (!target) return { label: 'No repository open' };
+  const graph = moduleGraph ? activeGraphData() : {
+    branches: state.branches, currentBranch: state.repository.current_branch, headDetached: state.repository.head_detached,
+  };
+  const branch = graph.headDetached ? 'Detached HEAD' : graph.currentBranch || 'HEAD';
+  const label = `${moduleGraph ? 'Submodule' : 'Project'} · ${branch} · ${target.path}`;
+  return { label, entry, graph, target, moduleGraph };
 }
 
-function defaultBranchStartBaseRef() {
-  const graph = activeGraphData();
-  const branchNames = (graph?.branches || []).map(branch => branch.name);
-  if (branchNames.includes('origin/main')) return 'origin/main';
-  if (branchNames.includes('origin/master')) return 'origin/master';
-  if (branchNames.includes('main')) return 'main';
-  if (branchNames.includes('master')) return 'master';
-  return 'origin/main';
+function defaultBranchStartBaseRef(graph) {
+  const branchNames = (graph.branches || []).map(branch => branch.name);
+  return ['origin/main', 'origin/master', 'main', 'master'].find(name => branchNames.includes(name));
 }
 
-async function findBranchStartCommit() {
-  if (!state.repository) return status('Open a repository first.', 'error');
-  setConsoleMode('console');
-  const target = consoleGitTarget();
-  const baseRef = defaultBranchStartBaseRef();
+async function findBranchStartCommit(target, baseRef) {
+  // A branch name can contain shell syntax even when it came from a legitimate remote.
+  if (!/^refs\/(heads|remotes)\/[\p{Letter}\p{Number}._/@+=-]+$/u.test(baseRef)) {
+    return status('This branch name cannot be used safely in the Terminal shortcut.', 'error');
+  }
+  const generation = repoOpenGeneration;
+  const current = () => generation === repoOpenGeneration && currentConsoleContext().target?.key === target.key;
   status(`Finding shared base against ${baseRef}…`, 'busy');
-  const mergeBase = await runTerminalFromConsole(`git merge-base HEAD ${baseRef}`);
+  const mergeBase = await runTerminalFromConsole(`git merge-base HEAD ${baseRef}`, { target });
+  if (!current()) return;
   const sha = mergeBase?.stdout?.trim().split(/\s+/)[0];
-  if (!mergeBase?.success || !/^[0-9a-f]{7,40}$/i.test(sha || '')) {
-    status(`Could not find merge-base against ${baseRef}. Check that the branch exists/fetch is up to date.`, 'error');
+  if (!mergeBase?.success || !/^[0-9a-f]{7,64}$/i.test(sha || '')) {
+    status(`Could not find a shared base against ${baseRef}. Check your local tracking refs.`, 'error');
     return;
   }
-  await runTerminalFromConsole(`git show --no-patch --decorate --date=short --stat ${sha}`);
+  const details = await runTerminalFromConsole(`git show --no-patch --decorate --date=short --stat ${sha}`, { target });
+  if (!current() || !details?.success) return;
+  baseRef = baseRef.replace(/^refs\/(heads|remotes)\//, '');
   state.branchStartMarker = { repositoryPath: target.path, id: sha, baseRef };
-  if (state.submoduleGraph || activeGraphData().path !== target.path) closeSubmoduleGraph();
+  if (activeGraphData().path !== target.path) closeSubmoduleGraph();
   state.view = 'graph';
   refs.search.value = sha.slice(0, 8);
   render();
@@ -11313,6 +11426,7 @@ async function findBranchStartCommit() {
   if (row) { row.scrollIntoView({ block: 'center' }); selectCommit(sha); }
   status(`Shared base found: ${sha.slice(0, 8)} against ${baseRef}. Not necessarily the original branch start. Commands are shown in Terminal.`);
 }
+
 
 function openSubmoduleHealth() {
   const repositoryPath = state.repository?.path, generation = repoOpenGeneration;
@@ -11328,78 +11442,196 @@ function openSubmoduleHealth() {
   });
 }
 
+// The merge flow and the App actions review both obtain explicit confirmation first.
 async function initAndUpdateSubmodulesFromActions() {
   if (!state.repository) return status('Open a repository first.', 'error');
   status('Initializing and updating submodules recursively… Large projects can take many minutes (up to 60 minutes).', 'busy');
-  const result = await runTerminalFromConsole('git submodule update --init --recursive');
+  const target = { path: state.repository.path, label: 'Repository root', displayPath: state.repository.name || state.repository.path };
+  const result = await runTerminalFromConsole('git submodule update --init --recursive', { target, skipDestructiveConfirm: true });
   if (result?.success && !result.refresh_failed) status('Git submodule update completed. Repository status refreshed; review any remaining local changes.');
   else if (result?.success) status('Git submodule update completed, but status could not be refreshed. Refresh the project before continuing.', 'error');
   else status('Submodule update did not complete. Some modules may already have changed; inspect the working tree and Terminal output before committing.', 'error');
   return result;
 }
 
+async function reviewProjectUpdate(target) {
+  const generation = repoOpenGeneration;
+  if (!await customConfirm(`Update submodules in ${target.path}?\n\nGit will initialize missing modules and may switch existing checkouts to their recorded revisions, including nested modules. Check local edits first. No force or clean option is used.\n\ngit submodule update --init --recursive`,
+    { title: 'Update submodule checkouts?', okLabel: 'Update checkouts', danger: true })) return;
+  if (generation !== repoOpenGeneration || state.repository?.path !== target.path) return;
+  return initAndUpdateSubmodulesFromActions();
+}
+
+function contextKeyForActions(context) {
+  const head = context.moduleGraph ? state.submoduleGraph?.repository : state.repository;
+  return JSON.stringify([repoOpenGeneration, context.target?.key, context.entry?.relative_path,
+    context.graph?.currentBranch, context.graph?.headDetached, head?.head_oid]);
+}
+
+let consoleCleanup;
+function reviewBackupFiles(target) {
+  consoleCleanup ??= LocalCleanup.create({
+    invoke, confirm: customConfirm, notify: status,
+    onMutation: async paths => {
+      if (state.view === 'commander' && state.compareMode === 'local-drive') return refreshGitAfterLocalDriveMutation(paths);
+      directoryCache.clear();
+      const root = state.repository?.path;
+      if (root && paths.some(path => localPathIsInside(root, path))) await refreshStatusAndFolder(root, state.currentPath);
+    },
+  });
+  return consoleCleanup.open(target.path);
+}
+
 function buildCommands() {
-  const entry = state.selectedEntry;
+  const context = currentConsoleContext();
+  const { entry, target, graph, moduleGraph } = context;
+  const key = contextKeyForActions(context);
+  const current = () => key === contextKeyForActions(currentConsoleContext());
+  const diagnostic = {
+    id: 'status-diagnostic', name: 'Diagnose repository performance', icon: 'search', badge: 'Measure',
+    keywords: 'slow status startup speed benchmark libgit2 scan log',
+    description: target ? 'Time four read-only status checks and log the results.' : 'Choose a Git project to measure before opening it.',
+    fn: async () => {
+      if (!invoke || !current()) return;
+      const repositoryPath = target?.path || await invoke('choose_folder');
+      if (!repositoryPath || !current()) return;
+      const available = () => current() && !inFlightRepositoryWrites && !state.consoleCommandRunning &&
+        (!target || (state.statusReady && !state.navigationStatusPending && state.activeSubmodule?.statusReady !== false));
+      if (!available()) return status('Wait for Git to finish checking the project and try again.', 'notice');
+      ActionReview.diagnose({ repositoryPath, preOpen: !target, invoke, current: available, log: jsPerfLog });
+    },
+  };
+  if (!target) return [{ id: 'open-repo', name: 'Open repository…', icon: 'folder', description: 'Choose a local Git project to enable repository checks.', fn: openRepository }, diagnostic];
+  const branch = graph.currentBranch;
+  const attached = !!branch && !graph.headDetached;
+  const upstream = attached ? graph.branches?.find(b => b.current || (!b.remote && b.name === branch))?.upstream : null;
+  const hasOther = graph.branches?.some(b => !b.current && (b.remote || b.name !== branch));
+  const selectBranch = merge => ActionReview.chooseBranch({
+    graph, merge, baseRef: defaultBranchStartBaseRef(graph),
+    run: ref => {
+      if (!current()) return status('The checkout changed. Choose a branch again.', 'notice');
+      if (merge) return openMergePreview(moduleGraph ? activeGraphMergeTarget() : mergeTargetForMain(), ref);
+      return findBranchStartCommit(target, ref).catch(handleError);
+    },
+  });
+  const review = kind => ActionReview.review({
+    kind, repositoryPath: target.path, branch, upstream, current, invoke, esc, risksHtml: submodulePublishRisksHtml,
+  });
+  const check = (id, name, description, command, emptyMessage) => ({
+    id, name, description, command, badge: 'Run check', keepOpen: true,
+    fn: () => runTerminalFromConsole(command, { target, emptyMessage }),
+  });
   const list = [
-    { id: 'open-repo', name: 'Open Repository', description: 'Choose a local Git folder to open', keys: 'Ctrl+O', tags: ['no-repo'], fn: openRepository },
-    { id: 'new-branch', name: 'New Branch', description: 'Create a new local branch from the current one', keys: 'Ctrl+Shift+B', tags: ['explorer', 'graph'], fn: () => $('#newBranch').click() },
-    { id: 'commit', name: 'Commit Changes', description: 'Open the Working tree drawer and write a commit message for staged files', keys: 'Ctrl+Shift+C', keywords: 'save record', tags: ['explorer'], fn: () => { state.changesScope = 'global'; applyDefaultCommitMessage(); renderChanges(); refs.changesDrawer.classList.add('open'); refreshChangesLightweight(); refs.commitMessage.focus(); } },
-    { id: 'push', name: 'Push Current Branch', description: 'Send your local commits on this branch to the server', keys: 'Ctrl+Shift+P', tags: ['explorer', 'graph'], fn: () => $('#pushCurrent').click() },
-    { id: 'pull', name: 'Pull Current Branch', description: 'Fetch and fast-forward the current branch from the server', keys: '', tags: ['explorer', 'graph'], fn: () => $('#pullCurrent').click() },
-    { id: 'merge', name: 'Merge Branch…', description: 'Bring another branch\'s commits into your current one — stays local, resolves conflicts here if any', keys: '', keywords: 'combine join', tags: ['explorer', 'graph'], fn: () => state.repository && openMergeBranchDialog(mergeTargetForMain()) },
-    { id: 'fetch', name: 'Fetch Remote', description: 'Download new commits/refs from the server without changing your branch', keys: 'Ctrl+Shift+F', tags: ['explorer', 'graph'], fn: () => $('#fetchCurrent').click() },
-    { id: 'fetchall', name: 'Fetch All Remotes', description: 'Download new commits/refs from every configured remote, not just the first one', keywords: 'multiple upstream mirror', tags: ['explorer', 'graph'], fn: () => fetchAllRemotes() },
-    { id: 'fetch-project', name: 'Fetch Project + Submodules', description: 'Safe update: fetch parent remotes and initialized submodule origins without pull, checkout or branch changes', keywords: 'submodule update all refresh server safe', tags: ['explorer', 'graph'], fn: () => fetchProjectAndSubmodules() },
-    { id: 'check-submodules', name: 'Check & repair submodules…', description: 'Scan the project and review missing checkouts or Git links before repairing selected modules.', keywords: 'submodule init initialize missing empty metadata repair reconnect health check', tags: ['explorer', 'graph', 'relevant'], fn: () => openSubmoduleHealth() },
-    { id: 'init-update-submodules', name: 'Update submodules recursively', description: 'Update submodules recursively to their recorded commits. This can switch existing checkouts.', keywords: 'git submodule update --init --recursive initialize empty missing metadata', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: initAndUpdateSubmodulesFromActions },
-    { id: 'branch-start', name: 'Find Shared Base Commit', description: 'Find the current merge-base against main and mark it on Branch Map. This can advance after merges; it is not necessarily the original branch start.', keys: '', keywords: 'merge-base parent start base fork origin/main', tags: ['explorer', 'graph', 'relevant'], keepOpen: true, fn: findBranchStartCommit },
-    { id: 'stash', name: 'Stash Changes in Current Repository', description: 'Set aside changes only in the project or submodule currently being browsed', keys: 'Ctrl+Shift+S', tags: ['explorer'], fn: stashWork },
-    { id: 'pop', name: 'View Stashes in Current Repository', description: 'View or restore saved changes for this project or submodule', keys: '', tags: ['explorer'], fn: popStash },
-    { id: 'conflicts', name: 'Resolve Merge Conflicts', description: 'Open the conflict resolution dialog for a merge in progress', keys: '', keywords: 'merge conflict resolve', tags: state.pendingMainConflicts?.length ? ['explorer', 'graph', 'relevant'] : [], fn: () => openConflictsDialog(mergeTargetForMain(), state.pendingMainConflicts || []) },
-    { id: 'search', name: 'Search Repository', description: 'Filter the current view by name, author or commit id', keys: 'Ctrl+F', tags: ['explorer', 'graph', 'commander'], fn: () => refs.search.focus() },
-    { id: 'explorer', name: 'Go to Project Explorer', description: 'Browse files, folders and submodules', keys: '', keywords: 'files browse', tags: [], fn: () => $('#navExplorer').click() },
-    { id: 'commander', name: 'Go to Compare & Sync', description: 'Compare Git snapshots, submodule revisions, or sync/copy between two local folders', keys: 'Ctrl+Shift+L', keywords: 'diff compare folder sync local drive remote submodule', tags: [], fn: () => $('#navCommander').click() },
-    { id: 'graph', name: 'Go to Branch Map', description: 'See commit history and branches as a graph', keys: 'Ctrl+Shift+G', keywords: 'log history commits', tags: [], fn: () => $('#navGraph').click() },
-    { id: 'remotes', name: 'Go to Remotes', description: 'View and fetch configured server locations', keys: '', tags: [], fn: () => $('#navRemotes').click() },
-    { id: 'refresh', name: 'Refresh Repository', description: 'Re-read branches, commits and status from disk (e.g. after external Git commands)', keys: '', keywords: 'reload', tags: [], fn: () => $('#refresh').click() },
+    { id: 'pre-push', name: 'Pre-push check', icon: 'up', badge: 'Review', keywords: 'publish outgoing',
+      description: attached ? 'Review outgoing commits and submodule reference warnings before publishing.' : 'Switch to a local branch to preview a push.',
+      disabled: !attached, fn: () => review('publish') },
+    { id: 'merge-preview', name: 'Pre-merge check', icon: 'branch', badge: 'Preview', keywords: 'merge preview conflicts',
+      description: hasOther ? 'Choose a branch to preview files, conflicts and submodule changes.' : 'Fetch or create another branch to preview a merge.',
+      disabled: !hasOther, fn: () => selectBranch(true) },
+    { id: 'unpublished', name: 'Find unpublished work', icon: 'cloud', badge: 'Scan', keywords: 'ahead upstream outgoing',
+      description: 'Check the current checkout and nested submodules against local remote refs.', fn: () => review('unpublished') },
+    diagnostic,
+    { id: 'workspace-health', name: 'Workspace health', icon: 'file', badge: 'Check', keywords: 'git status working tree index.lock',
+      description: 'Check local changes, conflicts, unfinished operations and the index lock.', fn: () => review('health') },
+    { id: 'branch-start', name: 'Find shared base', icon: 'commit', badge: 'Find', keepOpen: true, keywords: 'git merge-base parent branch start fork',
+      description: hasOther ? 'Choose a branch and mark its common ancestor with HEAD in Branch Map.' : 'Fetch or create another branch to compare with HEAD.',
+      disabled: !hasOther, fn: () => selectBranch(false) },
+    { id: 'cleanup', name: 'Find backup & generated files', icon: 'search', badge: 'Review', keywords: 'cleanup bak tmp delete trash',
+      description: 'Review possible leftovers and choose which files to move to Trash.', fn: () => reviewBackupFiles(target) },
+    { id: 'module-versions', name: 'Review submodule versions', icon: 'swap', badge: 'Compare', keywords: 'gitlinks head index',
+      description: 'Compare recorded commits with actual checkouts, including nested modules.', fn: () => review('versions') },
+
+    check('staged', 'Review the next commit', 'List staged paths and change types before committing.', 'git diff --cached --name-status', 'No changes staged for commit.'),
+    check('unstaged', 'Summarize unstaged edits', 'Show line counts for tracked files changed since staging.', 'git diff --stat', 'No unstaged changes to tracked files.'),
+    check('untracked', 'Find untracked files', 'Include individual files inside new folders. Skip ignored paths.', 'git ls-files --others --exclude-standard', 'No untracked files outside the ignore rules.'),
+    check('ignored', 'Find ignored files and folders', 'Check for generated output and other ignored paths without deleting anything.', 'git ls-files --others --ignored --exclude-standard --directory', 'No ignored untracked paths found.'),
+    check('module-status', 'Check nested submodule versions', 'Find missing checkouts (−), different revisions (+) and conflicts (U).', 'git submodule status --recursive', 'No submodules reported by Git.'),
+    check('module-diff', 'Review submodule changes against HEAD', 'Show changes to tracked files and list commits between submodule versions.', 'git diff --submodule=log HEAD', 'No tracked differences from HEAD.'),
+    check('tracking', 'Check branch tracking', 'See which local branches track a remote and their last known ahead/behind counts.', 'git branch -vv'),
   ];
-  if (entry?.kind === 'submodule') {
-    if (entry.submodule_initialized === false) {
-      list.push({ id: 'sub-inspect', name: `Inspect Versions (${entry.name})`, description: 'Read branches, tags and history without checkout', tags: ['submodule'], fn: () => openSubmoduleMenu(entry, innerWidth - 480, 110) });
-      if (entry.submodule_recovery?.action === 'repair') list.push({ id: 'sub-repair', name: `Repair Git Link (${entry.name})`, description: 'Reconnect existing files without checkout', tags: ['submodule'], fn: () => initializeSubmodule(entry, null, true) });
-      if (entry.submodule_recovery?.action === 'initialize') list.push({ id: 'sub-init', name: `Initialize Submodule (${entry.name})`, description: 'Clone/check out this submodule at the commit recorded by the parent project', tags: ['submodule', 'relevant'], keywords: 'empty missing init update checkout', fn: () => initializeSubmodule(entry) });
-    } else list.push(
-      { id: 'sub-pull', name: `Pull Submodule (${entry.name})`, description: 'Fast-forward this submodule from its own remote', tags: ['submodule', 'relevant'], keywords: 'submodule update', fn: () => pullSubmodule(entry) },
-      { id: 'sub-push', name: `Push Submodule (${entry.name})`, description: 'Send this submodule\'s local commits to its own remote', tags: ['submodule', 'relevant'], fn: () => pushSubmodule(entry) },
-      { id: 'sub-merge', name: `Merge Branch into Submodule (${entry.name})`, description: 'Bring another branch into this submodule\'s current branch', tags: ['submodule', 'relevant'], keywords: 'merge combine', fn: () => openMergeBranchDialog(mergeTargetForSubmodule(entry)) },
-      { id: 'sub-commit', name: `Commit Submodule (${entry.name})`, description: 'Commit uncommitted changes inside this submodule', tags: ['submodule', 'relevant'], fn: () => commitSubmoduleChanges(entry) },
-      { id: 'sub-version', name: `Change Submodule Version (${entry.name})`, description: 'Switch this submodule to a different branch, tag or commit', tags: ['submodule', 'relevant'], keywords: 'checkout switch branch', fn: () => openSubmoduleMenu(entry, innerWidth - 480, 110) },
-      { id: 'sub-compare', name: `Compare Submodule Revisions (${entry.name})`, description: 'Compare two exact branches, tags or commits of this submodule side by side', tags: ['submodule', 'relevant'], keywords: 'diff compare revision tag branch', fn: () => openSubmoduleCompareFromEntry(entry) },
-      { id: 'sub-fetch', name: `Fetch Submodule (${entry.name})`, description: 'Download new commits for this submodule without changing its checkout', tags: ['submodule'], fn: () => fetchSubmodule(entry) },
-      { id: 'sub-new-branch', name: `New Branch in Submodule (${entry.name})`, description: 'Create and switch to a new branch in this submodule, from its current commit', tags: ['submodule', 'relevant'], keywords: 'checkout create', fn: () => createSubmoduleBranch(entry) },
-    );
-  } else if (entry?.kind === 'file') {
+  // Common shortcuts open the same review/confirmation flows as the toolbar.
+  list.push(
+    { id: 'new-branch', name: 'New branch…', icon: 'branch', description: 'Create a local branch from the current checkout and switch to it.',
+      keywords: 'create branch checkout switch', fn: () => openNewBranchDialog(moduleGraph ?
+        { kind: 'submodule', relative_path: state.submoduleGraph.relativePath, name: state.submoduleGraph.name } : null) },
+    { id: 'merge', name: 'Merge…', icon: 'branch', description: 'Choose a source branch and review the merge direction.',
+      fn: () => openMergeBranchDialog(moduleGraph ? activeGraphMergeTarget() : mergeTargetForMain()) },
+    { id: 'reset', name: 'Reset…', icon: 'restore', danger: true, badge: 'Preview',
+      description: attached ? `Choose a target for ${branch}, then review Soft, Mixed or Hard reset.` : 'Switch to a local branch first.',
+      disabled: !attached, fn: async () => {
+        const owner = activeRepositoryContext();
+        if (owner.path !== target.path) return status('The checkout changed. Reopen App actions.', 'notice');
+        const ref = (await customPrompt(`Target commit or branch for ${branch}`, '', { title: 'Preview branch reset', okLabel: 'Review reset' }))?.trim();
+        if (!ref || !current()) return;
+        const action = branchResetMenuItem(owner, ref);
+        return action.disabled ? status(action.detail, 'notice') : action.run();
+      } },
+  );
+  if (!moduleGraph) {
+    const confirmAction = async (label, text, run) => {
+      if (await customConfirm(`${text}\n\n${target.path}`, { title: label, okLabel: label }) && current()) return run();
+    };
     list.push(
-      { id: 'file-edit', name: `Edit ${entry.name}`, description: 'Open this file in the built-in editor', tags: ['file', 'relevant'], fn: () => openEditor(entry) },
-      { id: 'file-compare', name: `Compare ${entry.name} with Remote`, description: 'Side-by-side diff against the server version, with restore options', tags: ['file', 'relevant'], keywords: 'diff', fn: () => compareEntryWithRemote(entry) },
+      { id: 'commit', name: 'Commit…', icon: 'commit', description: 'Review changed files and prepare a commit in Working tree.',
+        keywords: 'stage unstage', fn: () => { $('#showChanges').click(); refs.commitMessage.focus(); } },
+      { id: 'push', name: 'Push…', icon: 'up', description: 'Open Publish to choose project commits and a destination.', keywords: 'publish',
+        fn: () => openPublish({ projectOnly: true }) },
+      { id: 'pull', name: 'Pull…', icon: 'down', badge: 'Confirm first', disabled: !attached,
+        description: attached ? 'Update the current project branch from its remote.' : 'Switch to a local branch first.',
+        fn: () => confirmAction('Pull', `Pull changes into ${branch}? This can update the working tree.`, () => syncCurrent('pull')) },
+      { id: 'stash', name: 'Stash…', icon: 'archive', badge: 'Confirm first', description: 'Set aside uncommitted changes in the main project.',
+        fn: () => confirmAction('Stash', 'Stash tracked and untracked changes in the main project and remove them from the working tree?',
+          () => stashWork({ projectOnly: true })) },
+      { id: 'fetch', name: 'Fetch', icon: 'down', badge: 'Fetch', description: 'Refresh remote refs from the first project remote.',
+        fn: () => $('#fetchCurrent').click() },
+      { id: 'fetch-all', name: 'Fetch all', icon: 'down', badge: 'Fetch', description: 'Refresh all configured project remotes.',
+        fn: () => $('#fetchAll').click() },
     );
   }
+
+  if (upstream) list.push(
+    check('outgoing', 'Find unpublished commits', `Commits on HEAD missing from the local copy of ${upstream}.`, 'git log --oneline @{upstream}..HEAD', 'No local commits ahead of the stored upstream.'),
+    check('incoming', 'Find incoming commits', `Commits in the local copy of ${upstream} missing from HEAD. Fetch for the latest state.`, 'git log --oneline HEAD..@{upstream}', 'No incoming commits in the stored upstream.'),
+  );
+  if (!moduleGraph) {
+    list.push(
+      { id: 'check-submodules', icon: 'submodule', name: 'Check & repair submodules', badge: 'Review', description: 'Find missing checkouts or Git links and review each proposed repair.', keywords: 'submodule init initialize missing empty metadata repair reconnect health check', fn: openSubmoduleHealth },
+      { id: 'fetch-project', icon: 'refresh', name: 'Fetch project & submodules', badge: 'Fetch', description: 'Update remote refs for the project and initialized modules. Keep checkouts in place.', keywords: 'sync remote refresh server', fn: () => fetchProjectAndSubmodules() },
+      { id: 'init-update-submodules', name: 'Update submodules recursively…', badge: 'Confirm first', description: 'Initialize missing modules and align checkouts to the parent index. Existing checkouts can change.', keywords: 'git submodule update --init --recursive initialize empty missing metadata', keepOpen: true, fn: () => reviewProjectUpdate(target) },
+    );
+    if (!refs.mergeConflictsBanner.hidden && (state.pendingMainConflicts?.length || state.pendingConflictsKind === 'merge-ready')) {
+      list.push({ id: 'conflicts', name: state.pendingConflictsKind === 'merge-ready' ? 'Review pending merge' : 'Resolve conflicts',
+        description: 'Review the pending operation and remaining paths.', badge: 'Review', tags: ['relevant'], fn: () => refs.mergeConflictsBanner.click() });
+    }
+  }
+  if (entry?.kind === 'submodule') {
+    list.push({ id: 'sub-inspect', name: 'Inspect branches, tags and history', description: entry.relative_path, keywords: 'submodule inspect versions', fn: () => openSubmoduleMenu(entry, innerWidth - 480, 110) });
+    if (entry.submodule_initialized === false) {
+      if (entry.submodule_recovery?.action === 'repair') list.push({ id: 'sub-repair', name: 'Repair Git link…', badge: 'Confirm first', description: `Reconnect ${entry.relative_path} without checkout.`, fn: () => initializeSubmodule(entry, null, true) });
+      if (entry.submodule_recovery?.action === 'initialize') list.push({ id: 'sub-init', name: 'Review missing checkout…', description: `Scan the project and review initialization of ${entry.relative_path}.`, keywords: 'initialize', fn: openSubmoduleHealth });
+    } else list.push({ id: 'sub-compare', name: 'Compare submodule revisions', description: `Compare two branches, tags or commits in ${entry.relative_path}.`, keywords: 'diff', fn: () => openSubmoduleCompareFromEntry(entry) });
+  } else if (['file', 'folder', 'deleted'].includes(entry?.kind)) {
+    list.push({ id: 'path-history', name: 'Compare versions from history', description: entry.relative_path, keywords: 'file folder HEAD commits', fn: () => openFolderComparisonHistory(entry) });
+    if (entry.kind === 'file') list.push({ id: 'file-compare', name: 'Compare file with remote', description: entry.relative_path, keywords: 'diff', fn: () => compareEntryWithRemote(entry) });
+  }
+  // Keep personal shortcuts discoverable. Presets and execution live in Saved actions,
+  // where the actual directory and all commands are visible before Run.
   state.savedActions.forEach((action, index) => {
-    const commands = savedActionCommands(action);
-    list.push({
-      id: `saved-action-${index}`,
-      name: action.name,
-      source: ConsoleTools.isPreset(action, DEFAULT_SAVED_ACTIONS) ? 'preset' : 'personal',
-      description: commands.length === 1 ? commands[0] : `${commands.length} commands · ${commands.join(' → ')}`,
-      keywords: `saved macro ${commands.join(' ')}`,
-      tags: ['explorer', 'graph', 'commander'],
-      keepOpen: true,
-      danger: action.danger === true || commands.some(looksDestructiveTerminalCommand),
-      fn: () => runSavedAction(action),
-    });
+    if (ConsoleTools.isPreset(action, DEFAULT_SAVED_ACTIONS)) return;
+    list.push({ id: `saved-action-${index}`, source: 'personal', name: action.name, badge: 'Review saved',
+      description: savedActionCommands(action).join(' → '), keepOpen: true, fn: () => {
+        setConsoleMode('saved');
+        setCommandInputValue(action.name);
+        renderSavedActions(action.name);
+        const row = $('#commandList').querySelector(`[data-saved-index="${index}"]`);
+        $('#commandList .selected')?.classList.remove('selected');
+        row?.classList.add('selected');
+        row?.scrollIntoView({ block: 'nearest' });
+      } });
   });
   return list;
 }
+
 
 let commandPaletteOpen = false;
 let activeCommands = [];
@@ -11412,39 +11644,46 @@ function previewGitInput(value) {
   renderGitHints();
 }
 
-function actionSource(cmd) {
-  if (cmd.source === 'personal') return 'Mine';
-  if (cmd.source === 'preset') return 'Preset';
-  return 'Built-in';
+let actionContextKey = '';
+async function activateAppAction(id) {
+  const cmd = activeCommands.find(c => c.id === id);
+  if (!cmd || cmd.disabled || state.consoleMode !== 'commands') return;
+  if (state.consoleCommandRunning) return status('Wait for the current command to finish.', 'notice');
+  if (actionContextKey !== contextKeyForActions(currentConsoleContext())) {
+    setConsoleMode('commands');
+    status('The project or selection changed. Review the refreshed actions.', 'notice');
+    return;
+  }
+  if (!cmd.keepOpen) $('#commandPalette').close();
+  try { return await cmd.fn(); } catch (error) { handleError(error); }
 }
 
 function renderCommandList(query) {
-  const ctx = currentConsoleContext();
-  const groups = ConsoleTools.groupActions(activeCommands, query, ctx.tags);
+  const groups = ConsoleTools.groupActions(activeCommands, query);
   if (!groups.some(group => group.id === actionFilter)) actionFilter = '';
   const list = $('#commandList');
   const menu = $('#actionCategories');
   const category = (id, name, count) => `<button type="button" data-category="${id}" aria-pressed="${actionFilter === id}">${esc(name)}<span>${count}</span></button>`;
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
-  menu.innerHTML = category('', 'All actions', total) + groups.map(group => category(group.id, group.title, group.items.length)).join('');
+  menu.innerHTML = category('', query.trim() ? 'All results' : 'All', total) + groups.map(group => category(group.id, group.title, group.items.length)).join('');
   const text = query.trim();
-  const isGit = /^git(?:\s|$)/i.test(text);
-  const preview = !actionFilter && (isGit || ConsoleTools.bare.includes(text.split(/\s/)[0]));
-  const full = isGit ? text : `git ${text}`;
-  const hint = preview ? `<div class="command-item selected raw-git-item" data-raw-git-suggest="${esc(full)}">
-    <div class="command-item-head"><span class="command-name">${esc(full)}</span><span class="command-keys">Open in Terminal ↵</span></div>
-    <span class="command-desc">Review the command and its options before running.</span></div>` : '';
+  const preview = !actionFilter && /^git(?:\s|$)/i.test(text);
+  const hint = preview ? `<div class="command-item selected raw-git-item" data-raw-git-suggest="${esc(text)}">
+    <div class="command-item-head"><span class="command-name">${esc(text)}</span><span class="command-keys">Fill Terminal ↵</span></div>
+    <span class="command-desc">Review the command and its target in Terminal before running.</span></div>` : '';
   let selected = preview;
   list.innerHTML = hint + groups.filter(group => !actionFilter || group.id === actionFilter).map(group =>
     `<h3 class="action-section">${esc(group.title)}</h3>` + group.items.map(({ cmd }) => {
-      const current = !selected;
-      selected = true;
-      return `<div class="command-item ${current ? 'selected' : ''} ${cmd.danger ? 'danger-command-item' : ''}" data-cmd-id="${esc(cmd.id)}">
-        <div class="command-item-head"><span class="command-name">${esc(cmd.name)}</span>
-        ${cmd.keys ? `<span class="command-keys">${esc(cmd.keys)}</span>` : ''}
-        <span class="action-origin ${cmd.source || ''}">${actionSource(cmd)}</span></div>
-        <span class="command-desc" title="${esc(cmd.description)}">${esc(cmd.description)}</span>
-      </div>`;
+      const current = !selected && !cmd.disabled;
+      selected ||= current;
+      const icon = cmd.icon || (cmd.source === 'personal' ? 'archive' : 'search');
+      return `<button type="button" class="command-item app-action-row ${current ? 'selected' : ''} ${cmd.danger ? 'danger-command-item' : ''}" data-cmd-id="${esc(cmd.id)}" ${cmd.disabled ? 'disabled' : ''}>
+        <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-${icon}"/></svg>
+        <span class="action-copy"><span class="command-name">${esc(cmd.name)}</span>
+        <span class="command-desc">${esc(cmd.description)}</span>
+        ${cmd.command ? `<code>${esc(cmd.command)}</code>` : ''}</span>
+        <span class="action-origin ${cmd.source || ''}">${cmd.disabled ? 'Unavailable' : esc(cmd.badge || 'Open')}</span>
+      </button>`;
     }).join('')).join('') || '<div class="console-empty">No actions match this search.</div>';
   list.scrollTop = 0;
 }
@@ -11608,7 +11847,7 @@ function normalizeTerminalCommand(input) {
 function looksDestructiveTerminalCommand(command) {
   // Redirection writes to disk even when the program itself sounds read-only.
   return DESTRUCTIVE_TERMINAL_PATTERN.test(command) || />/.test(command) ||
-    /^git\s+(?:stash\s+(?:drop|clear)\b|restore\s+(?:(?!.*--staged\b)|(?=.*--worktree\b))|checkout\s+--\s|tag\s+-d\b|submodule\s+update\b.*--force\b)/i.test(command);
+    /^git\s+(?:stash\s+(?:drop|clear)\b|restore\s+(?:(?!.*--staged\b)|(?=.*--worktree\b))|checkout\s+--\s|tag\s+-d\b|commit\s+.*--amend\b|submodule\s+update\b)/i.test(command);
 }
 
 // Build a context-bound model of every valid working directory. The pure model
@@ -11639,12 +11878,21 @@ function selectConsoleScope(targetKey) {
 function updateConsoleScopeLabel() {
   const model = consoleAvailableScopes();
   const scope = consoleGitTarget();
-  $('#commandScope').innerHTML = state.repository ? `<strong>${esc(scope.label)}</strong><small>${esc(scope.displayPath || scope.path)}</small>` : '<strong>No repository open</strong>';
+  $('#commandScope').innerHTML = state.repository ? `<strong>${esc(scope.label)}</strong><small>${esc(scope.path)}</small>` : '<strong>No repository open</strong>';
   $('#commandScope').title = state.repository ? scope.path : '';
   const selector = $('#commandScopeSelect');
   selector.innerHTML = model.scopes.map(item => `<option value="${esc(item.key)}">${esc(item.label)} — ${esc(item.displayPath)}</option>`).join('') || '<option value="">No repository open</option>';
   selector.value = scope.key;
   selector.disabled = model.scopes.length < 2;
+  if (state.consoleMode === 'console') {
+    for (const button of document.querySelectorAll('#terminalQuickCommands [data-terminal-fill^="git "]')) {
+      const row = ConsoleTools.suggestions(button.dataset.terminalFill)[0];
+      if (!row?.current) continue;
+      const guide = ConsoleGuide.explain(row, scope);
+      button.title = [row.command, row.description, guide.scope, guide.path, '',
+        ...guide.parts.map(([token, meaning]) => `${token}  ·  ${meaning}`)].join('\n');
+    }
+  }
   selector.title = model.scopes.length > 1 ? 'Choose the exact working directory' : 'No other working directory is available in this context';
 }
 
@@ -11681,7 +11929,7 @@ function renderConsoleTranscript() {
     <div class="raw-git-cmd"><span class="raw-git-command-text">$ ${esc(entry.command)} <span class="raw-git-cwd" title="${esc(entry.targetPath || '')}">(in ${esc(entry.targetLabel)}${entry.targetDisplayPath ? ` · ${esc(entry.targetDisplayPath)}` : ''})</span></span> <b class="raw-git-status ${badgeClass}">${badge}</b><span class="raw-git-elapsed">${elapsed}s${exitCodeLabel}</span><span class="raw-git-actions"><button type="button" class="raw-git-action" data-console-reuse="${index}" title="Put this command back in the input so it can be edited">Use again</button><button type="button" class="raw-git-action" data-console-copy="${index}" title="Copy this command and its output">Copy</button></span></div>
     ${result?.stdout ? `<pre class="raw-git-stdout">${colorizeGitOutput(result.stdout)}</pre>` : ''}
     ${result?.stderr ? `<pre class="raw-git-stderr">${colorizeGitOutput(result.stderr)}</pre>` : ''}
-    ${entry.status === 'SUCCESS' && !result?.stdout && !result?.stderr ? '<div class="raw-git-empty">Completed successfully — no output</div>' : ''}
+    ${entry.status === 'SUCCESS' && !result?.stdout && !result?.stderr ? `<div class="raw-git-empty">${esc(entry.emptyMessage || 'Completed successfully — no output')}</div>` : ''}
   </div>`;
   }).join('') || '<div class="console-empty">Run a command in the working directory shown above — e.g. "git status", "git remote -v", "pwd", "ls" (macOS) or "dir" (Windows).</div>';
   $('#commandClearTranscript').hidden = state.consoleTranscript.length === 0;
@@ -11736,7 +11984,7 @@ async function runTerminalFromConsole(input, options = {}) {
   if (!input) return;
   setConsoleMode('console');
   const command = normalizeTerminalCommand(input);
-  setCommandInputValue('');
+  if (!options.target) setCommandInputValue('');
   if (/^(clear|cls)$/i.test(command)) { state.consoleTranscript = []; renderConsoleTranscript(); return { success: true, stdout: '', stderr: '', exit_code: 0, read_only: true }; }
   if (!state.repository) { const result = { success: false, stdout: '', stderr: 'Open a repository first.' }; state.consoleTranscript.push({ command, targetLabel: '—', targetPath: '', targetDisplayPath: '', status: 'FAILED', elapsedMs: 0, result }); renderConsoleTranscript(); return result; }
   // Repeated Enter while one is already running is a no-op, not a queued-up
@@ -11744,24 +11992,25 @@ async function runTerminalFromConsole(input, options = {}) {
   // centralized invoke wrapper enforces this the same way for every other
   // mutation too, not just another console command.
   if (state.consoleCommandRunning) { status('A Terminal command is already running — wait for it to finish.', 'error'); return { success: false, stdout: '', stderr: 'A Terminal command is already running.' }; }
+  // Project checks pass the exact target shown in App actions. Never change
+  // the user's Terminal directory or discard their draft to run a check.
+  const target = options.target || consoleGitTarget();
+  const capturedRepositoryPath = state.repository.path;
   if (!options.skipDestructiveConfirm && looksDestructiveTerminalCommand(command)) {
-    const target = consoleGitTarget();
-    const ok = await customConfirm(`This command may overwrite or delete data: "${command}" in ${target.label}. Continue?`, { title: 'Potentially destructive command', danger: true, okLabel: 'Run it anyway' });
+    const ok = await customConfirm(`This command may overwrite or delete data.\n\n${command}\n\nRun in ${target.path}?`, { title: 'Potentially destructive command', danger: true, okLabel: 'Run it anyway' });
     if (!ok) return { success: false, stdout: '', stderr: 'Cancelled.' };
+    if (state.repository?.path !== capturedRepositoryPath || state.consoleCommandRunning ||
+        (!options.target && consoleGitTarget().path !== target.path)) {
+      status('Terminal context changed. Review the command before running it again.', 'error');
+      return { success: false, stdout: '', stderr: 'Terminal context changed.' };
+    }
   }
   if (state.consoleCmdHistory[state.consoleCmdHistory.length - 1] !== command) state.consoleCmdHistory.push(command);
   if (state.consoleCmdHistory.length > 100) state.consoleCmdHistory.splice(0, state.consoleCmdHistory.length - 100);
   consoleHistoryPointer = -1; consoleHistoryDraft = '';
-  // Captured now, before anything async — a delayed result must act on the
-  // repository/scope this command actually ran against, never on whatever
-  // happens to be open by the time it resolves (though the invoke wrapper
-  // already refuses to switch repositories while consoleCommandRunning is
-  // true, so this is belt-and-suspenders, not the only thing preventing it).
-  const target = consoleGitTarget();
-  const capturedRepositoryPath = state.repository.path;
   if (!invoke) { const result = { success: true, stdout: '(preview mode — not actually run)', stderr: '' }; state.consoleTranscript.push({ command, targetLabel: target.label, targetPath: target.path, targetDisplayPath: target.displayPath, status: 'SUCCESS', elapsedMs: 0, result }); renderConsoleTranscript(); return result; }
 
-  const entry = { command, targetLabel: target.label, targetPath: target.path, targetDisplayPath: target.displayPath, status: 'RUNNING', startedAt: performance.now(), elapsedMs: 0, result: null };
+  const entry = { command, emptyMessage: options.emptyMessage, targetLabel: target.label, targetPath: target.path, targetDisplayPath: target.displayPath, status: 'RUNNING', startedAt: performance.now(), elapsedMs: 0, result: null };
   state.consoleTranscript.push(entry);
   renderConsoleTranscript();
   state.consoleCommandRunning = true;
@@ -11829,45 +12078,83 @@ function closestGitSubcommand(word) {
   return bestDist <= Math.max(1, Math.ceil(word.length / 3)) ? best : null;
 }
 
+const consoleTypingHint = 'Hover for details. Click to fill the command, then press Enter or Run.';
+let gitHintRows = [];
+let activeGitHint = -1;
+function showGitHint(index) {
+  const row = gitHintRows[index];
+  if (!row || activeGitHint === index) return;
+  const items = $('#gitHintOptions').children;
+  items[activeGitHint]?.classList.remove('inspected');
+  items[index].classList.add('inspected');
+  activeGitHint = index;
+  const guide = ConsoleGuide.explain(row, consoleGitTarget());
+  const panel = $('#gitHintGuide');
+  panel.innerHTML = `<div class="git-guide-heading"><code>${esc(row.command)}</code><span class="git-effect${guide.effect === 'Caution' ? ' caution' : ''}">${esc(guide.effect)}</span></div>
+    <p>${esc(guide.description)}</p>
+    <div class="git-guide-target"><span>Run in</span><code>${esc(guide.path || 'No repository open')}</code></div>
+    <p class="git-guide-scope">${esc(guide.scope)}</p>
+    <dl>${guide.parts.map(([part, meaning]) => `<div><dt><code>${esc(part)}</code></dt><dd>${esc(meaning)}</dd></div>`).join('')}</dl>`;
+  panel.scrollTop = 0;
+}
 function renderGitHints() {
+  if (state.consoleMode === 'console') {
+    $('#commandModeHint').textContent = consoleTypingHint;
+    $('#commandModeHint').title = consoleTypingHint;
+  }
   const box = $('#commandGitHints');
   const raw = $('#commandInput').value;
   const rows = state.consoleMode === 'console' ? ConsoleTools.suggestions(raw) : [];
-  const typo = !rows.length && state.consoleMode === 'console' && raw.match(/^\s*git\s+([a-z-]+)(\s.*)?$/i);
+  const typo = !rows.length && state.consoleMode === 'console' && raw.match(/^\s*git\s+([a-z-]{1,32})\s*$/i);
   if (typo && !ConsoleTools.names.includes(typo[1].toLowerCase())) {
     const name = closestGitSubcommand(typo[1].toLowerCase());
-    if (name) rows.push({ command: 'git ' + name + (typo[2] || ''), description: 'Did you mean git ' + name + '? Check the spelling before running.' });
+    if (name) rows.push({ ...ConsoleTools.suggestions('git ' + name)[0], current: false });
   }
+  gitHintRows = rows;
+  activeGitHint = -1;
   box.hidden = !rows.length;
-  const partial = (!rows[0]?.current && /^\s*(?:git\s+)?[a-z-]+$/i.test(raw) && raw.trim() !== 'git') ||
-    (/\s-[\w-]*$/.test(raw) && rows[0]?.command !== raw.trim());
-  box.innerHTML = rows.map((row, i) => {
-    const content = `<b>${esc(row.command)}</b><span>${row.warning ? 'Caution · ' : ''}${esc(row.description)}</span>`;
-    const style = `git-example${row.warning ? ' caution' : ''}`;
-    if (row.current) return `<div class="${style} current">${content}</div>`;
-    const complete = partial && !row.warning && !typo && row.command.startsWith('git ' + raw.trim().replace(/^git\s+/i, '')) &&
+  if (box.hidden) return;
+  const partial = (!rows[0].current && /^\s*(?:git\s+)?[a-z-]+$/i.test(raw) && raw.trim() !== 'git') ||
+    (/\s-[\w-]*$/.test(raw) && rows[0].custom);
+  const list = $('#gitHintOptions');
+  list.innerHTML = rows.map((row, i) => {
+    const caution = row.warning || looksDestructiveTerminalCommand(row.command.replace(/<\w+>/g, ''));
+    row.warning = caution;
+    const summary = typo ? 'Possible spelling correction' : row.current && row.custom ? 'Current input · check the arguments' : row.description;
+    const content = `<b>${esc(row.command)}</b><span>${caution ? 'Caution · ' : ''}${esc(summary)}</span>`;
+    const style = `git-example${caution ? ' caution' : ''}`;
+    if (row.current) return `<div class="${style} current" data-hint-index="${i}">${content}</div>`;
+    const complete = partial && !caution && !typo && row.command.startsWith('git ' + raw.trim().replace(/^git\s+/i, '')) &&
       (i === 0 || (i === 1 && rows[0].current));
-    return `<button type="button" class="${style}" data-fill-sub="${esc(row.command)}" ${complete ? 'data-complete' : ''}>${content}</button>`;
+    return `<button type="button" class="${style}" data-hint-index="${i}" data-fill-sub="${esc(row.command)}" aria-controls="gitHintGuide" ${complete ? 'data-complete' : ''}>${content}</button>`;
   }).join('');
-  box.scrollTop = 0;
+  list.scrollTop = 0;
+  showGitHint(rows[0].custom && rows.length > 1 ? 1 : 0);
 }
-$('#commandGitHints').addEventListener('click', event => {
+for (const type of ['mouseover', 'focusin']) {
+  $('#gitHintOptions').addEventListener(type, event => {
+    const option = event.target.closest('[data-hint-index]');
+    if (option) showGitHint(Number(option.dataset.hintIndex));
+  });
+}
+$('#gitHintOptions').addEventListener('click', event => {
   const button = event.target.closest('[data-fill-sub]');
   if (!button) return;
+  // Keep the entire template. A truncated prefix like "git reset HEAD" could
+  // otherwise run against every file when the user has not supplied a path yet.
   const text = button.dataset.fillSub;
-  const field = text.search(/<[^>]+>/);
-  // Never send a template field to the shell as a redirection.
-  const value = field < 0 ? text + ' ' : text.slice(0, field);
+  const field = ConsoleTools.templateField(text);
+  setCommandInputValue(field ? text : text + ' ');
   const input = $('#commandInput');
-  setCommandInputValue(value + (value.endsWith('"') ? '"' : ''));
   input.focus();
-  input.setSelectionRange(value.length, value.length);
+  if (field) input.setSelectionRange(field.index, field.index + field[0].length);
   renderGitHints();
 });
 
 function setConsoleMode(mode) {
   const input = $('#commandInput');
   const previousMode = state.consoleMode;
+  input.type = mode === 'commands' ? 'search' : 'text';
   if (previousMode !== mode) {
     state.consoleDrafts[previousMode] = input.value;
     state.consoleMode = mode;
@@ -11883,7 +12170,6 @@ function setConsoleMode(mode) {
   $('#commandRun').hidden = mode !== 'console';
   $('#commandPrompt').hidden = mode !== 'console';
   if (mode === 'console') {
-    $('#commandModeHint').textContent = 'Type git to explore commands. Choose a suggestion to fill the input.';
     input.placeholder = 'Type a command… e.g. git status, pwd, gh pr status';
     $('#commandHelp').textContent = '↑↓ History   ·   Tab Complete a partial command   ·   Enter Run   ·   Esc Close';
     updateConsoleScopeLabel(); renderConsoleTranscript(); renderGitHints();
@@ -11893,17 +12179,23 @@ function setConsoleMode(mode) {
     $('#commandHelp').textContent = 'Select a row to edit   ·   Only Run executes commands';
     updateConsoleScopeLabel(); $('#commandGitHints').hidden = true; $('#commandClearTranscript').hidden = true; $('#commandCopyTranscript').hidden = true; renderSavedActions(input.value);
   } else {
+    const context = currentConsoleContext();
+    actionContextKey = contextKeyForActions(context);
     activeCommands = buildCommands();
-    $('#commandModeHint').textContent = currentConsoleContext().label;
-    input.placeholder = 'Search actions by name or command…';
+    $('#commandModeHint').textContent = context.label;
+    input.placeholder = 'Search actions or commands, e.g. commit, push, stash…';
     $('#commandHelp').textContent = '↑↓ Navigate   ·   Enter Open or run   ·   Esc Close';
     $('#commandList').classList.remove('console-transcript'); $('#commandGitHints').hidden = true; $('#commandClearTranscript').hidden = true; $('#commandCopyTranscript').hidden = true; renderCommandList(input.value);
   }
+  $('#commandModeHint').title = $('#commandModeHint').textContent;
 }
 
 function openCommandPalette() {
   const input = $('#commandInput');
   commandPaletteOpen = true;
+  actionFilter = '';
+  state.consoleDrafts.commands = '';
+  if (state.consoleMode === 'commands') input.value = '';
   setConsoleMode(state.consoleMode || 'console');
   $('#commandPalette').showModal();
   input.focus();
@@ -11917,6 +12209,16 @@ function submitTerminalCommand() {
   if (state.consoleMode !== 'console' || state.consoleCommandRunning) return;
   const input = $('#commandInput'), command = input.value.trim();
   if (!command) return;
+  // A template field must never reach the shell as a redirection or literal name.
+  const field = ConsoleTools.templateField(command);
+  if (field) {
+    input.focus();
+    const offset = input.value.indexOf(field[0]);
+    input.setSelectionRange(offset, offset + field[0].length);
+    $('#commandModeHint').textContent = `Replace ${field[0]} before running this command.`;
+    $('#commandModeHint').title = $('#commandModeHint').textContent;
+    return;
+  }
   // Both the button and Enter use the existing target resolution,
   // destructive-command confirmation, execution and refresh flow.
   setCommandInputValue('');
@@ -11934,6 +12236,7 @@ $('#commandInput').addEventListener('input', (e) => {
 $('#commandInput').addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (state.consoleMode === 'console') {
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
     if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const first = $('#commandGitHints:not([hidden]) [data-complete]');
       if (first && e.target.selectionStart === e.target.value.length) { e.preventDefault(); first.click(); }
@@ -11944,7 +12247,7 @@ $('#commandInput').addEventListener('keydown', (e) => {
     else if (e.key === 'ArrowDown') { e.preventDefault(); recallConsoleHistory(1); renderGitHints(); }
     return;
   }
-  const items = Array.from($('#commandList').querySelectorAll('.command-item[data-cmd-id], [data-saved-index], [data-raw-git-suggest]'));
+  const items = Array.from($('#commandList').querySelectorAll('.command-item[data-cmd-id]:not(:disabled), [data-saved-index], [data-raw-git-suggest]'));
   const selected = items.find(i => i.classList.contains('selected'));
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -11960,7 +12263,7 @@ $('#commandInput').addEventListener('keydown', (e) => {
   else if (e.key === 'Enter') {
     e.preventDefault();
     if (selected?.dataset.rawGitSuggest !== undefined) { previewGitInput(selected.dataset.rawGitSuggest); return; }
-    const cmd = activeCommands.find(c => c.id === selected?.dataset.cmdId); if (cmd) { if (cmd.keepOpen) cmd.fn(); else { $('#commandPalette').close(); cmd.fn(); commandPaletteOpen = false; } }
+    if (!e.repeat) activateAppAction(selected?.dataset.cmdId);
   }
 });
 $('#commandList').addEventListener('click', (e) => {
@@ -11981,15 +12284,22 @@ $('#commandList').addEventListener('click', (e) => {
     addOrEditSavedAction(Number(item.dataset.savedIndex));
     return;
   }
-  if (item && item.dataset.cmdId) {
-    const cmd = activeCommands.find(c => c.id === item.dataset.cmdId);
-    if (cmd) { if (cmd.keepOpen) cmd.fn(); else { $('#commandPalette').close(); cmd.fn(); commandPaletteOpen = false; } }
-  }
+  if (item?.dataset.cmdId) activateAppAction(item.dataset.cmdId);
 });
 document.querySelectorAll('.command-tab').forEach(tab => tab.addEventListener('click', () => { setConsoleMode(tab.dataset.mode); $('#commandInput').focus(); }));
 $('#terminalQuickCommands').addEventListener('click', (e) => { const quick = e.target.closest('[data-terminal-fill]'); if (quick) { setCommandInputValue(quick.dataset.terminalFill); $('#commandInput').focus(); renderGitHints(); } });
 $('#commandAddSaved').addEventListener('click', () => addOrEditSavedAction());
-$('#commandScopeSelect').addEventListener('change', (event) => { selectConsoleScope(event.target.value); if (state.consoleMode === 'console') renderConsoleTranscript(); });
+$('#commandScopeSelect').addEventListener('change', (event) => {
+  selectConsoleScope(event.target.value);
+  if (state.consoleMode === 'console') {
+    renderConsoleTranscript();
+    if (activeGitHint >= 0 && !$('#commandGitHints').hidden) {
+      const current = activeGitHint;
+      activeGitHint = -1;
+      showGitHint(current);
+    }
+  }
+});
 $('#commandClearTranscript').addEventListener('click', () => { state.consoleTranscript = []; renderConsoleTranscript(); });
 $('#commandCopyTranscript').addEventListener('click', () => copyText(state.consoleTranscript.map(consoleEntryAsText).join('\n\n'), 'Terminal transcript copied.'));
 $('#closeCommandPalette').addEventListener('click', () => $('#commandPalette').close());
@@ -12255,3 +12565,4 @@ render();
 // info, repository opening, status scans, network requests or user actions.
 window.GitDrillDownStartup?.ready();
 if (invoke) invoke('build_info').then(sha => { $('#buildInfo').textContent = `build ${sha}`; }).catch(() => {});
+if (invoke && recentRepos.length) setTimeout(checkRecentFolders, 1000);

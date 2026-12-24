@@ -176,3 +176,42 @@ test('Git comparison rows keep sizes, full names, counts and submodule revisions
     assert.match(render({kind:'submodule', name:'core', revision:'0123456789ab'},'remote'), /title="0123456789ab">submodule · 01234567/);
   }
 });
+
+test('dialog actions separate neutral controls, confirmations, overwrites and destructive actions', () => {
+  for (const id of ['confirmPublish', 'confirmSubmodulePublish', 'confirmNewBranch', 'confirmNewTag',
+    'confirmCompleteMerge', 'confirmMergeBranch', 'saveFile', 'saveLocalDriveEditor']) {
+    assert.match(button(id), /class="confirm"/, id);
+  }
+  for (const id of ['abortMerge', 'abortSubmoduleMergeReview']) assert.match(button(id), /class="danger"/, id);
+  for (const id of ['applyLocalFolderMergeFile', 'saveLocalDriveCompareRight']) assert.match(button(id), /class="overwrite"/, id);
+  for (const [, markup] of html.matchAll(/(<button[^>]*>\s*(?:Cancel|Close|Recheck conflicts|Review later)<\/button>)/g)) {
+    assert.doesNotMatch(markup, /class="(?:confirm|primary|danger)"/);
+  }
+  assert.match(css, /:is\(dialog footer, [^)]*\) button \{[^}]*height: var\(--action-height\)[^}]*background: var\(--control\)/);
+});
+
+test('selection follows the shared row marker, leaving keyboard focus and comparison order independent', () => {
+  for (const selector of ['.file-row.selected', '.branch-row.compare-selected', '.flat-compare-row.focused',
+    '.folder-restore-dialog .folder-restore-commit.selected', '.submodule-menu .version-row:is(.version-compare-selected, .version-cross-selected)']) {
+    const rule = css.slice(css.indexOf(selector + ' {')).split('}')[0];
+    assert.match(rule, /background: var\(--row-selected\)/, selector);
+    assert.match(rule, /box-shadow: var\(--row-marker\)/, selector);
+  }
+  assert.match(css, /content: attr\(data-compare-order\)/);
+  assert.match(css, /\.version-row:focus-visible \{[^}]*outline:/);
+});
+
+test('project and submodule comparisons use the same side labels in rows, filters and legends', () => {
+  const context = {};
+  vm.runInNewContext(read('app.js').match(/function compareStatusText\([^]*?\n\}/)[0], context);
+  const legends = [...html.matchAll(/<div class="commander-legend">(.+?)<\/div>/g)];
+  const filters = [...html.matchAll(/<select id="(?:git|sub)CompareFlatFilter">(.+?)<\/select>/g)];
+  assert.equal(legends.length, 2);
+  assert.equal(filters.length, 2);
+  for (const [state, label] of [['local-only', 'Only left'], ['remote-only', 'Only right'], ['same', 'Same'], ['modified', 'Modified'], ['type-changed', 'Type changed']]) {
+    assert.equal(context.compareStatusText(state), label);
+    for (const [, legend] of legends) assert.ok(legend.includes('<i class="' + state + '"></i>' + label));
+    for (const [, filter] of filters) assert.ok(filter.includes('value="' + state + '">' + label + '</option>'), state);
+  }
+  assert.match(css, /\.compare-state\.type-changed, \.commander-legend \.type-changed \{ color: var\(--red\)/);
+});

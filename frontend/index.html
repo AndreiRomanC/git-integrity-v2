@@ -11,10 +11,10 @@
        that gap can show a flash of default browser background/font before
        styles.css applies. Keep in sync with the body rule in styles.css. -->
   <style>html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#0d1117;color:#e8eef5;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}</style>
-  <link rel="stylesheet" href="styles.css?v=20261222-unified">
-  <link rel="stylesheet" href="settings.css?v=20261222-unified">
-  <link rel="stylesheet" href="polarion.css?v=20261222-unified">
-  <link rel="stylesheet" href="text-selection.css?v=20261222-unified">
+  <link rel="stylesheet" href="styles.css?v=20261224-status">
+  <link rel="stylesheet" href="settings.css?v=20261224-status">
+  <link rel="stylesheet" href="polarion.css?v=20261224-status">
+  <link rel="stylesheet" href="text-selection.css?v=20261224-status">
 </head>
 <body>
   <svg width="0" height="0" aria-hidden="true" focusable="false" class="icon-library"><defs>
@@ -22,11 +22,14 @@
     <path id="gdd-folder" d="M2 5a1.5 1.5 0 0 1 1.5-1.5H8L10 6h6.5A1.5 1.5 0 0 1 18 7.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15.5zM2 8.5h16"/>
     <path id="gdd-submodule" d="m10 1.8 7.5 4.1v8.2L10 18.2l-7.5-4.1V5.9zM2.5 5.9 10 10l7.5-4.1M10 10v8.2M6.25 3.85l7.5 4.1"/>
     <path id="gdd-symlink" d="M9 4H4v12h12v-5M9 11l8-8M11 3h6v6"/>
+    <path id="gdd-down" d="M10 3v12m-5-5 5 5 5-5"/>
     <path id="gdd-up" d="M5 9l5-5 5 5M10 4v12"/>
     <path id="gdd-deleted" d="M5 2h7l4 4v12H5zM11 2v5h5M8 12h5"/>
     <path id="gdd-search" d="M14 8.5a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM12.5 12.5 17 17"/>
     <path id="gdd-commit" d="M1.5 10h4m9 0h4M14.5 10a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Z"/>
     <path id="gdd-tag" d="M2.5 3h7l8 8-6.5 6.5-8.5-8.5zM6.5 6.5h.2"/>
+    <path id="gdd-copy" d="M7 7h10v10H7zM4 13H3V3h10v1"/>
+    <path id="gdd-restore" d="M3 4v5h5M3 9a7 7 0 1 1 1.7 5.7M10 6v4l3 2"/>
     <path id="gdd-refresh" d="M16 8a6.5 6.5 0 1 0 .1 4M16 3v5h-5"/>
     <path id="gdd-cloud" d="M5.5 15.5a3.5 3.5 0 0 1-.7-6.93A5.6 5.6 0 0 1 15.7 8a3.8 3.8 0 0 1-.5 7.5Z"/>
     <path id="gdd-branch" d="M5 6v8M5 13c0-5 10 0 10-7M3 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0M3 16a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/>
@@ -41,7 +44,7 @@
       <div id="startupIntroFailure" class="startup-intro-failure" hidden><p>Reload the window to retry.</p><button type="button" id="startupIntroRetry">Reload interface</button></div>
     </div>
   </div>
-  <script src="startup-intro.js?v=20261222-unified"></script>
+  <script src="startup-intro.js?v=20261224-status"></script>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand" aria-label="Git DrillDown">
@@ -61,12 +64,12 @@
       <div class="default-commit-bar" title="Pre-fills every commit message box below — still editable there before you commit">
         <input id="defaultCommitMessage" type="text" list="defaultCommitMessageHistory" placeholder="Default commit message (optional) — e.g. P:OMBMS-21610 - fix X" autocomplete="off">
         <datalist id="defaultCommitMessageHistory"></datalist>
-        <button type="button" data-polarion-search="context" class="polarion-search-button" title="Find a Polarion task and add it to saved commit messages">P⌕</button>
+        <button type="button" data-polarion-search="context" class="polarion-search-button" title="Find a Polarion task and add it to saved commit messages" aria-label="Find a Polarion task">P<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-search"/></svg></button>
         <a id="defaultCommitPolarionLink" class="polarion-link subtle-polarion-link" href="#" target="_blank" rel="noreferrer" hidden title="Open this Polarion work item">P↗</a>
       </div>
       <div class="top-actions">
         <button id="refresh" aria-description="Refresh repository from disk — re-read branches, commits and working tree status; does not fetch from the server" title="Refresh from disk without fetching" aria-label="Refresh from disk"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-refresh"/></svg></button>
-        <button id="fetchCurrent" title="Fetch current remote" aria-label="Fetch current remote"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v12m-5-5 5 5 5-5"/></svg></button>
+        <button id="fetchCurrent" title="Fetch current remote" aria-label="Fetch current remote"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-down"/></svg></button>
         <button id="fetchAll" class="fetch-all-btn" aria-description="Fetch every configured remote (not just the first one) — brings in the latest from the server" title="Fetch all remotes" aria-label="Fetch all remotes"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v12m-5-5 5 5 5-5"/></svg>All</button>
         <button id="fetchProject" class="fetch-project-btn" aria-description="Fetch parent repository and initialized submodules — safe update only, no pull, checkout or branch change" title="Fetch project and initialized submodules without pulling" aria-label="Fetch project and submodules"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3v12m-3-3 3 3 3-3M14 3v12m-3-3 3 3 3-3"/></svg></button>
         <button id="pullCurrent" title="Pull current branch" aria-label="Pull current branch"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
@@ -180,7 +183,7 @@
               <button id="compareModeHistory" type="button" role="tab">Folder History</button>
             </div>
             <details id="compareContextDetails" class="compare-context-details">
-              <summary title="Starting folder, exact snapshot IDs and comparison behavior">Details</summary>
+              <summary title="Starting folder, commit IDs and comparison behavior">Details</summary>
               <div class="compare-context-body">
                 <div id="compareOrigin" class="compare-origin" aria-live="polite"></div>
                 <div id="compareGitInfo" hidden>
@@ -198,26 +201,26 @@
               <div id="gitWorkspaceCompareControls" class="git-compare-controls">
                 <span class="compare-workspace-label">Working tree <small>Files on disk</small></span>
                 <span class="compare-versus" aria-hidden="true">↔</span>
-                <label><span>CACHED REMOTE SNAPSHOT</span><select id="remoteRef"></select></label>
+                <label><span>CACHED REMOTE</span><select id="remoteRef"></select></label>
               </div>
               <div id="gitBranchCompareControls" class="git-compare-controls branch-ref-compare" hidden>
-                <label><span>LEFT REVISION <small id="branchCompareLeftPending" hidden>· not compared</small><small id="branchCompareLeftBranchNames" class="compare-ref-names" hidden></small></span><span class="revision-input-row"><input id="branchCompareLeftRef" list="branchCompareRefOptions" placeholder="Branch, tag or commit SHA" autocomplete="off" spellcheck="false"><button type="button" id="branchCompareCopyLeft" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy left compared commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 7h9v10H7zM4 13H3V3h9v1"/></svg></button></span></label>
+                <label><span>LEFT REVISION <small id="branchCompareLeftPending" hidden>· not compared</small><small id="branchCompareLeftBranchNames" class="compare-ref-names" hidden></small></span><span class="revision-input-row"><input id="branchCompareLeftRef" list="branchCompareRefOptions" placeholder="Branch, tag or commit SHA" autocomplete="off" spellcheck="false"><button type="button" id="branchCompareCopyLeft" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy left compared commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-copy"/></svg></button></span></label>
                 <datalist id="branchCompareRefOptions"></datalist>
                 <button type="button" id="branchCompareSwap" title="Swap start and compare refs" aria-label="Swap left and right revisions"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-swap"/></svg></button>
-                <label><span>RIGHT REVISION <small id="branchCompareRightPending" hidden>· not compared</small><small id="branchCompareRightBranchNames" class="compare-ref-names" hidden></small></span><span class="revision-input-row"><input id="branchCompareRightRef" list="branchCompareRefOptions" placeholder="Branch, tag or commit SHA" autocomplete="off" spellcheck="false"><button type="button" id="branchCompareCopyRight" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy right compared commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 7h9v10H7zM4 13H3V3h9v1"/></svg></button></span></label>
+                <label><span>RIGHT REVISION <small id="branchCompareRightPending" hidden>· not compared</small><small id="branchCompareRightBranchNames" class="compare-ref-names" hidden></small></span><span class="revision-input-row"><input id="branchCompareRightRef" list="branchCompareRefOptions" placeholder="Branch, tag or commit SHA" autocomplete="off" spellcheck="false"><button type="button" id="branchCompareCopyRight" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy right compared commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-copy"/></svg></button></span></label>
                 <button type="button" id="branchCompareRefresh" title="Re-run comparison for these refs">Compare</button>
               </div>
             </div>
             <div id="folderHistoryControls" class="folder-history-controls" hidden>
               <div class="folder-history-selectors">
-                <label>LEFT SNAPSHOT<input data-history-left list="folderHistoryOptions" placeholder="Working tree, HEAD, branch or SHA" spellcheck="false"></label>
+                <label>LEFT REVISION<input data-history-left list="folderHistoryOptions" placeholder="Working tree, HEAD, branch or SHA" spellcheck="false"></label>
                 <button type="button" data-history-worktree title="Compare files currently on disk; no checkout">Use working tree</button>
-                <button type="button" data-history-swap title="Swap two committed snapshots; working tree stays on the left"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-swap"/></svg></button>
-                <label>RIGHT SNAPSHOT<input data-history-right list="folderHistoryOptions" placeholder="HEAD, branch or commit SHA" spellcheck="false"></label>
+                <button type="button" data-history-swap title="Swap two revisions. The working tree stays on the left."><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-swap"/></svg></button>
+                <label>RIGHT REVISION<input data-history-right list="folderHistoryOptions" placeholder="HEAD, branch or commit SHA" spellcheck="false"></label>
                 <button type="button" data-history-compare>Compare</button>
                 <datalist id="folderHistoryOptions" data-history-options></datalist>
               </div>
-              <small>Working tree = files on disk now, including local edits. HEAD = current committed snapshot. Select two commits to compare history; nothing is restored.</small>
+              <small>Working tree includes local edits. HEAD is the current commit. Comparing revisions leaves files untouched.</small>
               <details class="folder-history-picker">
                 <summary>Choose from commits touching this folder</summary>
                 <div class="folder-history-search"><input data-history-search placeholder="Filter loaded history by message, author or SHA" aria-label="Filter folder history"><button type="button" data-history-refresh>Refresh history</button></div>
@@ -232,18 +235,18 @@
                 <label title="Show differences or include identical items"><span>TYPE</span><select id="gitCompareFlatFilter"><option value="all">All differences</option><option value="all-files">All files</option><option value="modified">Modified</option><option value="local-only">Only left</option><option value="remote-only">Only right</option><option value="type-changed">Type changed</option><option value="same">Same</option></select></label>
               </div>
               <div class="compare-layout-choice" role="group" aria-label="Git comparison layout"><button type="button" id="gitCompareTree" class="active" aria-pressed="true" title="Browse folders side by side; double-click a folder to drill down">Drill-down</button><button type="button" id="gitCompareFlatToggle" aria-pressed="false" title="Show all changed files in a flat list, with optional author filtering">List</button></div>
-              <button type="button" id="gitCompareDownload" class="snapshot-download" title="Download displayed differences in List, or complete snapshots in Drill-down" aria-label="Download both folder snapshots" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
+              <button type="button" id="gitCompareDownload" class="snapshot-download" title="Download the displayed files for a revision list or both complete folder versions" aria-label="Download both folder versions" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
             </div>
-            <div class="commander-head commander-grid"><span id="gitCompareLeftLabel">LOCAL WORKSPACE</span><span>STATE</span><span id="gitCompareRightLabel">REMOTE BRANCH</span></div>
+            <div class="commander-head commander-grid"><span id="gitCompareLeftLabel">LEFT · WORKING TREE</span><span>STATE</span><span id="gitCompareRightLabel">RIGHT · CACHED REMOTE</span></div>
             <div id="commanderRows" class="commander-rows"></div>
-            <div class="commander-legend"><span><i class="same"></i>Same</span><span><i class="modified"></i>Modified</span><span><i class="local-only"></i>Only local</span><span><i class="remote-only"></i>Only remote</span><button type="button" id="gitCompareCsv" class="comparison-csv-export" title="Export the filtered List to CSV for Excel" aria-label="Export filtered comparison to CSV" hidden disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 11h6M7 14h6"/></svg>CSV</button></div>
+            <div class="commander-legend"><span><i class="same"></i>Same</span><span><i class="modified"></i>Modified</span><span><i class="local-only"></i>Only left</span><span><i class="remote-only"></i>Only right</span><span><i class="type-changed"></i>Type changed</span><button type="button" id="gitCompareCsv" class="comparison-csv-export" title="Export the filtered List to CSV for Excel" aria-label="Export filtered comparison to CSV" hidden disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 11h6M7 14h6"/></svg>CSV</button></div>
           </div>
           <div id="submoduleComparePanel" class="compare-panel submodule-compare-panel" hidden>
             <div class="submodule-compare-toolbar">
               <label class="submodule-compare-picker"><span>SUBMODULE</span><input id="subCompareSubmodule" list="subCompareSubmoduleOptions" placeholder="Type or pick a submodule…" autocomplete="off" spellcheck="false"></label>
-              <label><span>LEFT REVISION <small id="subCompareLeftBranchNames" class="compare-ref-names" hidden></small></span><div class="revision-input-row"><input id="subCompareLeftRef" placeholder="branch, tag or SHA…" autocomplete="off" spellcheck="false"><button type="button" id="subCompareCopyLeft" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy left compared submodule commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 7h9v10H7zM4 13H3V3h9v1"/></svg></button><button type="button" id="subComparePickLeft" title="Pick or search left revision" aria-label="Pick or search left revision"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-search"/></svg></button></div></label>
+              <label><span>LEFT REVISION <small id="subCompareLeftBranchNames" class="compare-ref-names" hidden></small></span><div class="revision-input-row"><input id="subCompareLeftRef" placeholder="branch, tag or SHA…" autocomplete="off" spellcheck="false"><button type="button" id="subCompareCopyLeft" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy left compared submodule commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-copy"/></svg></button><button type="button" id="subComparePickLeft" title="Pick or search left revision" aria-label="Pick or search left revision"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-search"/></svg></button></div></label>
               <button type="button" id="subCompareSwap" title="Swap left and right revisions"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-swap"/></svg></button>
-              <label><span>RIGHT REVISION <small id="subCompareRightBranchNames" class="compare-ref-names" hidden></small></span><div class="revision-input-row"><input id="subCompareRightRef" placeholder="branch, tag or SHA…" autocomplete="off" spellcheck="false"><button type="button" id="subCompareCopyRight" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy right compared submodule commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 7h9v10H7zM4 13H3V3h9v1"/></svg></button><button type="button" id="subComparePickRight" title="Pick or search right revision" aria-label="Pick or search right revision"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-search"/></svg></button></div></label>
+              <label><span>RIGHT REVISION <small id="subCompareRightBranchNames" class="compare-ref-names" hidden></small></span><div class="revision-input-row"><input id="subCompareRightRef" placeholder="branch, tag or SHA…" autocomplete="off" spellcheck="false"><button type="button" id="subCompareCopyRight" class="revision-copy" title="Compare first to copy the full commit SHA" aria-label="Copy right compared submodule commit" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-copy"/></svg></button><button type="button" id="subComparePickRight" title="Pick or search right revision" aria-label="Pick or search right revision"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-search"/></svg></button></div></label>
               <button type="button" id="subCompareRefresh" title="Re-run comparison for these revisions">Compare</button>
               <button type="button" id="subCompareDownload" class="submodule-export-button" aria-label="Export compared revisions" title="Compare two submodule revisions first" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
               <datalist id="subCompareSubmoduleOptions"></datalist>
@@ -259,7 +262,7 @@
             </div>
             <div class="commander-head commander-grid"><span>LEFT REVISION</span><span>STATE</span><span>RIGHT REVISION</span></div>
             <div id="subCompareRows" class="commander-rows"></div>
-            <div class="commander-legend"><span><i class="same"></i>Same</span><span><i class="modified"></i>Modified</span><span><i class="local-only"></i>Only left</span><span><i class="remote-only"></i>Only right</span><button type="button" id="subCompareCsv" class="comparison-csv-export" title="Export the filtered List to CSV for Excel" aria-label="Export filtered comparison to CSV" hidden disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 11h6M7 14h6"/></svg>CSV</button></div>
+            <div class="commander-legend"><span><i class="same"></i>Same</span><span><i class="modified"></i>Modified</span><span><i class="local-only"></i>Only left</span><span><i class="remote-only"></i>Only right</span><span><i class="type-changed"></i>Type changed</span><button type="button" id="subCompareCsv" class="comparison-csv-export" title="Export the filtered List to CSV for Excel" aria-label="Export filtered comparison to CSV" hidden disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M4 2h8l4 4v12H4zM12 2v5h4M7 11h6M7 14h6"/></svg>CSV</button></div>
           </div>
           <div id="localDrivePanel" class="local-drive-panel">
             <div class="local-drive-note"><strong>TWO INDEPENDENT LOCAL SIDES.</strong> F9 compares complete folder structures without writing; F10 opens a guided, confirmed merge in either direction.</div>
@@ -322,7 +325,7 @@
         <div class="commit-area">
           <textarea id="commitMessage" placeholder="Describe your changes…"></textarea>
           <section id="commitPolarionRefs" class="polarion-commit-references" hidden aria-label="Polarion references for this submodule commit"></section>
-          <button type="button" data-polarion-search="drawer" class="polarion-search-button">P⌕ Find task</button>
+          <button type="button" data-polarion-search="drawer" class="polarion-search-button" aria-label="Find a Polarion task">P<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-search"/></svg> Find task</button>
           <div><span id="selectionText">0 files staged</span><button id="commitButton" disabled>Commit changes</button></div>
         </div>
       </div>
@@ -345,14 +348,14 @@
     <section id="submoduleMenu" class="submodule-menu" hidden aria-label="Submodule versions">
       <header id="submoduleMenuDrag" class="version-window-handle" tabindex="0" aria-label="Move submodule version window" title="Drag to move · arrow keys to reposition">
         <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="submoduleMenuName">Submodule</strong><span id="submoduleMenuLocation" data-copy-text></span></div>
-        <button id="fetchSubmoduleVersions" class="version-fetch-button" title="Fetch all origin branches and tags, including moved server tags, then refresh this list. Previous tag targets are preserved for recovery. Does not change checkout or the project's selected version.">↓ Fetch versions</button>
+        <button id="fetchSubmoduleVersions" class="version-fetch-button" title="Fetch all origin branches and tags, including moved server tags, then refresh this list. Previous tag targets are preserved for recovery. Does not change checkout or the project's selected version."><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-down"/></svg> Fetch versions</button>
         <button id="refreshSubmoduleMenu" title="Refresh local branches, tags and current submodule state from disk. Does not contact the server."><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-refresh"/></svg></button>
-        <button id="closeSubmoduleMenu">×</button>
+        <button class="dialog-close" id="closeSubmoduleMenu" aria-label="Close">×</button>
       </header>
       <div class="version-current"><span>Current</span><code id="currentSubmoduleVersion">—</code><button id="submoduleMenuNewBranch" title="Create a new branch in this submodule, from its current commit">＋ New branch…</button></div>
       <div data-version-view="installed"></div>
       <footer class="version-help">
-        <div class="version-compare-bar"><span id="submoduleVersionSelection">Ctrl/Cmd-click two commits to compare · right-click for actions</span><button id="compareSelectedVersions" type="button" disabled>Compare commits</button></div>
+        <div class="version-compare-bar"><span id="submoduleVersionSelection">Ctrl/Cmd-click two commits to compare · right-click for actions</span><button class="confirm" id="compareSelectedVersions" type="button" disabled>Compare commits</button></div>
         <span id="submoduleVersionHelp">Use Checkout to change version. “Replace with remote…” is a destructive recovery action shown only for a branch that differs from origin.</span>
       </footer>
       <div id="submoduleWidthResize" class="panel-resize-edge" role="separator" aria-orientation="vertical" aria-label="Resize version window width" tabindex="0" title="Drag to widen · arrow keys to resize · double-click to reset"></div>
@@ -362,7 +365,7 @@
     <dialog id="subCompareRevisionDialog" class="submodule-revision-dialog">
       <header>
         <div><span id="subRevisionDialogSide">REVISION</span><strong id="subRevisionDialogTitle">Choose revision</strong></div>
-        <button id="closeSubRevisionDialog" type="button">×</button>
+        <button class="dialog-close" id="closeSubRevisionDialog" type="button" aria-label="Close">×</button>
       </header>
       <div class="submodule-revision-search">
         <label><span>Search loaded refs/history</span><input id="subRevisionSearch" type="text" placeholder="branch, tag, SHA, message or author…" autocomplete="off" spellcheck="false"></label>
@@ -406,21 +409,27 @@
       <div id="commandEntry" class="command-entry">
         <label id="commandInputLabel" for="commandInput">Command</label>
         <div class="command-entry-line">
+          <svg class="ui-icon action-glass" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-search"/></svg>
           <span id="commandPrompt" class="command-prompt" aria-hidden="true">$</span>
           <input id="commandInput" type="text" placeholder="Type a command… (Cmd/Ctrl+K)" autocomplete="off" spellcheck="false">
           <button id="commandRun" type="button" title="Run this command in the directory shown above">Run ↵</button>
         </div>
       </div>
       <div id="terminalQuickCommands" class="terminal-quick-commands" hidden>
-        <span>Quick:</span>
+        <button type="button" data-terminal-fill="git " title="Browse Git commands and their options">Git commands</button>
         <button type="button" data-terminal-fill="git status --short --branch -- ." title="Limit status to the selected working directory">Status here</button>
         <button type="button" data-terminal-fill="git branch -vv">Branches</button>
         <button type="button" data-terminal-fill="git remote -v">Remotes</button>
         <button type="button" data-terminal-fill="git log --oneline --decorate -10 -- ." title="Limit history to paths below the selected working directory">History here</button>
         <button type="button" data-terminal-fill="git diff -- ." title="Limit the diff to the selected working directory">Diff here</button>
-        <button type="button" data-terminal-fill="gh pr status">Pull requests</button>
+        <button type="button" data-terminal-fill="git submodule status --recursive">Submodules</button>
+        <button type="button" data-terminal-fill="git stash list">Stashes</button>
+        <button type="button" data-terminal-fill="gh pr status" title="Use GitHub CLI to check pull requests for this repository">Pull requests</button>
       </div>
-      <div id="commandGitHints" class="command-git-hints" hidden></div>
+      <div id="commandGitHints" class="command-git-hints" hidden>
+        <div id="gitHintOptions" role="group" aria-label="Git suggestions"></div>
+        <aside id="gitHintGuide" aria-label="Command explanation" tabindex="0"></aside>
+      </div>
       <div class="console-body">
         <nav id="actionCategories" aria-label="Action categories" hidden></nav>
         <div id="commandList" class="command-list" aria-live="polite"></div>
@@ -428,7 +437,7 @@
       <div class="command-help" id="commandHelp">↑↓ to navigate · Enter to run · Esc to close</div>
     </form>
     <form id="actionEditor" hidden>
-      <header><h2 id="editorTitle">Edit saved action</h2><button class="command-close" type="button" data-cancel-editor aria-label="Close editor">×</button></header>
+      <header><h2 id="editorTitle">Edit saved action</h2><button class="dialog-close command-close" type="button" data-cancel-editor aria-label="Close editor">×</button></header>
       <label for="actionName">Action name</label>
       <input id="actionName" required autocomplete="off" placeholder="e.g. Review before push">
       <div class="editor-caption"><label for="actionCommands">Commands</label><span id="actionCount"></span></div>
@@ -450,15 +459,16 @@
       <button type="button" id="appConfirmOk" class="confirm">Confirm</button>
     </div>
   </dialog>
-  <dialog id="appPromptDialog" class="app-confirm-dialog">
+  <dialog id="appPromptDialog" class="app-confirm-dialog" aria-labelledby="appPromptTitle" aria-describedby="appPromptMessage">
     <div class="dialog-symbol">✎</div>
     <h2 id="appPromptTitle">Enter value</h2>
     <p id="appPromptMessage"></p>
     <p id="appPromptBlocker" class="commit-dialog-blocker" role="status" hidden></p>
     <input type="text" id="appPromptInput" style="width:100%;height:38px;margin-top:6px;border:1px solid #405263;border-radius:6px;padding:0 10px;background:#0d151c;color:#d4e0ea;font:13px ui-monospace, monospace;">
-    <textarea id="appPromptTextarea" hidden style="width:100%;height:130px;margin-top:6px;border:1px solid #405263;border-radius:6px;padding:9px 10px;background:#0d151c;color:#d4e0ea;font:12px/1.45 ui-monospace, monospace;resize:vertical;"></textarea>
+    <textarea id="appPromptTextarea" hidden aria-labelledby="appPromptTitle" aria-describedby="appPromptMessage"></textarea>
     <section id="appPromptPolarionRefs" class="polarion-commit-references" hidden aria-label="Polarion references for this submodule commit"></section>
-    <div class="commit-dialog-actions" style="justify-content:center;margin-top:16px;">
+    <div class="commit-dialog-actions">
+      <small id="appPromptShortcut"></small>
       <button type="button" id="appPromptCancel">Cancel</button>
       <button type="button" id="appPromptOk" class="confirm">OK</button>
     </div>
@@ -479,18 +489,18 @@
       <p>Only changes inside <strong id="commitScopeName">the current folder</strong> will be staged for this scoped commit. Existing staged changes outside this scope stay staged, but are not included.</p>
       <label><span>Commit message</span><textarea id="scopeCommitMessage" placeholder="Describe this change…"></textarea></label>
       <section id="scopePolarionRefs" class="polarion-commit-references" hidden aria-label="Polarion references for scoped submodule commits"></section>
-      <button type="button" data-polarion-search="scope" class="polarion-search-button">P⌕ Find task</button>
+      <button type="button" data-polarion-search="scope" class="polarion-search-button" aria-label="Find a Polarion task">P<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-search"/></svg> Find task</button>
       <div class="commit-dialog-actions"><button value="cancel">Cancel</button><button value="default" id="confirmScopeCommit" class="confirm" disabled>Commit selection</button></div>
     </form>
   </dialog>
   <dialog id="submoduleDetailsDialog" class="submodule-details-dialog" aria-labelledby="submoduleDetailsTitle">
-    <header><div><h2 id="submoduleDetailsTitle">Submodule version details</h2><p>Exact pointers · local metadata · read-only</p></div><button type="button" data-submodule-details-close aria-label="Close">×</button></header>
+    <header><div><h2 id="submoduleDetailsTitle">Submodule version details</h2><p>Submodule commits recorded on each side · Read-only</p></div><button class="dialog-close" type="button" data-submodule-details-close aria-label="Close">×</button></header>
     <div id="submoduleDetailsBody" class="submodule-details-body"></div>
-    <footer><button type="button" data-submodule-details-close>Close</button><button type="button" id="submoduleDetailsCompare" disabled>Compare contents</button></footer>
+    <footer><button type="button" data-submodule-details-close>Close</button><button type="button" class="confirm" id="submoduleDetailsCompare" disabled>Compare contents</button></footer>
   </dialog>
   <dialog id="compareDialog" class="compare-dialog">
     <form method="dialog">
-      <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window"><div><h2 id="compareTitle" data-copy-text>Compare file</h2><p id="compareSubtitle" data-copy-text></p></div><button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button><button value="close" aria-label="Close comparison">×</button></header>
+      <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window"><div><h2 id="compareTitle" data-copy-text>Compare file</h2><p id="compareSubtitle" data-copy-text></p></div><button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button><button class="dialog-close" value="close" aria-label="Close comparison">×</button></header>
       <div class="compare-actionbar">
         <div class="compare-action-group">
           <span class="compare-group-label">STAGING</span>
@@ -530,27 +540,27 @@
     <div class="panel-resize-corner" role="button" tabindex="0" aria-label="Resize comparison" title="Drag to resize · arrow keys to resize">◢</div>
   </dialog>
   <dialog id="editorDialog" class="editor-dialog">
-    <div class="editor-shell"><header><div><h2 id="editorTitle">Edit file</h2><p id="editorPath"></p></div><button type="button" id="closeEditor" aria-label="Close editor">×</button></header>
+    <div class="editor-shell"><header><div><h2 id="editorTitle">Edit file</h2><p id="editorPath"></p></div><button class="dialog-close" type="button" id="closeEditor" aria-label="Close editor">×</button></header>
       <div class="editor-hint">Content only — saving does not stage or commit. Ctrl/Cmd+F: find · Ctrl/Cmd+S: save · Esc: close.</div>
       <div class="editor-toolbar" aria-label="Editor tools">
         <input id="editorSearch" type="search" placeholder="Find in file…" aria-label="Find in file" autocomplete="off" spellcheck="false">
         <output id="editorSearchStatus" aria-live="polite"></output>
-        <button type="button" id="editorSearchPrevious" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>↑</button>
-        <button type="button" id="editorSearchNext" title="Next match (Enter)" aria-label="Next match" disabled>↓</button>
+        <button type="button" id="editorSearchPrevious" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-up"/></svg></button>
+        <button type="button" id="editorSearchNext" title="Next match (Enter)" aria-label="Next match" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-down"/></svg></button>
         <label><input id="editorMatchCase" type="checkbox">Aa</label>
         <label><input id="editorWrap" type="checkbox">Wrap lines</label>
       </div>
       <p id="editorError" class="editor-error" role="alert" hidden></p>
       <textarea id="editorContent" spellcheck="false" wrap="off" aria-label="File content" disabled></textarea>
       <div class="editor-position"><span id="editorPosition">Ln 1, Col 1</span><span id="editorBlame"></span></div>
-      <footer><span id="editorSaveState" role="status">Local file · UTF-8 · maximum 2 MB</span><button type="button" id="cancelEditor">Close</button><button type="button" id="saveFile" disabled>Save file</button></footer>
+      <footer><span id="editorSaveState" role="status">Local file · UTF-8 · maximum 2 MB</span><button type="button" id="cancelEditor">Close</button><button type="button" class="confirm" id="saveFile" disabled>Save file</button></footer>
     </div>
   </dialog>
   <dialog id="localDriveEditorDialog" class="editor-dialog local-drive-editor-dialog">
-    <div class="editor-shell"><header><div><h2 id="localDriveEditorTitle">View file</h2><p id="localDriveEditorPath"></p></div><button type="button" id="closeLocalDriveEditor">×</button></header>
+    <div class="editor-shell"><header><div><h2 id="localDriveEditorTitle">View file</h2><p id="localDriveEditorPath"></p></div><button class="dialog-close" type="button" id="closeLocalDriveEditor" aria-label="Close">×</button></header>
       <div class="editor-hint" id="localDriveEditorHint">Local Drive text viewer · UTF-8 · maximum 2 MB</div>
       <textarea id="localDriveEditorContent" spellcheck="false"></textarea>
-      <footer><span id="localDriveEditorState">Ready</span><button type="button" id="cancelLocalDriveEditor">Close</button><button type="button" id="saveLocalDriveEditor">Save file</button></footer>
+      <footer><span id="localDriveEditorState">Ready</span><button type="button" id="cancelLocalDriveEditor">Close</button><button type="button" class="confirm" id="saveLocalDriveEditor">Save file</button></footer>
     </div>
   </dialog>
   <dialog id="localDriveCompareDialog" class="local-drive-compare-dialog">
@@ -558,7 +568,7 @@
       <header class="compare-window-handle" tabindex="0" aria-label="Move comparison window">
         <div><h2>Merge local files</h2><p id="localDriveCompareSummary" data-copy-text>Select one file in each pane</p></div>
         <button type="button" class="compare-window-expand" aria-label="Expand comparison" title="Expand comparison" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/></svg></button>
-        <button type="button" id="closeLocalDriveCompare" aria-label="Close">×</button>
+        <button class="dialog-close" type="button" id="closeLocalDriveCompare" aria-label="Close">×</button>
       </header>
       <div class="local-drive-compare-paths">
         <div><span>SOURCE · LEFT</span><strong id="localDriveCompareLeftPath">—</strong></div>
@@ -618,7 +628,7 @@
       <footer>
         <span id="localDriveCompareState" role="status">Ready</span>
         <button type="button" id="saveLocalDriveCompareLeft" class="secondary-save" title="Optional: save manual edits made to the source">Save source</button>
-        <button type="button" id="saveLocalDriveCompareRight" class="confirm">Save merged result →</button>
+        <button type="button" id="saveLocalDriveCompareRight" class="overwrite">Save merged result →</button>
         <button type="button" id="cancelLocalDriveCompare">Close</button>
       </footer>
     </div>
@@ -628,7 +638,7 @@
     <div class="local-folder-merge-shell">
       <header>
         <div><h2 id="localFolderMergeTitle">Compare folders</h2><p id="localFolderMergeSummary">Read-only scan of both folder structures</p></div>
-        <button type="button" id="closeLocalFolderMerge" aria-label="Close">×</button>
+        <button class="dialog-close" type="button" id="closeLocalFolderMerge" aria-label="Close">×</button>
       </header>
       <div class="local-folder-modebar">
         <button type="button" id="downloadLocalFolderComparison" class="snapshot-download" title="Download both complete folders as they are on disk now; Git metadata excluded, display filters do not limit export" aria-label="Download both folders" disabled><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></button>
@@ -646,7 +656,7 @@
       </div>
       <div class="local-folder-direction">
         <div><span>LEFT FOLDER</span><strong id="localFolderMergeLeftPath">—</strong></div>
-        <b>⇄</b>
+        <b><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-swap"/></svg></b>
         <div><span>RIGHT FOLDER</span><strong id="localFolderMergeRightPath">—</strong></div>
       </div>
       <div id="localFolderMergeCounts" class="local-folder-merge-counts"></div>
@@ -665,13 +675,13 @@
         <button type="button" id="rescanLocalFolderMerge">Rescan</button>
         <button type="button" id="skipLocalFolderMergeFile">Leave different</button>
         <button type="button" id="reviewLocalFolderMergeFile">Open file comparison…</button>
-        <button type="button" id="applyLocalFolderMergeFile" class="confirm">Use left → right</button>
+        <button type="button" id="applyLocalFolderMergeFile" class="overwrite">Use left → right</button>
         <button type="button" id="cancelLocalFolderMerge">Close</button>
       </footer>
     </div>
   </dialog>
   <dialog id="folderHistoryDialog" class="folder-history-dialog" aria-labelledby="folderHistoryDialogTitle" aria-describedby="folderHistoryDialogScope">
-    <header><div><h2 id="folderHistoryDialogTitle">Folder history</h2><p id="folderHistoryDialogPath"></p></div><button type="button" data-history-close aria-label="Close history">×</button></header>
+    <header><div><h2 id="folderHistoryDialogTitle">Folder history</h2><p id="folderHistoryDialogPath"></p></div><button class="dialog-close" type="button" data-history-close aria-label="Close history">×</button></header>
     <div class="folder-history-controls">
       <p id="folderHistoryDialogScope"></p>
       <div class="folder-history-search"><input data-history-search placeholder="Filter by message, author or SHA" aria-label="Filter folder history" autofocus><button type="button" data-history-refresh>Refresh</button></div>
@@ -683,7 +693,7 @@
 
   <dialog id="folderRestoreDialog" class="folder-restore-dialog">
     <form method="dialog">
-      <header><div><h2 data-restore-title>Restore folder</h2><p id="folderRestoreSubtitle">Make only this folder match a selected revision.</p></div><button value="cancel" aria-label="Close restore">×</button></header>
+      <header><div><h2 data-restore-title>Restore folder</h2><p id="folderRestoreSubtitle">Make only this folder match a selected revision.</p></div><button class="dialog-close" value="cancel" aria-label="Close restore">×</button></header>
       <div class="folder-restore-body">
         <div class="folder-restore-target"><span data-restore-kind>FOLDER</span><strong id="folderRestorePath">—</strong></div>
         <div class="folder-restore-options">
@@ -707,7 +717,7 @@
     </form>
   </dialog>
   <dialog id="publishDialog" class="publish-dialog">
-    <form method="dialog"><header><div><h2>Publish to server</h2><p>A push publishes commits, not uncommitted files.</p></div><button value="cancel">×</button></header>
+    <form method="dialog"><header><div><h2>Publish to server</h2><p>A push publishes commits, not uncommitted files.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div class="publish-controls"><label><span>LOCAL BRANCH</span><select id="publishBranch"></select></label><span class="publish-arrow">→</span><label><span>REMOTE</span><select id="publishRemote"></select></label></div>
       <div class="publish-explain"><b id="publishDestination">—</b><span>All commits listed below will be published in order. Select files before Commit; select the destination here before Push.</span></div>
       <fieldset id="publishSafetyMode" class="publish-safety-mode">
@@ -734,11 +744,11 @@
       </fieldset>
       <details class="submodule-auth"><summary>Private server credentials</summary><div><label><span>USERNAME</span><input id="publishUsername" autocomplete="username" placeholder="Git username"></label><label><span>PERSONAL ACCESS TOKEN</span><input id="publishToken" type="password" autocomplete="off" placeholder="Token (not account password)"></label></div><small>Used only for this push and never saved by Git DrillDown.</small></details>
       <p id="publishOperationStatus" class="submodule-operation-status" role="status"></p>
-      <footer><span id="publishSummary">Checking…</span><button type="button" id="stopPublishCredentialWait" hidden>Stop waiting…</button><button value="cancel">Cancel</button><button value="default" id="confirmPublish">Publish branch</button></footer>
+      <footer><span id="publishSummary">Checking…</span><button type="button" id="stopPublishCredentialWait" class="overwrite" hidden>Stop waiting…</button><button value="cancel">Cancel</button><button value="default" class="confirm" id="confirmPublish">Publish branch</button></footer>
     </form>
   </dialog>
   <dialog id="submodulePublishDialog" class="publish-dialog">
-    <form method="dialog"><header><div><h2 id="submodulePublishTitle">Push submodule</h2><p>Sends these commits to the submodule's own remote — the project itself is unaffected.</p></div><button value="cancel">×</button></header>
+    <form method="dialog"><header><div><h2 id="submodulePublishTitle">Push submodule</h2><p>Sends these commits to the submodule's own remote — the project itself is unaffected.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div id="submodulePublishCommits" class="publish-commits"></div>
       <p id="submodulePublishStatus" class="submodule-operation-status" role="status"></p>
       <footer><span id="submodulePublishSummary">Checking…</span><button value="cancel">Cancel</button><button value="default" id="confirmSubmodulePublish" class="confirm">Push</button></footer>
@@ -771,7 +781,7 @@
   <dialog id="submoduleBrowserDialog" class="submodule-browser-dialog">
     <header>
       <div><span>GITHUB ENTERPRISE · ENG</span><strong>Browse submodule repository</strong></div>
-      <button id="closeSubmoduleBrowser" type="button" aria-label="Close submodule browser">×</button>
+      <button class="dialog-close" id="closeSubmoduleBrowser" type="button" aria-label="Close submodule browser">×</button>
     </header>
     <div class="submodule-browser-search">
       <label><span>Repository search</span><input id="submoduleRepoSearch" type="text" placeholder="errm, dem, compiler…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -809,7 +819,7 @@
     <header class="version-window-handle" tabindex="0" title="Drag to move · arrow keys to reposition">
       <div class="version-identity"><span>SUBMODULE VERSION</span><strong id="inspectTitle"></strong><span id="inspectLocation" data-copy-text></span></div>
       <button type="button" id="inspectDetails" class="version-fetch-button" title="Read commit messages, authors and dates for the loaded branches and tags">Load commit details</button>
-      <button type="button" data-inspect-back aria-label="Back to results">×</button>
+      <button class="dialog-close" type="button" data-inspect-back aria-label="Back to results">×</button>
     </header>
     <div class="version-current"><span>Remote preview</span><code id="inspectDefaultBranch"></code></div>
     <div id="inspectLayout" role="group" aria-label="Complete history layout" hidden><button type="button" id="inspectList">List</button><button type="button" id="inspectNetwork" title="Drag horizontally to explore the commit network">Network</button></div>
@@ -848,32 +858,32 @@
     </footer>
   </dialog>
   <dialog id="mergePreviewDialog" class="merge-preview-dialog" aria-labelledby="mergePreviewTitle">
-    <header><div><h2 id="mergePreviewTitle">Merge preview</h2><p data-preview-direction></p></div><span data-preview-snapshots></span><button type="button" data-preview-close aria-label="Close merge preview">×</button></header>
+    <header><div><h2 id="mergePreviewTitle">Merge preview</h2><p data-preview-direction></p></div><span data-preview-snapshots></span><button class="dialog-close" type="button" data-preview-close aria-label="Close merge preview">×</button></header>
     <div class="merge-preview-toolbar"><span data-preview-summary role="status" aria-live="polite"></span><div><input data-preview-search type="search" aria-label="Find paths in merge preview" placeholder="Find a path…"><select data-preview-filter aria-label="Filter merge report"><option value="all">All items</option><option value="changes">Changes to current</option><option value="conflicts">Conflicts</option><option value="submodules">Submodules</option><option value="review">Needs review</option></select><button type="button" data-preview-refresh title="Recalculate using the latest local branch references. No fetch.">Recalculate</button></div></div>
     <div class="merge-preview-scroll"><div data-preview-warnings></div><div data-preview-list></div></div>
     <footer><div><span data-preview-shown></span><small>Committed snapshots only · local edits excluded · no checkout, staging, commit or fetch.<br>Submodule folders stay unchanged. Ref changes or manual conflict choices require a new review.</small></div><button type="button" data-preview-close>Close</button></footer>
   </dialog>
   <dialog id="conflictsDialog" class="publish-dialog">
-    <form method="dialog"><header><div><h2 id="conflictsTitle">Merge conflicts</h2><p id="conflictsSubtitle">Resolve each file, then complete the merge.</p></div><button value="cancel">×</button></header>
+    <form method="dialog"><header><div><h2 id="conflictsTitle">Merge conflicts</h2><p id="conflictsSubtitle">Resolve each file, then complete the merge.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div id="conflictsList" class="conflicts-list"></div>
       <label class="commit-scope-label" id="conflictsCommitMessageLabel"><span>MERGE COMMIT MESSAGE</span><input id="conflictsCommitMessage" placeholder="Merge branch …"></label>
       <p class="conflicts-local-note" id="conflictsLocalNote">This only affects your local repository. Push and continue through your normal PR process once complete.</p>
       <p id="conflictsStatus" class="submodule-operation-status" role="status"></p>
-      <footer><button type="button" id="abortMerge" class="danger-action-soft">Abort merge</button><span style="flex:1"></span><button type="button" id="refreshConflicts">Recheck conflicts</button><button value="cancel">Close</button><button type="button" value="default" id="confirmCompleteMerge" class="confirm">Complete merge</button></footer>
+      <footer><button type="button" id="abortMerge" class="danger">Abort merge</button><span style="flex:1"></span><button type="button" id="refreshConflicts">Recheck conflicts</button><button value="cancel">Close</button><button type="button" value="default" id="confirmCompleteMerge" class="confirm">Complete merge</button></footer>
     </form>
   </dialog>
   <dialog id="submoduleMergeReviewDialog" class="publish-dialog submodule-merge-review-dialog">
-    <form method="dialog"><header><div><h2>Submodule merge review</h2><p id="submoduleMergeReviewSubtitle">Review submodule pointers before the merge commit is created.</p></div><button value="cancel">×</button></header>
+    <form method="dialog"><header><div><h2>Submodule merge review</h2><p id="submoduleMergeReviewSubtitle">Review submodule pointers before the merge commit is created.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div class="submodule-review-principle"><b>Result</b> shows the pointer to keep. <b>Current</b> = your branch before the merge; <b>Incoming</b> = the branch being merged. <b>Remove</b> removes the pointer, keeping local files.<br>Apply choices → update/init → verify → <b>commit when ready</b>. Apply does not commit or push.</div>
       <div id="submoduleMergeReviewList" class="submodule-merge-review-list"></div>
       <label class="commit-scope-label"><span>MERGE COMMIT MESSAGE</span><input id="submoduleMergeCommitMessage" placeholder="Merge branch …"></label>
       <p id="submoduleMergeReviewStatus" class="submodule-operation-status" role="status"></p>
-      <footer><button type="button" id="abortSubmoduleMergeReview" class="danger-action-soft">Abort merge</button><span id="submoduleMergeReviewSummary">Checking…</span><span style="flex:1"></span><button value="cancel">Review later</button><button type="button" id="confirmSubmoduleMergeReview">Commit merge</button><button type="button" id="applySubmoduleMergeReviewOnly" class="confirm">Apply · update submodules…</button></footer>
+      <footer><button type="button" id="abortSubmoduleMergeReview" class="danger">Abort merge</button><span id="submoduleMergeReviewSummary">Checking…</span><span style="flex:1"></span><button value="cancel">Review later</button><button type="button" id="confirmSubmoduleMergeReview">Commit merge</button><button type="button" id="applySubmoduleMergeReviewOnly" class="confirm">Apply · update submodules…</button></footer>
     </form>
   </dialog>
   <dialog id="helpDialog" class="help-dialog">
     <form method="dialog">
-      <header><div><h2>Help</h2><p>What everything in this app does, in plain terms.</p></div><button value="cancel">×</button></header>
+      <header><div><h2>Help</h2><p>What everything in this app does, in plain terms.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div class="help-body">
         <details open>
           <summary>Project Explorer</summary>
@@ -925,7 +935,7 @@
         </details>
         <details>
           <summary>Compare & Sync</summary>
-          <p><b>Git Compare</b> compares your working copy against a chosen remote snapshot without checking anything out. <b>Submodule Compare</b> compares two exact submodule revisions side by side. <b>Local Drive</b> is a separate two-pane local file workspace for safe copying, creating folders, and moving items to Trash/Recycle Bin.</p>
+          <p><b>Git Compare</b> compares two revisions or your working tree with a cached remote branch. It leaves your checkout unchanged. <b>Submodule Compare</b> compares two exact submodule revisions side by side. <b>Local Drive</b> is a separate two-pane local file workspace for safe copying, creating folders, and moving items to Trash/Recycle Bin.</p>
         </details>
         <details>
           <summary>Stash</summary>
@@ -939,8 +949,9 @@
         <details>
           <summary>Terminal and App actions (⌘ or Ctrl/Cmd+K)</summary>
           <p><b>Terminal tab</b> — the default tab. Run shell commands such as <code>git status</code>, <code>git remote -v</code>, <code>gh pr status</code>, <code>pwd</code>, <code>ls</code> (macOS) or <code>dir</code> (Windows), and see their real output. “Run in” shows the exact working directory; use its selector to choose another valid location. Git itself treats commands such as <code>git log</code> as repository-wide even when run from a subfolder; use the “Status here”, “History here” and “Diff here” shortcuts when you want a path filter. “Use again” edits an earlier command, and Copy/Copy all shares diagnostic output. Bare Git subcommands such as <code>status</code> still work. Potentially destructive commands ask for confirmation. Interactive prompts are disabled so a command cannot leave the application frozen waiting for invisible input.</p>
-          <p><b>App actions tab</b> — a searchable list of everything this app can do. Type what you want ("commit", "merge", "push submodule"); actions relevant to what's currently selected are boosted to the top.</p>
-          <p>Type <code>git sta</code> in Terminal for examples with descriptions. Choose a suggestion to fill the input. Press Run or Enter to execute.</p>
+          <p><b>App actions</b> groups checks for the project or the open submodule graph. Run check sends a diagnostic command to Terminal. Select a file, folder or submodule in Explorer for actions specific to that item. Personal shortcuts open Saved actions for review.</p>
+          <p><b>Diagnose repository performance</b> in App actions runs four local status checks when you press Run checks. To time a first scan, launch the action before opening a project and choose its root folder. Use Run first to change the order in a separate session. The report opens the log folder on request.</p>
+          <p>Type <code>git sta</code> in Terminal and hover over a suggestion to inspect its scope and options. Click to fill the input, replace any highlighted placeholders and press Enter or Run to execute.</p>
           <p><b>Saved actions</b> groups your own commands and included presets. Select Edit to change the name or commands in one place. Run uses the directory shown above the list.</p>
         </details>
         <details>
@@ -948,12 +959,12 @@
           <p>Lists configured server locations for the main project and lets you fetch from any of them explicitly. The toolbar's ↓ fetches just the first one; ⇊ ("Fetch all") fetches every configured remote in one go — useful when the project has more than one (a mirror, an upstream…).</p>
         </details>
       </div>
-      <footer><button value="cancel" class="confirm">Close</button></footer>
+      <footer><button value="cancel">Close</button></footer>
     </form>
   </dialog>
   <dialog id="stashesDialog" class="publish-dialog stashes-dialog" aria-labelledby="stashesTitle">
     <form method="dialog">
-      <header><div><h2 id="stashesTitle">Stashes</h2><p id="stashesSubtitle"></p><code id="stashesPath"></code></div><button type="button" id="refreshStashes" title="Refresh stash list" aria-label="Refresh stash list"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-refresh"/></svg></button><button value="cancel" aria-label="Close stashes">×</button></header>
+      <header><div><h2 id="stashesTitle">Stashes</h2><p id="stashesSubtitle"></p><code id="stashesPath"></code></div><button type="button" id="refreshStashes" title="Refresh stash list" aria-label="Refresh stash list"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-refresh"/></svg></button><button class="dialog-close" value="cancel" aria-label="Close stashes">×</button></header>
       <div class="stash-scope" role="group" aria-label="Filter by stash creation branch">
         <button type="button" id="stashesCurrent" title="Stashes recorded on the current branch">Current branch</button>
         <button type="button" id="stashesAll" title="All stashes in this repository, including those without a recorded branch">All branches</button>
@@ -965,15 +976,15 @@
   </dialog>
   <dialog id="commandHistoryDialog" class="publish-dialog command-history-dialog" aria-labelledby="commandHistoryTitle">
     <form method="dialog">
-      <header><div><h2 id="commandHistoryTitle">Git command console</h2><p>Current app message and captured Git output · this session</p></div><button type="button" id="commandHistoryMaximize" aria-pressed="false">Maximize</button><button value="cancel" aria-label="Close command console">×</button></header>
+      <header><div><h2 id="commandHistoryTitle">Git command console</h2><p>Current app message and captured Git output · this session</p></div><button type="button" id="commandHistoryMaximize" aria-pressed="false">Maximize</button><button class="dialog-close" value="cancel" aria-label="Close command console">×</button></header>
       <div id="commandHistoryList" class="conflicts-list" tabindex="0" aria-label="Captured messages and command output"></div>
-      <footer><span>Drag the lower-right corner to resize. Very large captured output may be truncated.</span><button type="button" id="recoverIndexLock" hidden>Check / recover index lock…</button><button type="button" id="copyCommandHistory">Copy all</button><button value="cancel">Close</button></footer>
+      <footer><span>Drag the lower-right corner to resize. Very large captured output may be truncated.</span><button type="button" id="recoverIndexLock" class="overwrite" hidden>Check / recover index lock…</button><button type="button" id="copyCommandHistory" class="confirm">Copy all</button><button value="cancel">Close</button></footer>
     </form>
     <div id="commandHistoryResize" class="panel-resize-corner" role="button" aria-label="Resize command console" tabindex="0" title="Drag or use arrow keys to resize · double-click to reset">◢</div>
   </dialog>
   <dialog id="newBranchDialog" class="publish-dialog">
     <form method="dialog">
-      <header><div><h2>Create branch</h2><p>The new branch starts from exactly where you are right now.</p></div><button value="cancel">×</button></header>
+      <header><div><h2>Create branch</h2><p>The new branch starts from exactly where you are right now.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div class="publish-explain" style="margin-top:17px;">
         <b>Branching from: <span id="newBranchFrom">—</span></b>
         <span id="newBranchOriginStatus">Checking origin/main…</span>
@@ -986,7 +997,7 @@
 
   <dialog id="newTagDialog" class="publish-dialog">
     <form method="dialog">
-      <header><div><h2>Create tag at commit</h2><p>A tag is a permanent name for the exact commit shown below. It never includes uncommitted working-tree changes.</p></div><button value="cancel">×</button></header>
+      <header><div><h2>Create tag at commit</h2><p>A tag is a permanent name for the exact commit shown below. It never includes uncommitted working-tree changes.</p></div><button class="dialog-close" value="cancel" aria-label="Close">×</button></header>
       <div class="publish-explain" style="margin-top:17px;">
         <b id="newTagSubmoduleName">—</b>
         <span id="newTagContext">—</span>
@@ -999,20 +1010,33 @@
       <footer><button value="cancel">Cancel</button><button type="button" value="default" id="confirmNewTag" class="confirm">Create tag</button></footer>
     </form>
   </dialog>
-  <dialog id="polarionTaskDialog" class="polarion-task-dialog">
+  <dialog id="polarionTaskDialog" class="polarion-task-dialog" aria-labelledby="polarionTitle">
     <form method="dialog">
-      <header><div><h2>Polarion workspace</h2><small id="polarionContext"></small></div><button value="cancel" aria-label="Close Polarion search">×</button></header>
+      <header>
+        <div><h2 id="polarionTitle">Polarion workspace</h2><small id="polarionContext" data-copy-text></small></div>
+        <div class="polarion-connect-row" id="polarionConnectionPanel" data-state="unknown">
+          <strong id="polarionConnection" role="status" aria-describedby="polarionConnectionHint" data-state="unknown">Connection not checked</strong>
+          <button type="button" id="polarionConnect">Open Polarion ↗</button>
+        </div>
+        <button class="dialog-close" value="cancel" aria-label="Close Polarion workspace">×</button>
+      </header>
+      <small id="polarionConnectionHint" hidden></small>
       <div class="polarion-workspace-chrome">
-        <div class="polarion-connect-row" id="polarionConnectionPanel" data-state="unknown"><div><strong id="polarionConnection" role="status" data-state="unknown">Connection not checked</strong><small id="polarionConnectionHint">Access has not been verified. Saved snapshots do not prove a connection.</small></div><button type="button" id="polarionConnect">Open Polarion ↗</button></div>
-        <p id="polarionChosenProject" class="polarion-project-choice"></p>
-        <nav class="polarion-workspace-tabs" role="tablist" aria-label="Polarion sections"><button type="button" role="tab" aria-controls="polarionPanelProjects" id="polarionTabProjects">Projects</button><button type="button" role="tab" aria-controls="polarionPanelTasks" id="polarionTabTasks">Tasks</button><button type="button" role="tab" aria-controls="polarionPanelDocuments" id="polarionTabDocuments">StructDocs</button></nav>
+        <nav class="polarion-workspace-tabs" role="tablist" aria-label="Polarion sections">
+          <button type="button" role="tab" aria-controls="polarionPanelProjects" id="polarionTabProjects">Projects</button>
+          <button type="button" role="tab" aria-controls="polarionPanelTasks" id="polarionTabTasks">Tasks</button>
+          <button type="button" role="tab" aria-controls="polarionPanelDocuments" id="polarionTabDocuments">StructDocs <span id="polarionDocBadge" hidden></span></button>
+        </nav>
+        <p id="polarionChosenProject" class="polarion-project-choice" data-copy-text></p>
       </div>
       <div class="polarion-task-body" id="polarionTabBody">
         <section id="polarionPanelProjects" role="tabpanel" aria-labelledby="polarionTabProjects">
-          <div class="polarion-section-heading"><h3>Choose a project</h3><small>Search the accessible project catalog.</small></div>
-          <label for="polarionProjectQuery">Find or change project</label>
-          <div class="polarion-search-row"><input id="polarionProjectQuery" placeholder="Any part of name, ID or prefix · e.g. aq4" autocomplete="off"><button type="button" id="polarionProjectSearchButton">Find projects</button><button type="button" id="polarionAllProjects">All projects</button></div>
-          <small>Matches any part of the name, ID or prefix, without case sensitivity. Portal navigation sections are not projects.</small>
+          <h3>Choose a project</h3>
+          <div class="polarion-search-row">
+            <input id="polarionProjectQuery" aria-label="Find a project" placeholder="Project name, ID or prefix…" autocomplete="off">
+            <button type="button" class="confirm" id="polarionProjectSearchButton">Find projects</button>
+            <button type="button" id="polarionAllProjects">All projects</button>
+          </div>
           <div id="polarionProjectWorkspace">
             <p id="polarionResultSummary" class="polarion-result-summary" role="status" hidden></p>
             <div id="polarionResults" class="polarion-results" aria-label="Polarion search results" hidden></div>
@@ -1022,62 +1046,82 @@
           </div>
         </section>
         <section id="polarionPanelTasks" role="tabpanel" aria-labelledby="polarionTabTasks" hidden>
-          <div class="polarion-section-heading"><h3>Tasks &amp; commit references</h3><small>Choose a primary task or add a reference to your commit list.</small></div>
           <div id="polarionPrimary" class="polarion-saved-card"></div>
-          <label for="polarionTaskQuery">Find task in the selected project</label>
-          <div class="polarion-search-row"><input id="polarionTaskQuery" placeholder="Task ID or title…" autocomplete="off"><button type="button" id="polarionTaskSearchButton">Find tasks</button></div>
-          <label for="polarionTaskStatus">Task status</label>
-          <select id="polarionTaskStatus"><option value="">All</option><option value="inwork">In Work</option><option value="planned">Planned</option><option value="realized">Realized</option><option value="closed">Closed</option><option value="canceled">Canceled</option></select>
-          <small>Order: In Work → Planned → Realized → Closed → Canceled. Other statuses, if any, remain visible at the end of All.</small>
+          <h3>Find tasks</h3>
+          <div class="polarion-search-row">
+            <input id="polarionTaskQuery" aria-label="Find task in the selected project" placeholder="Task ID or title…" autocomplete="off">
+            <label for="polarionTaskStatus">Status</label>
+            <select id="polarionTaskStatus"><option value="">All</option><option value="inwork">In Work</option><option value="planned">Planned</option><option value="realized">Realized</option><option value="closed">Closed</option><option value="canceled">Canceled</option></select>
+            <button type="button" class="confirm" id="polarionTaskSearchButton">Find tasks</button>
+          </div>
           <div class="polarion-assignee"><label><input id="polarionAssigned" type="checkbox"> Assigned to me</label><span id="polarionIdentity"></span><button type="button" id="polarionDetectUser">Detect signed-in user</button><button type="button" id="polarionOtherUser">Other user…</button><input id="polarionUser" aria-label="Polarion assignee user ID" placeholder="Polarion user ID" hidden autocomplete="off"><button type="button" id="polarionUseMe" hidden>Use me</button></div>
-          <small>Your user ID is remembered on this computer. Filtering another user does not replace it.</small>
+          <small id="polarionOtherHint" hidden>Filtering another user keeps your saved Polarion ID.</small>
           <div id="polarionTaskWorkspace"></div>
         </section>
         <section id="polarionPanelDocuments" role="tabpanel" aria-labelledby="polarionTabDocuments" hidden>
-          <div class="polarion-section-heading"><h3>Structure documents</h3><small>Find or preview a document → Use this StructDoc &amp; load elements → view locally and include references in submodule commits.</small></div>
-          <small id="polarionDocumentScope" class="polarion-document-scope"></small>
           <div id="polarionDocument" class="polarion-saved-card"></div>
-          <div class="polarion-catalog-search">
-            <label for="polarionDocumentQuery">Find on Polarion</label>
-            <div class="polarion-search-row"><select id="polarionDocumentSource" aria-label="What to search on Polarion"><option value="documents">Documents / LiveDocs</option><option value="containers">Custom StructDoc work items</option></select><input id="polarionDocumentQuery" placeholder="At least 3 characters · e.g. errm" autocomplete="off"><button type="button" id="polarionDocumentSearchButton">Search Polarion</button></div>
-            <small id="polarionSearchScope">Searches the selected project, not the local element list. No automatic searches.</small>
-          </div>
-          <details class="polarion-open-document">
-            <summary>Have a document link? Open it directly on Polarion</summary>
-            <label for="polarionDiagnosticUrl">Exact LiveDoc link · reads from the server, without a catalog search</label>
-            <div class="polarion-search-row"><input id="polarionDiagnosticUrl" inputmode="url" placeholder="https://polarion.vitesco.io/polarion/#/project/…/wiki/…" autocomplete="off"><button type="button" id="polarionOpenDocument" disabled>Open document</button></div>
+          <small id="polarionDocumentScope" class="polarion-document-scope" data-copy-text></small>
+          <details id="polarionDocumentFinder" open>
+            <summary id="polarionFinderTitle">Find on Polarion</summary>
+            <div class="polarion-search-row">
+              <select id="polarionDocumentSource" aria-label="What to search on Polarion"><option value="documents">Documents / LiveDocs</option><option value="containers">Custom StructDoc work items</option></select>
+              <input id="polarionDocumentQuery" aria-label="Find on Polarion" placeholder="Document name or path · at least 3 characters" autocomplete="off">
+              <button type="button" id="polarionDocumentSearchButton" class="confirm">Search Polarion</button>
+            </div>
+            <small id="polarionSearchScope"></small>
+            <details class="polarion-open-document">
+              <summary>Open document by link</summary>
+              <div class="polarion-search-row">
+                <input id="polarionDiagnosticUrl" inputmode="url" aria-label="Exact LiveDoc link" placeholder="Paste a Polarion LiveDoc URL…" autocomplete="off">
+                <button type="button" id="polarionOpenDocument" disabled>Open document</button>
+              </div>
+            </details>
+            <small id="polarionDocumentHint" class="polarion-document-hint"></small>
           </details>
-          <small id="polarionDocumentHint" class="polarion-document-hint">Search by name, or open an exact link. Previewing a document does not select it for commits.</small>
           <div id="polarionDocumentWorkspace"></div>
           <section id="polarionDocumentElements" class="polarion-document-elements" hidden aria-label="Saved StructDoc elements">
-            <div class="polarion-element-toolbar"><h4>Local elements</h4><small>Filter the saved elements below. This does not search Polarion or require sign-in.</small>
-            <div class="polarion-search-row polarion-element-filters"><input id="polarionElementQuery" placeholder="Module name or item ID · e.g. errm_adpdg" aria-label="Filter StructDoc elements"><select id="polarionElementType" aria-label="Element type"><option value="">All types</option></select><button type="button" id="polarionClearElements">Clear</button></div></div>
+            <div class="polarion-element-toolbar">
+              <div class="polarion-element-heading" title="This does not search Polarion or require sign-in"><h4>Local elements</h4><small id="polarionElementSummary" role="status"></small></div>
+              <div class="polarion-search-row polarion-element-filters">
+                <input id="polarionElementQuery" placeholder="Filter by module, title or item ID…" aria-label="Filter StructDoc elements">
+                <select id="polarionElementType" aria-label="Element type"><option value="">All types</option></select>
+                <button type="button" id="polarionClearElements">Clear</button>
+              </div>
+            </div>
             <label id="polarionElementModuleFilter" class="polarion-module-filter" hidden><input id="polarionElementModule" type="checkbox"><span id="polarionElementModuleName">Only selected submodule</span></label>
-            <small id="polarionElementSummary">Select a document, then load its elements from Polarion.</small>
+            <div class="polarion-element-columns" aria-hidden="true"><span>Item</span><span>Title</span><span>Type</span><span>Status</span></div>
             <div id="polarionElements" class="polarion-elements"></div>
             <p id="polarionElementEmpty" class="polarion-empty" hidden></p>
             <section id="polarionElementDetail" class="polarion-detail" hidden aria-label="Selected StructDoc element details"></section>
           </section>
-          <section class="polarion-diagnostics" aria-label="Selected StructDoc permissions">
-            <div class="polarion-diagnostic-actions"><strong>Document permissions</strong><button type="button" id="polarionCheckWriteAccess" disabled>Check permissions · server</button></div>
-            <p id="polarionWriteSummary" role="status">Permissions not checked. Select a LiveDoc, then run the explicit server check.</p>
-            <small>No test edits are sent. Explicit WSDL GETs and read-only SOAP permission queries only · up to 25 seconds. SOAP may require a separate authenticated session; REST sign-in alone does not prove SOAP access. No automatic login. Methods advertised by the server are not proof of authorization.</small>
-            <div id="polarionWriteReport" aria-label="Document permission check results"></div>
-          </section>
-          <details class="polarion-diagnostics"><summary>Troubleshooting · read access</summary>
-            <small id="polarionDiagnosticSummary">Optional, explicit GET checks. Results stay in this tab and the log.</small>
-            <div class="polarion-diagnostic-actions"><button type="button" id="polarionDiagnostics">Check read access</button><small>Uses the link or same-project saved StructDoc · up to 25 seconds · no automatic sign-in</small></div>
-            <small>Checks targeted search syntax and exact known references. The link's project scopes these checks only. Samples up to 10 document parts and one linked work item; logs technical fields and type IDs, not search values, titles, task IDs or document contents. Accepted queries with no matches are distinguished from rejected queries. A 404 alone does not prove a permission problem; 405 means GET is not allowed at that location. Saved associations stay unchanged.</small>
-            <div id="polarionDiagnosticReport" aria-label="Polarion read access checks"></div>
-          </details>
+          <div class="polarion-access-tools">
+            <details class="polarion-diagnostics"><summary>Document permissions</summary>
+              <div class="polarion-diagnostic-actions"><button type="button" id="polarionCheckWriteAccess" disabled>Check permissions · server</button></div>
+              <p id="polarionWriteSummary" role="status">Permissions not checked. Select a LiveDoc, then run the explicit server check.</p>
+              <small>No test edits are sent. Explicit WSDL GETs and read-only SOAP permission queries only · up to 25 seconds. SOAP may require a separate authenticated session; REST sign-in alone does not prove SOAP access. No automatic login. Methods advertised by the server are not proof of authorization.</small>
+              <div id="polarionWriteReport" aria-label="Document permission check results"></div>
+            </details>
+            <details class="polarion-diagnostics"><summary>Troubleshooting · read access</summary>
+              <small id="polarionDiagnosticSummary">Optional, explicit GET checks. Results stay in this tab and the log.</small>
+              <div class="polarion-diagnostic-actions"><button type="button" id="polarionDiagnostics">Check read access</button><small>Uses the link or same-project saved StructDoc · up to 25 seconds · no automatic sign-in</small></div>
+              <small>Checks targeted search syntax and exact known references. The link's project scopes these checks only. Samples up to 10 document parts and one linked work item; logs technical fields and type IDs, not search values, titles, task IDs or document contents. Accepted queries with no matches are distinguished from rejected queries. A 404 alone does not prove a permission problem; 405 means GET is not allowed at that location. Saved associations stay unchanged.</small>
+              <div id="polarionDiagnosticReport" aria-label="Polarion read access checks"></div>
+            </details>
+          </div>
         </section>
       </div>
-      <div class="polarion-status-area"><p id="polarionStatus" role="status" aria-live="polite"></p></div>
-      <footer><span>Read-only on Polarion · local snapshots outside Git</span><button value="cancel">Close</button><button type="button" id="polarionAdd" class="confirm" disabled>Add to Commit List</button></footer>
+      <footer>
+        <div class="polarion-status-area">
+          <p id="polarionStatus" role="status" aria-live="polite"></p>
+          <span>Polarion is read-only · Saved locally outside Git</span>
+        </div>
+        <button value="cancel">Close</button>
+        <button type="button" id="polarionAdd" class="confirm" disabled>Add to Commit List</button>
+      </footer>
     </form>
   </dialog>
   <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
-    <header><h2 id="settingsTitle">Settings</h2><button type="button" data-settings-close aria-label="Close settings">×</button></header>
+    <header><h2 id="settingsTitle">Settings</h2><button class="dialog-close" type="button" data-settings-close aria-label="Close settings">×</button></header>
     <nav class="settings-tabs" role="tablist" aria-label="Settings sections">
       <button type="button" id="settingsConnectionsTab" data-settings-tab="connections" role="tab" aria-selected="true" aria-controls="settingsConnections">Connections</button>
       <button type="button" id="settingsDiagnosticsTab" data-settings-tab="diagnostics" role="tab" aria-selected="false" aria-controls="settingsDiagnostics" tabindex="-1">About &amp; diagnostics</button>
@@ -1117,39 +1161,41 @@
     </div>
     <footer><small>Connections are checked only when you ask.</small><button type="button" data-settings-close>Close</button></footer>
   </dialog>
-  <script src="polarion-connection.js?v=20261222-unified"></script>
-  <script src="settings.js?v=20261222-unified"></script>
-  <script src="polarion.js?v=20261222-unified"></script>
-  <script src="console-context.js?v=20261222-unified"></script>
-  <script src="graph-model.js?v=20261222-unified"></script>
-  <script src="submodule-health.js?v=20261222-unified"></script>
-  <script src="submodule-state.js?v=20261222-unified"></script>
-  <script src="submodule-versions.js?v=20261222-unified"></script>
-  <script src="inspect-network.js?v=20261222-unified"></script>
-  <script src="submodule-location.js?v=20261222-unified"></script>
-  <script src="module-inspect.js?v=20261222-unified"></script>
-  <script src="local-diff.js?v=20261222-unified"></script>
-  <script src="item-selection.js?v=20261222-unified"></script>
-  <script src="working-tree-selection.js?v=20261222-unified"></script>
-  <script src="local-cleanup.js?v=20261222-unified"></script>
-  <script src="local-drive.js?v=20261222-unified"></script>
-  <script src="pr-status.js?v=20261222-unified"></script>
-  <script src="refresh-coordinator.js?v=20261222-unified"></script>
-  <script src="comparison-folder-filter.js?v=20261222-unified"></script>
-  <script src="comparison-diagnostics.js?v=20261222-unified"></script>
-  <script src="comparison-authors.js?v=20261222-unified"></script>
-  <script src="comparison-csv.js?v=20261222-unified"></script>
-  <script src="git-activity.js?v=20261222-unified"></script>
-  <script src="comparison-session.js?v=20261222-unified"></script>
-  <script src="comparison-navigation.js?v=20261222-unified"></script>
-  <script src="panel-resize.js?v=20261222-unified"></script>
-  <script src="submodule-compare-details.js?v=20261222-unified"></script>
-  <script src="branch-reset.js?v=20261222-unified"></script>
-  <script src="merge-preview.js?v=20261222-unified"></script>
-  <script src="navigation-refresh.js?v=20261222-unified"></script>
-  <script src="ipc-diagnostics.js?v=20261222-unified"></script>
-  <script src="stashes.js?v=20261222-unified"></script>
-  <script src="console-tools.js?v=20261222-unified"></script>
-  <script src="app.js?v=20261222-unified"></script>
+  <script src="polarion-connection.js?v=20261224-status"></script>
+  <script src="git-activity.js?v=20261224-status"></script>
+  <script src="settings.js?v=20261224-status"></script>
+  <script src="polarion.js?v=20261224-status"></script>
+  <script src="console-context.js?v=20261224-status"></script>
+  <script src="graph-model.js?v=20261224-status"></script>
+  <script src="submodule-health.js?v=20261224-status"></script>
+  <script src="submodule-state.js?v=20261224-status"></script>
+  <script src="submodule-versions.js?v=20261224-status"></script>
+  <script src="inspect-network.js?v=20261224-status"></script>
+  <script src="submodule-location.js?v=20261224-status"></script>
+  <script src="module-inspect.js?v=20261224-status"></script>
+  <script src="local-diff.js?v=20261224-status"></script>
+  <script src="item-selection.js?v=20261224-status"></script>
+  <script src="working-tree-selection.js?v=20261224-status"></script>
+  <script src="local-cleanup.js?v=20261224-status"></script>
+  <script src="local-drive.js?v=20261224-status"></script>
+  <script src="pr-status.js?v=20261224-status"></script>
+  <script src="refresh-coordinator.js?v=20261224-status"></script>
+  <script src="comparison-folder-filter.js?v=20261224-status"></script>
+  <script src="comparison-diagnostics.js?v=20261224-status"></script>
+  <script src="comparison-authors.js?v=20261224-status"></script>
+  <script src="comparison-csv.js?v=20261224-status"></script>
+  <script src="comparison-session.js?v=20261224-status"></script>
+  <script src="comparison-navigation.js?v=20261224-status"></script>
+  <script src="panel-resize.js?v=20261224-status"></script>
+  <script src="submodule-compare-details.js?v=20261224-status"></script>
+  <script src="branch-reset.js?v=20261224-status"></script>
+  <script src="merge-preview.js?v=20261224-status"></script>
+  <script src="navigation-refresh.js?v=20261224-status"></script>
+  <script src="ipc-diagnostics.js?v=20261224-status"></script>
+  <script src="stashes.js?v=20261224-status"></script>
+  <script src="console-tools.js?v=20261224-status"></script>
+  <script src="action-review.js?v=20261224-status"></script>
+  <script src="console-guide.js?v=20261224-status"></script>
+  <script src="app.js?v=20261224-status"></script>
 </body>
 </html>

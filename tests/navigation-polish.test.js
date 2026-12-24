@@ -121,7 +121,7 @@ test('Explorer initial cycles filtered entries and crosses the display cap witho
   const refs = { search: { value: 'ap' }, fileList: { querySelector: () => row } };
   let overlay = null;
   const ctx = vm.createContext({ state, refs, document: { body: {}, documentElement: {}, querySelector: () => overlay },
-    CSS: { escape: s => s }, EXPLORER_DOM_ROW_CAP: 2, explorerRenderState: renderState,
+    CSS: { escape: s => s }, EXPLORER_DOM_ROW_CAP: 2, EXPLORER_DETAILS_DELAY_MS: 250, explorerRenderState: renderState,
     renderExplorer(offset) { pages.push(offset); renderState.offset = offset; },
     selectEntry(path) { state.selectedEntry = entries.find(e => e.relative_path === path); }, lastExplorerClick: {} });
   vm.runInContext(extractFunction('jumpToExplorerInitial'), ctx);
@@ -188,7 +188,7 @@ test('Recent shows a checkout once without losing distinct parents, submodule co
     { name: 'repo', path: '/demo/one/project/repo/', origin: { parentName: 'project', parentPath: '/demo/one/project', submodulePath: 'repo' } },
   ];
   const list = { querySelectorAll: () => [] };
-  vm.runInNewContext(extractFunction('renderRecentRepos') + '\nrenderRecentRepos();', {
+  vm.runInNewContext(['recentRepoKey', 'syncRecentFolderIssues', 'renderRecentRepos'].map(extractFunction).join('\n') + '\nrenderRecentRepos();', {
     recentRepos, $: () => list, esc: String, originForRecentRepo: repo => repo.origin,
   });
   assert.match(list.innerHTML, />one \/ project \/ repo</);
@@ -196,4 +196,77 @@ test('Recent shows a checkout once without losing distinct parents, submodule co
   assert.match(list.innerHTML, /Submodule of project/);
   assert.deepEqual([...list.innerHTML.matchAll(/data-recent-index="(\d+)"/g)].map(m => m[1]), ['0', '2', '3']);
   assert.equal(recentRepos.length, 4);
+});
+
+function recentHarness(recentRepos) {
+  const calls = [], writes = [], bar = { hidden: false }, list = { querySelectorAll: () => [] };
+  let now = 15;
+  const context = vm.createContext({
+    recentRepos, originForRecentRepo: repo => repo.origin,
+    localStorage: { setItem(key, value) { writes.push([key, JSON.parse(value)]); } },
+    performance: { now: () => now },
+    $: selector => selector === '#recentReposBar' ? bar : list, esc: String,
+    invoke: (command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })),
+  });
+  vm.runInContext(app.slice(app.indexOf('const recentFolderIssues ='), app.indexOf("$('#recentReposList').addEventListener(")) +
+    '\nglobalThis.issues = recentFolderIssues;', context);
+  return { context, calls, writes, list, bar, advance: ms => { now += ms; } };
+}
+
+test('Recent checks at most ten folders in one request and never persists a missing flag or prunes entries', async () => {
+  const items = Array.from({ length: 11 }, (_, i) => ({ path: '/repo-' + i, name: String(i) }));
+  const h = recentHarness(items);
+  const check = h.context.checkRecentFolders();
+  assert.equal(h.calls[0].command, 'check_recent_folders');
+  assert.equal(h.calls[0].args.paths.length, 10);
+  h.advance(61000); await h.context.checkRecentFolders(); assert.equal(h.calls.length, 1, 'no overlap');
+  const current = items[0] = { ...items[0] }; // Reopened successfully while the old check ran.
+  const second = items[1];
+  items.reverse();
+  h.calls[0].resolve(['stale', 'Access denied to the selected folder', ...Array(8).fill(null)]);
+  await check;
+  assert.equal(h.context.issues.get(current), undefined);
+  assert.match(h.context.issues.get(second), /Access denied/);
+  const failed = h.context.checkRecentFolders(); h.calls[1].reject(new Error('offline')); await failed;
+  assert.match(h.context.issues.get(second), /Access denied/);
+  await h.context.checkRecentFolders(); assert.equal(h.calls.length, 2, 'throttled');
+  h.advance(61000); h.bar.hidden = true;
+  await h.context.checkRecentFolders(); assert.equal(h.calls.length, 2, 'no work for a hidden bar');
+  h.bar.hidden = false;
+  const success = h.context.checkRecentFolders(); h.calls[2].resolve(Array(10).fill(null)); await success;
+  assert.equal(h.context.issues.get(second), undefined);
+  assert.equal(items.length, 11); assert.deepEqual(h.writes, []);
+});
+
+test('removing a Recent shortcut only updates the list, preserves other submodule contexts and hides the empty bar', async () => {
+  const child = { path: 'D:\\repo\\lib', name: 'lib', origin: { parentPath: 'D:\\repo\\', submodulePath: 'lib', openedAt:'yesterday' } };
+  const sibling = { ...child, origin: { ...child.origin, parentPath: 'D:\\other' } };
+  const items = [child, { ...child, path: child.path + '\\', origin: { ...child.origin, openedAt:'today' } }, sibling, { path: child.path, name: child.name }];
+  const h = recentHarness(items);
+  h.context.removeRecentRepo(child);
+  assert.deepEqual(items, [sibling, { path: child.path, name: child.name }]);
+  assert.deepEqual(h.writes, [['recentRepos', items]]);
+  assert.equal(h.bar.hidden, false);
+  assert.match(h.list.innerHTML, /Remove from Recent only/);
+  h.context.removeRecentRepo(sibling);
+  h.context.removeRecentRepo(items[0]);
+  assert.deepEqual(items, []); assert.equal(h.bar.hidden, true); assert.equal(h.list.innerHTML, '');
+  assert.equal(h.calls.length, 0);
+});
+
+test('a failed open of a missing Recent folder is retryable, suppresses sensitive data in logs and does not probe Git again', async () => {
+  const item = { name: 'repo', path: '/PRIVATE/project' };
+  const h = recentHarness([item]), errors = [], logs = [];
+  Object.assign(h.context, { repoOpenGeneration: 1, rememberComparisonSession() {}, flushPendingTogglesNow: async () => {},
+    status() {}, jsPerfLog: text => logs.push(text), handleError: err => errors.push(err) });
+  vm.runInContext(extractFunction('diagnosticErrorCategory') + '\n' + app.slice(app.indexOf('async function openRepositoryFast('), app.indexOf('async function completeRepositoryOpenStatus(')), h.context);
+  const pending = h.context.openRepositoryFast(item.path, { recent: item });
+  await new Promise(resolve => setImmediate(resolve));
+  h.calls[0].reject('The selected folder does not exist');
+  await pending;
+  assert.equal(h.context.issues.get(item), 'The selected folder does not exist');
+  assert.deepEqual(errors, ['The selected folder does not exist']);
+  assert.doesNotMatch(JSON.stringify(logs), /PRIVATE/);
+  assert.match(JSON.stringify(logs), /category=folder-missing/);
+  assert.equal(h.calls.length, 1); assert.deepEqual(h.writes, []);
 });

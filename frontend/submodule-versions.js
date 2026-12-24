@@ -118,7 +118,7 @@ function submoduleCurrentContextHtml(data = {}) {
   const currentCommit = versions.find(item => item.kind === 'commit' && item.revision === revision) || {};
   const exactTips = candidates.filter(item => item.revision === revision).map(item => item.name);
   let relation;
-  if (data.current_branch) relation = `Attached to branch ${data.current_branch}.`;
+  if (data.current_branch) relation = ''; // Already named in the checkout heading.
   else if (exactTips.length) relation = `Detached at the tip of: ${exactTips.join(', ')}. Checkout a local branch to attach HEAD.`;
   else if (candidates.length) relation = `Detached inside ${candidates.length} known branch${candidates.length === 1 ? '' : 'es'}. Choose explicitly which branch tip to switch to.`;
   else relation = 'Detached and not reachable from currently known local or remote-tracking branches.';
@@ -142,15 +142,15 @@ function submoduleCurrentContextHtml(data = {}) {
   const localCandidates = visibleCandidates.filter(item => item.kind === 'branch');
   const remoteCandidates = visibleCandidates.filter(item => item.kind === 'remote');
   const candidateRows = !data.current_branch && visibleCandidates.length ? `<div class="version-containing-branches">
-    <h4>DETACHED COMMIT — SAFE PLACES TO ATTACH OR CHECKOUT</h4>
+    <h4>Branches containing this commit</h4>
     ${candidateSection('Local branches', localCandidates, 'local')}
     ${candidateSection('Remote refs', remoteCandidates, 'remote')}
     ${candidates.length > visibleCandidates.length ? `<p class="version-more-branches">+${candidates.length - visibleCandidates.length} more refs in the Branches list below.</p>` : ''}
   </div>` : '';
   return `<section class="version-current-context">
-    <div><span>ACTIVE CHECKOUT</span><strong>${esc(short)}</strong><b>${data.current_branch ? `BRANCH · ${esc(data.current_branch)}` : 'DETACHED HEAD'}</b></div>
+    <div class="version-current-heading"><span>ACTIVE CHECKOUT</span><strong>${esc(short)}</strong><b title="${esc(data.current_branch || 'Detached HEAD')}">${data.current_branch ? `BRANCH · ${esc(data.current_branch)}` : 'DETACHED HEAD'}</b></div>
     ${currentCommit.subject ? `<p>${esc(currentCommit.subject)}</p>` : ''}
-    <small>${esc(relation)} ${esc(projectRelation)}</small>
+    <small>${esc([relation, projectRelation].filter(Boolean).join(' '))}</small>
     ${candidateRows}
   </section>`;
 }
@@ -253,7 +253,7 @@ function relatedSubmoduleVersionRefs(item, versions = []) {
 
 function submoduleRelatedLinksHtml(related = []) {
   const esc = escapeSubmoduleVersionHtml;
-  const relatedButton = ref => `<button type="button" class="version-related-link" data-related-version data-related-kind="${esc(ref.kind)}" data-related-name="${esc(ref.name)}" title="Show ${esc(ref.name)} in the ${ref.kind === 'tag' ? 'Tags' : 'Branches'} tab">${ref.kind === 'tag' ? '◆' : '⑂'} <span>${esc(ref.name)}</span></button>`;
+  const relatedButton = ref => `<button type="button" class="version-related-link" data-related-version data-related-kind="${esc(ref.kind)}" data-related-name="${esc(ref.name)}" title="Show ${esc(ref.name)} in the ${ref.kind === 'tag' ? 'Tags' : 'Branches'} tab"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-${ref.kind === 'tag' ? 'tag' : 'branch'}"/></svg> <span>${esc(ref.name)}</span></button>`;
   return related.length === 1 ? relatedButton(related[0]) : related.length > 1
     ? `<details class="version-related-list"><summary>${related.every(ref => ref.kind === 'tag') ? 'Tags' : related.every(ref => ref.kind !== 'tag') ? 'Branches' : 'Refs'} · ${related.length}</summary><div>${related.map(relatedButton).join('')}</div></details>` : '';
 }
@@ -350,7 +350,7 @@ function submoduleVersionRow(item, kindLabel, context = '', actions = '') {
   const tooltip = [revision, meta, item.message || item.subject].filter(Boolean).join('\n');
   return `<div class="version-row version-kind-${esc(item.kind)} ${item.name === 'origin/main' ? 'primary-remote' : ''} ${item.current ? 'current' : ''} ${item.cross_selected ? 'version-cross-selected' : ''}" tabindex="0" data-revision="${esc(revision)}" data-version-kind="${esc(item.kind)}" data-name="${esc(item.name)}">
     <span class="version-symbol"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><use href="#gdd-${symbol}"/></svg></span>
-    <span class="version-sha"><code>${esc(revision.slice(0, 8))}</code><span class="version-copy-sha" role="button" tabindex="0" title="Copy full SHA" data-copy-sha="${esc(revision)}">⧉</span></span>
+    <span class="version-sha"><code>${esc(revision.slice(0, 8))}</code><span class="version-copy-sha" role="button" tabindex="0" title="Copy full SHA" aria-label="Copy full SHA" data-copy-sha="${esc(revision)}"><svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="#gdd-copy"/></svg></span></span>
     <span class="version-name"><span class="version-ref-name" title="${esc(item.name)}">${esc(item.name)}</span><b class="version-kind-badge">${esc(kindLabel)}</b>${context}</span>
     <span class="version-copy" title="${esc(tooltip)}"><span class="version-subject">${esc(item.subject)}</span><span class="version-meta">${esc(meta)}</span></span>
     ${actions}

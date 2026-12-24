@@ -403,7 +403,7 @@ test('App actions can find and mark the shared base via visible git commands', (
   assert.match(app, /is-command-branch-start/);
 });
 
-test('Saved actions are a separate persistent command tab and appear in App actions', () => {
+test('Saved actions keep presets in their own tab and personal shortcuts open for review', () => {
   assert.match(html, /data-mode="saved"/);
   assert.match(html, /Saved actions/);
   assert.match(html, /id="commandAddSaved"/);
@@ -436,7 +436,8 @@ test('Saved actions are a separate persistent command tab and appear in App acti
   assert.match(app, /function runSavedAction/);
   assert.match(app, /commands to run/i);
   assert.match(app, /state\.savedActions\.forEach/);
-  assert.match(app, /source: ConsoleTools\.isPreset\(action, DEFAULT_SAVED_ACTIONS\)/);
+  assert.match(app, /if \(ConsoleTools\.isPreset\(action, DEFAULT_SAVED_ACTIONS\)\) return;/);
+  assert.match(app, /source: 'personal'[\s\S]*?setConsoleMode\('saved'\)/);
   assert.match(html, /id="actionEditor"/);
   assert.match(html, /textarea id="actionCommands"/);
   assert.match(app, /data-saved-run/);
@@ -487,10 +488,11 @@ test('opening Publish resets Fast as the UI default without starting a push', as
     esc: String, document: { querySelector: () => ({}) }, $: () => ({}),
     updatePublishModeUi() { assert.equal(refs.publishFastMode.checked, true); },
     async refreshPublish() { refreshed++; } };
-  vm.runInNewContext(app.match(/async function openPublish\(\) \{[\s\S]*?\n\}/)[0], context);
+  vm.runInNewContext(app.match(/async function openPublish\([^\n]*\) \{[\s\S]*?\n\}/)[0], context);
   await context.openPublish();
   refs.publishFastMode.checked = false;
-  await context.openPublish();
+  context.state.selectedEntry = { kind: 'submodule' };
+  await context.openPublish({ projectOnly: true });
   assert.equal(opened, 2); assert.equal(refreshed, 2); assert.equal(refs.publishFastMode.checked, true);
 });
 

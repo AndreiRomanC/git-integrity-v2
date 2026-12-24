@@ -46,8 +46,9 @@ test('selection and conflict actions rank high, dangerous actions last and searc
     { name: 'Resolve', id: 'conflicts', tags: ['relevant'] },
     { name: 'Review', id: 'saved-action-1', source: 'personal', description: 'git status --short' },
   ];
-  const groups = tools.groupActions(commands, '', ['submodule']);
-  assert.deepEqual(groups.map(g => g.id), ['branches', 'context', 'work', 'personal', 'danger']);
+  assert.deepEqual(tools.groupActions(commands, ''), []);
+  const groups = tools.groupActions(commands.map(c => ({ ...c, keywords: 'match' })), 'match');
+  assert.deepEqual(groups.map(g => g.id), ['context', 'work', 'personal', 'danger']);
   assert.equal(tools.groupActions(commands, 'status', [])[0].items[0].cmd.name, 'Review');
   assert.equal(groups.flatMap(g => g.items).length, commands.length);
 });

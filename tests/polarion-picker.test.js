@@ -9,6 +9,9 @@ function harness() {
     constructor() { this.handlers = {}; this.dataset = {}; this.children = []; this.value = ''; this.checked = false; this.textContent = ''; }
     addEventListener(event, fn) { this.handlers[event] = fn; }
     setAttribute() {}
+    querySelectorAll() { return []; }
+    set textContent(value) { this.text = value; this.children = []; }
+    get textContent() { return this.text + this.children.map(child => child.textContent).join(''); }
     append(...children) {
       for (const child of children) {
         if (child.parent) child.parent.children = child.parent.children.filter(c => c !== child);
@@ -182,7 +185,7 @@ test('All task rows show readable state names and distinct badges, including unk
   const html = fs.readFileSync(path.join(__dirname, '../frontend/index.html'), 'utf8');
   assert.match(html, /id="polarionTaskStatus"><option value="">All<\/option><option value="inwork">In Work/);
   const css = fs.readFileSync(path.join(__dirname, '../frontend/polarion.css'), 'utf8');
-  assert.match(css, /#polarionTaskStatus \{[^}]*background: #e8eff5; color: #142536/);
+  assert.match(css, /#polarionTaskStatus \{[^}]*background: var\(--field\); color: var\(--text\)/);
   assert.match(css, /#polarionTaskStatus option \{ color: #142536; background: #e8eff5/);
 });
 const cardButton = (h, card, label) => h.el(card).children[1].children.find(b => b.textContent === label);
@@ -444,6 +447,9 @@ test('link association uses the existing local workspace and paginated element r
   await h.el('Associate').handlers.click();
   assert.equal(h.calls.filter(c => c.args?.action === 'document').length, 1);
   assert.equal(h.el('Elements').children.length, 2); assert.equal(h.el('DocumentElements').hidden, false);
+  assert.equal(h.el('DocBadge').textContent, 'Loaded');
+  assert.equal(h.el('DocumentFinder').open, false);
+  assert.equal(h.el('SelectionActions').hidden, true);
   assert.equal(h.calls.filter(c => c.args?.action === 'elements').length, 1, 'explicit association loads and saves every page without a second action');
   assert.equal(h.calls.filter(c => c.name === 'polarion_search').length, 0);
   assert.ok(h.calls.filter(c => c.args?.kind === 'elements').every(c => c.args.revision === '42'));
@@ -457,6 +463,8 @@ test('selecting a document with failed element loading keeps its identity but ne
   assert.equal(h.calls.filter(c => c.args?.action === 'document').length, 1);
   assert.equal(h.calls.filter(c => c.args?.action === 'elements').length, 0);
   assert.match(h.el('Status').textContent, /StructDoc selected locally, but elements could not be refreshed/);
+  assert.equal(h.el('DocBadge').textContent, 'Selected');
+  assert.equal(h.el('DocumentElements').hidden, true);
   assert.equal(h.el('Connection').dataset.state, 'required');
   assert.match(h.el('Document').children[0].children[2].textContent, /Elements not loaded yet/);
   assert.ok(cardButton(h, 'Document', 'Load elements · server'));
@@ -500,6 +508,8 @@ test('parent StructDoc source matches submodule commits while task and project a
   };
   const refs = { repositoryPath: '/parent', moduleName: 'errm_adpdg' };
   await h.picker.open('/parent/module', '', refs); h.el('TabDocuments').handlers.click();
+  assert.equal(h.el('DocBadge').textContent, 'Selected');
+  assert.match(h.el('TabDocuments').title, /Elements not loaded/);
   assert.match(h.el('DocumentScope').textContent, /\/parent · parent project/);
   assert.match(h.el('Document').children[0].children[1].textContent, /P\/Structure Information/);
   assert.match(h.el('ChosenProject').textContent, /P · Parent project · parent StructDocs/);
@@ -808,4 +818,58 @@ test('Polarion workspace opens with the same verified state as Settings and cach
   h.search(async () => ({ code: 'ok', items: [], catalog_cached: true }));
   h.el('ProjectSearchButton').handlers.click(); await tick();
   assert.equal(h.el('Connection').dataset.state, 'required');
+});
+
+test('StructDocs shows the saved source across tabs and clears its badge when unlinked or reopened elsewhere', async () => {
+  const h = harness();
+  h.setWorkspace({ document: docSnapshot(), elements: [task()], elements_complete: true, elements_revision: '42' });
+  await inProject(h);
+  for (const tab of ['Tasks', 'Projects', 'Documents']) {
+    h.el('Tab' + tab).handlers.click();
+    assert.equal(h.el('DocBadge').hidden, false);
+    assert.equal(h.el('DocBadge').textContent, 'Loaded');
+    assert.match(h.el('TabDocuments').title, /Task title.*1 element/);
+    assert.equal(h.el('Elements').children.length, tab === 'Documents' ? 1 : 0);
+  }
+  assert.equal(h.el('DocumentFinder').open, false);
+  assert.equal(h.calls.length, 2, 'only existing local association reads');
+  await cardButton(h, 'Document', 'Unlink locally').handlers.click();
+  assert.equal(h.el('DocBadge').hidden, true);
+  assert.equal(h.el('DocumentFinder').open, true);
+  assert.equal(h.el('Elements').children.length, 0);
+  assert.doesNotMatch(h.el('TabDocuments').title, /Task title/);
+  assert.equal(h.calls.at(-1).args.snapshot, null);
+  h.dialog.close();
+  h.setWorkspace({ document: docSnapshot(), elements: [], elements_complete: true, elements_revision: '42' });
+  await h.picker.open('/empty-document');
+  assert.equal(h.el('DocBadge').textContent, 'Loaded', 'a successful empty list is different from a failed read');
+  h.dialog.close(); h.setWorkspace({}); await h.picker.open('/other');
+  assert.equal(h.el('DocBadge').hidden, true);
+  assert.equal(h.el('DocBadge').textContent, '');
+  assert.equal(h.el('DocumentFinder').open, true);
+});
+
+test('preview, failed refresh and changed revision keep the badge tied to the saved document', async () => {
+  const h = harness();
+  h.setWorkspace({ document: { ...docSnapshot(), title: 'Saved' }, elements: [task()], elements_complete: true, elements_revision: '42' });
+  await inProject(h); h.el('TabDocuments').handlers.click();
+  h.el('DocumentFinder').open = true;
+  h.overrides.polarion_read = async () => ({ code: 'ok', snapshot: { ...docSnapshot(), title: 'Preview', id: 'P/S/Test' } });
+  h.el('DiagnosticUrl').value = docLink; await h.el('OpenDocument').handlers.click();
+  assert.equal(h.el('DocumentFinder').open, true);
+  assert.match(h.el('TabDocuments').title, /^Saved/);
+  assert.equal(h.el('DocBadge').textContent, 'Loaded');
+  h.overrides.polarion_read = async () => ({ code: 'forbidden', http: 403 });
+  await cardButton(h, 'Document', 'Refresh elements · server').handlers.click();
+  assert.equal(h.el('DocBadge').textContent, 'Loaded', 'previous complete version remains saved');
+  h.overrides.polarion_read = async () => ({ code: 'ok', snapshot: { ...docSnapshot(), fields: { revision: '43' } } });
+  await cardButton(h, 'Document', 'Refresh details · server').handlers.click();
+  assert.equal(h.el('DocBadge').textContent, 'Outdated');
+  assert.match(h.el('ElementSummary').textContent, /Revision 42/);
+  assert.equal(h.el('Elements').children.length, 1);
+  h.overrides.polarion_read = async () => ({ code: 'ok', elements: [task('P/P-2')], received: 1, more: false });
+  await cardButton(h, 'Document', 'Refresh elements · server').handlers.click();
+  assert.equal(h.el('DocBadge').textContent, 'Loaded');
+  assert.match(h.el('ElementSummary').textContent, /Revision 43/);
+  assert.equal(h.el('Elements').children[0].children[0].textContent, 'P-2');
 });

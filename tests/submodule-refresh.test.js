@@ -222,7 +222,7 @@ test('opening a disconnected module from a fast listing skips child status and v
   h.state.view = 'explorer';
   h.state.submodule_paths = [h.entry.relative_path, 'other/repo'];
   Object.assign(h.context, { explorerRequestSeq: 1, renderExplorerAfterStatusRefresh() {},
-    pendingEntryDetailsTimeout: null, EXPLORER_DOUBLE_CLICK_MS: 800, lastExplorerClick: {},
+    pendingEntryDetailsTimeout: null, EXPLORER_DOUBLE_CLICK_MS: 800, EXPLORER_DETAILS_DELAY_MS: 250, lastExplorerClick: {},
     selectEntry() {}, openSubmoduleMenu: e => inspected.push(e.relative_path), openDirectory: path => opened.push(path) });
   h.context.refs.fileList = { addEventListener(name, fn) { events[name] = fn; } };
   vm.runInContext([

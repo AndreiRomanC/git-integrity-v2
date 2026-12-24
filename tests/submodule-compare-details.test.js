@@ -29,6 +29,20 @@ test('details show separate snapshots, full messages, tags, URLs and safe text',
   data.right = { kind: 'absent', source: 'after' };
   assert.match(api.detailsHtml(data), /Not present in this version/);
 });
+test('revision details keep local dates, exact timestamps and the context of a merge', () => {
+  const d = details('pair');
+  const when = new Date(2026, 0, 2, 0, 4, 17);
+  Object.assign(d.left, { source: 'a'.repeat(40), authored_at: when.getTime() / 1000, committed_at: NaN });
+  const html = api.detailsHtml(d);
+  assert.match(html, /<h3>Left revision<\/h3>.*Parent commit/);
+  assert.match(html, /<h3>Right revision<\/h3>/);
+  assert.ok(html.includes('datetime="' + when.toISOString() + '"'));
+  assert.ok(html.includes('2026-01-02 00:04</time>'));
+  assert.ok(html.includes('<dt>Committed</dt><dd>Unavailable</dd>'));
+  const merge = api.detailsHtml(d, ['Current pointer', 'Incoming pointer']);
+  assert.match(merge, /Current pointer[^]*Incoming pointer/);
+  assert.doesNotMatch(merge, /Left revision|Right revision/);
+});
 test('submodule rows open details only on double click or Enter, not first click', () => {
   const node = element(); let count = 0;
   api.bindRow(node, () => count++);
@@ -82,7 +96,7 @@ test('integration pins displayed parent commits and opens contents in the exact 
   const calls = [], nodes = {}, state = { repository: { path: '/parent' }, comparisonContext: {}, comparisonSession: 2, view: 'commander',
     commanderComparisonResult: { left_revision: 'parent-A', right_revision: 'parent-B', remote_revision: 'parent-remote' } };
   const c = { state, submoduleDetailsPanel: null, invoke: true, SubmoduleCompareDetails: { create: options => {
-    c.options = options; return { open: (args, current) => { calls.push(clone(args)); c.current = current; } };
+    c.options = options; return { open: (args, current, labels) => { calls.push(clone(args)); c.current = current; c.labels = labels; } };
   } }, $: id => nodes[id] ||= { open: true }, commanderComparisonSpec: () => ({ repositoryPath: '/parent', workspace: false }),
     ensureComparisonContext: async target => { c.target = target; }, openRepositoryRevisionCompare: (...args) => { c.compared = args; } };
   vm.createContext(c); vm.runInContext(source('openSubmoduleComparisonDetails'), c);
@@ -99,6 +113,12 @@ test('integration pins displayed parent commits and opens contents in the exact 
   c.openSubmoduleComparisonDetails({ relative_path: 'modules/dep', local: { revision: 'child-local' } });
   assert.equal(calls.at(-1).leftRef, null); assert.equal(calls.at(-1).rightRef, 'parent-remote');
   assert.equal(calls.at(-1).workspaceRevision, 'child-local');
+  assert.deepEqual(clone(c.labels), ['Left · Working tree', 'Right · Cached remote']);
+  state.compareMode = 'history';
+  c.openSubmoduleComparisonDetails({ relative_path: 'modules/dep', local: { revision: 'child-local' } });
+  assert.deepEqual(clone(c.labels), ['Left · Working tree', 'Right revision']);
+  c.openSubmoduleComparisonDetails({ relative_path: 'modules/dep' }, false, { touch: { parent: 'a', commit: 'b' } });
+  assert.equal(c.labels, undefined, 'commit evidence is not a working tree comparison');
   state.compareMode = 'submodule';
   state.submoduleCompare = { repositoryPath: '/parent/modules/dep', leftRevision: 'child-old', rightRevision: 'child-new' };
   c.openSubmoduleComparisonDetails({ relative_path: 'nested', local: { revision: 'grandchild' } }, true);

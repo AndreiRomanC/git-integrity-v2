@@ -188,3 +188,71 @@ test('incompatible mutation and repository reload cannot overtake staging', asyn
   h.calls[1].resolve({});
   await stage;
 });
+
+test('stash refusals have safe reasons, keep their original error and never repeat the write', async () => {
+  for (const [command, message, category] of [
+    ['pop_stash', 'Cannot apply the complete stash because this repository already has uncommitted work (2 total, 1 untracked).', 'dirty-tree'],
+    ['restore_stash_paths', "Cannot restore because 'PRIVATE/name' already has uncommitted work.", 'local-changes'],
+    ['restore_stash_paths', "Cannot restore 'PRIVATE/index.lock' because an untracked file is already there.", 'untracked'],
+    ['restore_stash_paths', "Cannot restore 'PRIVATE/name' because an ignored file is already there.", 'ignored'],
+    ['restore_stash_paths', "Cannot restore 'PRIVATE/name' because a file already exists there.", 'existing-file'],
+    ['restore_stash_paths', 'Cannot restore through a symbolic-link folder: PRIVATE', 'symlink'],
+    ['apply_stash', 'The destination branch or commit changed. Refresh Stashes before continuing.', 'target-changed'],
+    ['drop_stash', 'The stash list changed. Refresh it before restoring or deleting.', 'stale'],
+    ['stash_entry_details', 'This stash no longer exists. Refresh the stash list.', 'stale'],
+    ['apply_stash', 'Cannot apply a stash while a merge, rebase, cherry-pick, or conflict resolution is in progress.', 'busy'],
+    ['stash_file', 'Nothing to stash in the selected scope.', 'empty'],
+  ]) {
+    const h = harness();
+    const pending = h.context.call(command, { repositoryPath: 'PRIVATE', stashId: 'PRIVATE_ID', paths: ['PRIVATE/name'] });
+    const caught = assert.rejects(pending, error => error === message);
+    h.calls[0].reject(message); await caught;
+    assert.equal(h.calls.length, 1);
+    assert.ok(h.logs.some(l => l.message === `ipc_trace: request=1 command=${command} event=blocked category=stash-blocked-${category}`), message);
+    assert.doesNotMatch(JSON.stringify(h.logs), /PRIVATE/);
+  }
+});
+test('stash conflicts and partial outcomes are neither clean success nor preventive refusals', async () => {
+  for (const command of ['apply_stash', 'pop_stash']) {
+    for (const conflicts of [false, true]) {
+      const h = harness(), pending = h.context.call(command, { stashId: 'PRIVATE_ID' });
+      h.calls[0].resolve(conflicts);
+      assert.equal(await pending, conflicts);
+      const event = conflicts ? 'conflict category=stash-conflicts' : 'success';
+      assert.equal(h.logs.at(-1).message, `ipc_trace: request=1 command=${command} event=${event}`);
+      assert.equal(h.calls.length, 1);
+    }
+  }
+  for (const [command, message, category] of [
+    ['pop_stash', 'Applied, but the stash was kept because deletion failed: PRIVATE', 'stash-applied-kept'],
+    ['apply_stash', 'Stash apply did not complete; some files may have changed. PRIVATE', 'stash-apply-incomplete'],
+    ['restore_stash_paths', 'PRIVATE\nSome selected files may already have been restored.', 'stash-restore-incomplete'],
+    ['stash_changes', 'Stash did not complete. Check the stash list. PRIVATE', 'stash-save-incomplete'],
+  ]) {
+    const h = harness(), pending = h.context.call(command, {});
+    const caught = assert.rejects(pending, error => error === message);
+    h.calls[0].reject(message); await caught;
+    assert.ok(h.logs.some(l => l.message.endsWith('event=error category=' + category)));
+    assert.doesNotMatch(JSON.stringify(h.logs), /PRIVATE/);
+  }
+});
+test('Git failures distinguish unavailable directories, object lookup, access and locks without raw log text', async () => {
+  for (const [command, message, category] of [
+    ['open_repository_fast', 'The selected folder does not exist', 'folder-missing'],
+    ['open_repository_fast', 'The selected path is not a folder', 'not-a-folder'],
+    ['open_repository_fast', 'The selected folder is unavailable', 'folder-unavailable'],
+    ['open_repository_fast', 'Access denied to the selected folder', 'permission-denied'],
+    ['open_repository_fast', 'Cannot open Git repository: PRIVATE not found', 'repository-open-failed'],
+    ['switch_branch', 'fatal: object PRIVATE not found', 'missing-ref-or-object'],
+    ['checkout_commit', 'error: local changes would be overwritten by checkout: PRIVATE', 'local-changes'],
+    ['switch_branch', 'fatal: Unable to create PRIVATE/.git/index.lock', 'git-lock'],
+    ['push_submodule', 'fatal: Authentication failed for PRIVATE', 'authentication'],
+    ['fetch_remote', 'fatal: Could not resolve host: PRIVATE', 'network'],
+  ]) {
+    const h = harness(), pending = h.context.call(command, { path: 'PRIVATE' });
+    const caught = assert.rejects(pending, error => error.message === message);
+    h.calls[0].reject(new Error(message)); await caught;
+    assert.ok(h.logs.some(l => l.message.endsWith('event=error category=' + category)));
+    assert.doesNotMatch(JSON.stringify(h.logs), /PRIVATE/);
+  }
+});

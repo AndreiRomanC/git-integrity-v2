@@ -163,7 +163,7 @@ test('Remotes distinguishes missing metadata, detached HEAD, and missing remotes
 test('Terminal button and Enter use the same existing command runner; busy/empty/search modes do not submit', () => {
   const input = { value: 'git status', focus() {} }, calls = [];
   const context = {
-    state: { consoleMode: 'console' }, $: () => input,
+    state: { consoleMode: 'console' }, $: () => input, ConsoleTools: require('../frontend/console-tools.js'),
     setCommandInputValue: value => { input.value = value; },
     renderGitHints() {}, runTerminalFromConsole: command => calls.push(command),
   };

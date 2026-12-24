@@ -14,6 +14,7 @@ pub mod comparison_csv;
 pub mod comparison_export;
 mod file_preview;
 pub mod navigation;
+pub mod recent;
 pub mod comparison;
 pub mod submodule_compare;
 pub mod module_inspect;
@@ -21,6 +22,7 @@ pub mod submodule_recovery;
 mod module_cache;
 mod perf_logging;
 pub mod comparison_diagnostics;
+pub mod status_diagnostics;
 mod ipc_diagnostics;
 mod publish_diagnostics;
 mod process_control;
@@ -94,13 +96,17 @@ fn anonymized_repository_id(repository_path: &str) -> String {
 }
 
 fn perf_log(label: &str, elapsed: Duration) {
+    let _ = write_perf_log(label, elapsed);
+}
+
+fn write_perf_log(label: &str, elapsed: Duration) -> std::io::Result<()> {
     #[cfg(test)]
     perf_logging::record_for_test(label);
     // This mutex protects only a short log append/rotation, never a status
     // scan or Git write. The location is resolved once rather than probing
     // the executable folder on every Windows log line.
     let writer = PERF_LOG_WRITER.get_or_init(|| Mutex::new(perf_logging::RotatingLog::new(perf_log_path())));
-    let _ = writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).append(label, elapsed);
+    writer.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).append(label, elapsed)
 }
 
 #[derive(Clone, Default)]
@@ -1701,6 +1707,13 @@ fn internal_submodule_repository(absolute_path: &Path) -> Result<Repository, Str
     Ok(repo)
 }
 
+// Shared with the opt-in benchmark so its baseline follows the real Explorer query.
+fn worktree_status_options() -> StatusOptions {
+    let mut options = StatusOptions::new();
+    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false);
+    options
+}
+
 #[track_caller]
 fn internal_statuses(repository: &Repository, scope: Option<&str>) -> Result<Vec<(String, String, bool)>, String> {
     // Direct mutation/validation callers keep their existing API. Record a
@@ -1717,7 +1730,6 @@ fn internal_statuses_observed(repository: &Repository, scope: Option<&str>, requ
     let repo_id = anonymized_repository_id(&repository.workdir().unwrap_or_else(|| repository.path()).to_string_lossy());
     let scope_kind = if scope.is_some_and(|value| !value.is_empty()) { "scoped" } else { "full" };
     let scope_id = scope.filter(|value| !value.is_empty()).map(perf_logging::opaque_id).unwrap_or_else(|| "all".into());
-    let mut options = StatusOptions::new();
     // Correctness over saved time here: not recursing into wholly-untracked
     // directories was a deliberate speed trade that backfired — copying a new,
     // non-gitignored folder full of files (e.g. 245 new source files added from
@@ -1736,7 +1748,7 @@ fn internal_statuses_observed(repository: &Repository, scope: Option<&str>, requ
     // around every concurrent status scan elsewhere) could interleave writes
     // to the same index file. A function documented and relied on as
     // read-only must not write at all, regardless of the perf upside.
-    options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false);
+    let mut options = worktree_status_options();
     // Do not enable rename detection here, including for a scoped directory.
     // It compares added/deleted contents and a Windows trace measured 27-33s
     // merely opening the large `work` scope. Rename detection is cosmetic for
@@ -1831,8 +1843,7 @@ fn authenticated_fetch_options(username: String, access_token: String) -> git2::
 
 fn validate_path(path: &str) -> Result<(), String> {
     if path.trim().is_empty() { return Err("Repository path is empty".into()); }
-    if !Path::new(path).is_dir() { return Err("The selected folder does not exist".into()); }
-    Ok(())
+    recent::check_folder(Path::new(path)).map_err(String::from)
 }
 
 // A trailing '/' or '\' (routinely present when a folder path is pasted from

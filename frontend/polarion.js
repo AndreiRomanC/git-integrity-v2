@@ -232,7 +232,10 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
   let parentDocumentProject = null;
   const documentProject = () => documentRepositoryPath !== context?.repository_path ? parentDocumentProject || project : project;
   const statusByMode = {};
-  const modeHint = () => mode === 'projects' ? 'Find a project, then select it to continue.' : mode === 'tasks' ? 'Find tasks in the selected project. Add a selected task to your commit list explicitly.' : 'Find a StructDoc by name in the selected project, or open an exact Polarion document link.';
+  const modeHint = () => mode === 'projects' ? 'Choose a project to search its tasks and documents.'
+    : mode === 'tasks' ? 'Select a task to view details, set it as primary or add it to your commit list.'
+    : workspace.document ? 'Load or refresh elements from Polarion to update the local copy.'
+    : 'Find a document or open a link, then select the StructDoc to load its elements.';
   const say = text => { statusByMode[mode] = text; el('Status').textContent = text; };
   const make = (tag, text, className = '') => { const node = document.createElement(tag); node.textContent = text; node.className = className; return node; };
   const button = (text, action) => { const node = make('button', text); node.type = 'button'; node.disabled = busy; node.addEventListener('click', action); return node; };
@@ -241,10 +244,10 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     const shared = session?.snapshot();
     if (shared) {
       state = shared.state === 'connected' ? 'connected' : shared.state === 'sign_in_required' ? shared.windowClosed ? 'closed' : 'required' : 'unknown';
-      text = shared.state === 'connected' ? 'Connected · Polarion read access verified'
+      text = shared.state === 'connected' ? 'Connected'
         : shared.state === 'sign_in_required' ? 'Not connected to Polarion · open the portal to reconnect'
         : shared.state === 'failed' ? 'Connection check did not complete · retry when available'
-        : 'Connection not checked · Search verifies access';
+        : 'Connection not checked';
     }
     el('Connection').dataset.state = state; el('ConnectionPanel').dataset.state = state; el('Connection').textContent = text;
     el('Connect').textContent = state === 'required' ? 'Sign in to Polarion ↗' : 'Open Polarion ↗';
@@ -253,6 +256,8 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       : state === 'closed' ? 'Open the Polarion window to reconnect, then retry. Sign in there only if asked; Edge has a separate session.'
       : state === 'connected' ? 'The last read request succeeded. This Polarion window has its own session; Edge sign-in is separate.'
       : 'Access has not been verified. Open Polarion to sign in, or Search to check an existing session. Saved snapshots do not prove a connection.';
+    el('ConnectionHint').hidden = !['required', 'closed'].includes(state);
+    el('Connection').title = el('ConnectionHint').textContent;
   };
   session?.subscribe(() => { if (dialog.open) connection('unknown', ''); });
   const update = () => {
@@ -273,9 +278,10 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     el('OpenDocument').disabled = busy || !context || !el('DiagnosticUrl').value.trim();
     el('DocumentSource').disabled = busy;
     const docProject = documentProject();
-    el('SearchScope').textContent = !docProject ? 'Select a project in Projects to search Polarion. Saved local data remains available.'
-      : (el('DocumentSource').value === 'containers' ? 'Searches work-item IDs and titles' : 'Searches document names; older servers may use matching element titles') +
-        ' in ' + docProject.id + (parentDocumentProject ? ' · parent project’s StructDoc source.' : '.') + ' Explicit search only; successful results may be cached for 2 minutes.';
+    const customDocs = el('DocumentSource').value === 'containers';
+    el('DocumentQuery').placeholder = customDocs ? 'Work item ID or title…' : 'Document name or path · at least 3 characters';
+    el('SearchScope').textContent = !docProject ? 'Choose a project to search by name, or open a LiveDoc link below.'
+      : (customDocs ? 'Search work-item IDs and titles' : 'Search document names') + ' in ' + docProject.id + (parentDocumentProject ? ' · parent project' : '') + ' · Results may be cached for 2 minutes.';
     el('TaskSearchButton').disabled = busy || !project || !context;
     el('DocumentSearchButton').disabled = busy || !docProject || !context;
     el('TaskQuery').disabled = el('Assigned').disabled = el('TaskStatus').disabled = !project || busy;
@@ -283,7 +289,8 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     el('Connect').disabled = busy;
     el('View').disabled = busy || !selected;
     el('View').textContent = mode === 'documents' ? 'Read details · server' : 'Read details';
-    el('SelectionActions').hidden = !selected || mode === 'projects';
+    // Element inspection already has its own refresh button below the local list.
+    el('SelectionActions').hidden = !selected || mode === 'projects' || (mode === 'documents' && !selected.associationEligible);
     el('PrimaryButton').hidden = mode !== 'tasks'; el('PrimaryButton').disabled = busy || selected?.kind !== 'tasks';
     el('Associate').hidden = mode !== 'documents'; el('Associate').disabled = busy || !selected?.associationEligible;
     el('CheckWriteAccess').disabled = busy || !context || workspace.document?.kind !== 'document';
@@ -291,10 +298,12 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     el('Previous').disabled = busy || !lastSearch || page <= 1; el('Next').disabled = busy || !lastSearch || !more;
     el('Pages').hidden = !lastSearch || (page <= 1 && !more);
     el('User').hidden = !otherUser && (!el('Assigned').checked || !!identity?.id);
+    el('OtherHint').hidden = !otherUser;
     el('UseMe').hidden = !otherUser; el('OtherUser').hidden = otherUser;
     el('Identity').textContent = otherUser ? 'Filtering another user' : identity ? (identity.name || identity.id) + ' · ' + (identity.source === 'portal' ? 'detected / remembered' : 'remembered user ID') : 'User not detected yet';
     const shownProject = mode === 'documents' ? docProject : project;
     el('ChosenProject').textContent = shownProject ? shownProject.id + ' · ' + shownProject.name + (mode === 'documents' && parentDocumentProject ? ' · parent StructDocs' : '') : 'No project selected · choose one in Projects';
+    el('ChosenProject').title = el('ChosenProject').textContent;
   };
   const clearResults = () => { selected = null; lastSearch = null; documentSearchPending = false; el('ResultSummary').hidden = true; el('ResultSummary').textContent = ''; el('Results').replaceChildren(); el('Results').hidden = true; more = false; update(); };
   const clearDetail = () => { detail = null; el('Detail').hidden = true; el('Detail').replaceChildren(); el('ElementDetail').hidden = true; el('ElementDetail').replaceChildren(); };
@@ -339,7 +348,7 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     detail = snapshot;
     const isElement = mode === 'documents' && workspace.elements?.some(item => item.id === snapshot.id);
     const pane = el(isElement ? 'ElementDetail' : 'Detail'); pane.hidden = false; pane.replaceChildren();
-    if (!isElement) { el('ElementDetail').hidden = true; el('ElementDetail').replaceChildren(); }
+    const other = el(isElement ? 'Detail' : 'ElementDetail'); other.hidden = true; other.replaceChildren();
     if (mode === 'documents') pane.append(make('small', origin === 'local' ? 'LOCAL SNAPSHOT · no server request' : 'READ FROM POLARION · read-only preview', 'polarion-detail-origin'));
     pane.append(make('h3', snapshot.title), make('small', snapshot.id + (mode === 'documents' ? ' · Last read: ' + (snapshot.fetched_at || 'unknown') : ' · Local snapshot read ' + (snapshot.fetched_at || 'at an unknown time')) + '. Refresh explicitly for current data.'));
     const list = make('dl', '');
@@ -350,22 +359,40 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       const refresh = button('Read this element · server', () => { if (!busy) { selectSnapshot(snapshot); return readSelected(); } });
       refresh.disabled = false; // Handler guards busy; a completed read must leave this usable.
       pane.append(refresh);
-      pane.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }
+    pane.scrollIntoView?.({ block: 'nearest', behavior: isElement ? 'smooth' : 'auto' });
   }
   function selectSnapshot(snapshot, associationEligible = false, origin = 'local') {
     selected = { id: snapshot.id.split('/').pop(), title: snapshot.title, resourceId: snapshot.id,
       kind: snapshot.kind === 'document' ? 'documents' : snapshot.item_type === 'task' ? 'tasks' : 'containers',
       associationEligible: snapshot.kind === 'document' || associationEligible };
-    showDetail(snapshot, origin); update();
+    update(); showDetail(snapshot, origin);
     for (const row of el('Elements').children) row.setAttribute('aria-pressed', String(row.dataset.id === snapshot.id));
   }
   function savedCard(target, title, snapshot, isDoc) {
     target.replaceChildren();
-    const copy = make('div', ''); copy.append(make('strong', title), make('small', snapshot ? snapshot.id + ' · ' + snapshot.title + ' · ' + (snapshot.status || 'Status not returned') : isDoc ? 'No StructDoc associated. Open a document to preview and associate it.' : 'No primary task yet. Select a task to save its details.'));
-    if (isDoc) copy.append(make('small', snapshot ? (workspace.elements_complete ? (workspace.elements?.length || 0) + ' elements saved · last read ' + (workspace.elements_saved_at || 'unknown') : 'Elements not loaded yet.') +
-      (workspace.elements_complete && workspace.elements_revision !== (snapshot.fields?.revision || '') ? ' Document revision changed; refresh elements before using them in commits.' : '') +
-      ' Local data is available without sign-in. Only explicit server actions refresh it.' : 'Find a document below, preview it, then choose Use this StructDoc & load elements. Previewing alone does not load elements.'));
+    const copy = make('div', '', 'polarion-saved-info');
+    target.dataset.empty = String(!snapshot);
+    const name = snapshot ? snapshot.title : isDoc
+      ? 'Choose a document to use its elements in submodule commits.' : 'Choose a task below to save it as primary.';
+    const identity = make('span', name);
+    if (snapshot) {
+      identity.setAttribute('data-copy-text', '');
+      identity.append(make('code', snapshot.id));
+    }
+    copy.append(make('strong', title), identity);
+    if (snapshot && isDoc) {
+      const loaded = polarionElementsState(workspace);
+      const savedAt = workspace.elements_saved_at;
+      const date = savedAt && new Date(savedAt);
+      const when = date && Number.isFinite(date.getTime()) ? ' · ' + date.toLocaleString() : '';
+      const state = loaded === 'not_loaded' ? 'Elements not loaded yet. Load them to use commit references.'
+        : loaded === 'revision_changed' ? 'The document revision changed. Refresh elements before using them in commits.'
+        : workspace.elements.length + ' elements saved locally' + when;
+      const summary = make('small', state); summary.dataset.state = loaded;
+      summary.title = [snapshot.status, snapshot.fields?.revision && 'Revision ' + snapshot.fields.revision, savedAt].filter(Boolean).join(' · ');
+      copy.append(summary);
+    } else if (snapshot && snapshot.status) copy.append(make('small', polarionTaskState(snapshot.status).label));
     target.append(copy); if (!snapshot) return;
     const actions = make('div', '', 'polarion-card-actions');
     actions.append(button(isDoc ? 'View local snapshot' : 'View saved', () => { if (!busy) { selectSnapshot(snapshot, isDoc); if (isDoc) say('Showing saved document details. No server request; this does not verify the connection.'); } }),
@@ -373,29 +400,54 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
         const result = await read(snapshot.kind, snapshot.id); if (!current(ticket)) return;
         connection('connected', 'Connected · Polarion read access verified');
         const saved = await save(isDoc ? 'document' : 'primary', result.snapshot); if (!current(ticket)) return;
-        workspace = saved; showDetail(result.snapshot); say('Snapshot refreshed and saved locally. Polarion unchanged.');
+        workspace = saved; clearResults(); showDetail(result.snapshot);
+        say('Snapshot refreshed and saved locally. Polarion unchanged.');
       })));
-    if (isDoc) actions.append(button('View saved elements', () => { if (!busy) { renderElements(); el('DocumentElements').scrollIntoView?.({ block: 'start', behavior: 'smooth' }); } }),
-      button(workspace.elements_complete ? 'Refresh elements · server' : 'Load elements · server', loadElements));
+    if (isDoc) {
+      if (workspace.elements_complete) {
+        const jump = button('View saved elements', () => {
+          if (!busy) { el('ElementQuery').focus(); el('DocumentElements').scrollIntoView?.({ block: 'nearest' }); }
+        });
+        jump.className = 'polarion-jump-elements';
+        actions.append(jump);
+      }
+      const load = button(workspace.elements_complete ? 'Refresh elements · server' : 'Load elements · server', loadElements);
+      load.className = 'polarion-load-elements';
+      actions.append(load);
+    }
     actions.append(button(isDoc ? 'Unlink locally' : 'Remove association', () => action(async ticket => {
       const saved = await save(isDoc ? 'document' : 'primary'); if (!current(ticket)) return;
-      workspace = saved; clearDetail(); if (isDoc) renderElements(); say('Local association removed. Nothing deleted in Polarion.');
+      workspace = saved; clearDetail();
+      if (isDoc) { clearResults(); el('DocumentFinder').open = true; }
+      say('Local association removed. Nothing deleted in Polarion.');
     })));
     target.append(actions);
   }
   function renderSaved() {
     if (context) polarionRememberDocument(documentRepositoryPath, workspace);
-    savedCard(el('Primary'), 'Primary task · local association', workspace.primary_task, false);
-    savedCard(el('Document'), workspace.document ? 'Selected StructDoc · local source for submodule commit references' : 'Saved on this computer · no StructDoc selected', workspace.document, true);
-    el('DocumentElements').hidden = !workspace.document;
-    el('DocumentScope').textContent = context ? 'StructDoc source for submodule commits: ' + documentRepositoryPath + (documentRepositoryPath !== context.repository_path ? ' · parent project; task/project associations stay scoped to the current repository.' : '') : '';
+    const doc = workspace.document, state = polarionElementsState(workspace);
+    const badge = el('DocBadge');
+    badge.dataset.state = state;
+    badge.hidden = !doc;
+    badge.textContent = !doc ? '' : state === 'ready' ? 'Loaded' : state === 'revision_changed' ? 'Outdated' : 'Selected';
+    el('TabDocuments').title = !doc ? 'No StructDoc selected' : (doc.title || doc.id) + ' · ' +
+      (state === 'ready' ? workspace.elements.length + ' elements loaded locally'
+        : state === 'revision_changed' ? 'Refresh elements for this revision' : 'Elements not loaded yet');
+    savedCard(el('Primary'), workspace.primary_task ? 'Primary task' : 'No primary task', workspace.primary_task, false);
+    savedCard(el('Document'), doc ? 'Selected StructDoc · source for submodule commits' : 'No StructDoc selected', doc, true);
+    el('DocumentElements').hidden = !doc || state === 'not_loaded';
+    el('FinderTitle').textContent = doc ? 'Find another StructDoc' : 'Find on Polarion';
+    const parentSource = context && documentRepositoryPath !== context.repository_path;
+    el('DocumentScope').hidden = !parentSource;
+    el('DocumentScope').textContent = parentSource ? 'Source: ' + documentRepositoryPath + ' · parent project' : '';
+    el('DocumentScope').title = el('DocumentScope').textContent;
     el('ElementModuleFilter').hidden = !moduleName;
     el('ElementModuleName').textContent = 'Only ' + moduleName;
   }
   function renderElements() {
     // Task/project searches must not rebuild a potentially large hidden
     // StructDoc list. Its saved data is rendered only when that tab is used.
-    if (mode !== 'documents') { el('Elements').replaceChildren(); return; }
+    if (mode !== 'documents' || !workspace.document) { el('Elements').replaceChildren(); return; }
     const query = el('ElementQuery').value || '', type = el('ElementType').value || '';
     const all = workspace.elements || [];
     const types = [...new Set(all.map(item => item.item_type || '(unknown)'))].sort();
@@ -408,17 +460,15 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     for (const item of rows) {
       const row = button('', () => { if (!busy) selectSnapshot(item); }); row.className = 'polarion-element';
       row.dataset.id = item.id; row.setAttribute('aria-pressed', String(detail?.id === item.id));
-      row.append(make('span', item.id.split('/').pop() + ' · ' + item.title), make('small', (item.item_type || 'Type unavailable') + ' · ' + (item.status || 'Status unavailable')));
+      row.append(make('span', item.id.split('/').pop(), 'polarion-item-id'), make('span', item.title),
+        make('small', item.item_type || 'Type unavailable'), make('small', item.status || 'Status unavailable'));
       el('Elements').append(row);
     }
     el('ElementEmpty').hidden = rows.length > 0;
-    el('ElementEmpty').textContent = all.length ? 'No saved elements match these filters. Clear filters to see the complete saved list.' : 'No elements saved. Load elements from the selected StructDoc using the server button above.';
-    el('ElementSummary').textContent = workspace.document ? rows.length + ' shown / ' + all.length + ' saved elements · ' +
-      (workspace.elements_complete ? 'All source pages read ' + workspace.elements_saved_at : 'Elements not loaded yet') +
-      (workspace.elements_revision ? ' · source revision ' + workspace.elements_revision : '') +
-      (workspace.elements_complete && workspace.elements_revision !== (workspace.document.fields?.revision || '') ? '. Document metadata changed; Refresh elements · server to update the saved list.' : '') +
-      (workspace.document.kind === 'workitem' ? '. Direct outgoing linked items only; not a recursive hierarchy.' : '. Document work-item order is preserved.') +
-      ' Types come from Polarion; unavailable details are not silently excluded.' : 'Associate a document, then read its elements.';
+    el('ElementEmpty').textContent = all.length ? 'No matching elements. Clear filters to see all saved elements.' : 'This document returned no elements.';
+    const source = workspace.document?.kind === 'workitem' ? ' · Direct links only' : '';
+    el('ElementSummary').textContent = rows.length + ' of ' + all.length + source +
+      (workspace.elements_revision ? ' · Revision ' + workspace.elements_revision : '');
   }
   async function readAndSaveElements(documentSnapshot, ticket) {
     const started = Date.now();
@@ -443,12 +493,14 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       }
       documentSnapshot.fetched_at = new Date().toISOString();
       const saved = await save('elements', documentSnapshot, all); if (!current(ticket)) return;
-      workspace = saved; renderElements(); outcome = 'saved';
+      workspace = saved; outcome = 'saved';
+      el('DocumentFinder').open = false;
+      clearResults(); clearDetail();
       connection('connected', 'Connected · Polarion read access verified');
       say('Selected StructDoc for submodule commits: ' + (documentSnapshot.title || documentSnapshot.id) + '. Saved ' + all.length + ' elements outside Git.' + (incomplete ? ' ' + incomplete + ' entries have unavailable details; select and Read details.' : '') +
         (limited ? ' Optional element metadata was unavailable; the compatible field set was used.' : '') +
         (!documentSnapshot.fields?.revision ? ' The server did not supply a revision; concurrent edits cannot be ruled out.' : ' Source revision: ' + documentSnapshot.fields.revision));
-      el('DocumentElements').scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+      el('TabBody').scrollTop = 0;
     } finally {
       log(`polarion: elements_load outcome=${current(ticket) ? outcome : 'stale'} pages=${pages} duration_ms=${Date.now() - started} saved_complete=${current(ticket) && polarionElementsState(workspace) === 'ready'} write_access=not_verified no_server_writes=true`);
     }
@@ -478,7 +530,7 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     if (mode === 'documents') {
       const local = items.filter(item => item.local).length;
       el('ResultSummary').hidden = false; el('ResultSummary').textContent = pending ? 'Saved match below · searching Polarion…'
-        : (items.length - local) + (cached ? ' cached server results' : ' server results') + ' · ' + local + ' local matches. Local snapshots are not server search results.';
+        : (items.length - local) + (cached ? ' cached server results' : ' server results') + ' · ' + local + ' local matches';
     }
     if (!items.length) el('Results').append(make('p', mode === 'documents' ? 'No server matches returned. Your selected local document, if any, remains available above. Try another fragment or open its exact link.' :
       kind === 'tasks' && el('TaskStatus').value ? `No ${polarionTaskState(el('TaskStatus').value).label} tasks match this search. Choose All to include other workflow states.` :
@@ -487,15 +539,16 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       const row = button('', () => {
         if (busy) return;
         if (kind === 'projects') { chooseProject(item); return; }
+        for (const sibling of el('Results').children) sibling.setAttribute('aria-pressed', String(sibling === row));
         if (item.local && workspace.document?.id === item.id) { selectSnapshot(workspace.document, true); say('Showing the local document snapshot. Read details · server refreshes it explicitly.'); return; }
         selected = { ...item, kind, resourceId: kind === 'documents' ? item.id : (kind === 'containers' ? documentProject() : project).id + '/' + item.id, associationEligible: ['documents', 'containers'].includes(kind) };
-        clearDetail();
-        for (const sibling of el('Results').children) sibling.setAttribute('aria-pressed', String(sibling === row));
-        update();
+        clearDetail(); update();
+        el('SelectionActions').scrollIntoView?.({ block: 'nearest' });
       });
       // Results remain selectable after the operation's busy state ends.
       row.disabled = false; row.className = 'polarion-result'; row.setAttribute('aria-pressed', 'false');
-      row.append(make('strong', item.id), make('span', item.title + (item.item_type ? ' · ' + item.item_type : '')));
+      const suffix = item.item_type && item.item_type !== 'task' ? ' · ' + item.item_type : '';
+      row.append(make('strong', item.id), make('span', item.title + suffix));
       if (kind === 'tasks') {
         const status = polarionTaskState(item.status);
         const badge = make('small', status.label, 'polarion-task-status');
@@ -569,7 +622,7 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       const tokenSearch = moduleSearch && result.document_query_variant && !['module_id_contains', 'module_contains'].includes(result.document_query_variant);
       if (kind === 'documents') el('DocumentHint').textContent = moduleSearch
         ? 'Compatibility search via owning Work Item → Document links.' + (result.document_query_variant === 'workitem_title_prefix' ? ' Matched element titles, then verified their actual Document links.' : tokenSearch ? ' This server used a token/prefix or exact-name lookup, not unrestricted substring matching.' : '') + ' Empty documents, reference-only documents and title-only matches may be missing. No complete catalog is implied.'
-        : 'Search covers accessible documents in the selected project. Select a result to read its full details; an exact link is optional.';
+        : 'Select a result to preview it or load its elements.';
       if (kind === 'documents') {
         log(`polarion: document_search source=server cached=${Boolean(result.catalog_cached)} server_matches=${result.matched || 0} saved_only=${localOnly.length} variant=${result.document_query_variant || 'catalog'}`);
         say('Server search: ' + (result.matched || 0) + ' matches' + (localOnly.length ? ' · ' + localOnly.length + ' saved locally' : '') +
@@ -596,7 +649,7 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       selectSnapshot(result.snapshot, true, 'server');
       connection('connected', 'Connected · read access verified');
       el('DocumentHint').textContent = 'Exact LiveDoc read successfully. Catalog access is not required for this document.';
-      say('Document opened for preview. Use this StructDoc & load elements selects the source and reads its work items for submodule commits.' + (result.metadata_fallback ? ' Only basic metadata was available on this server.' : '') + ' Nothing changed in Polarion.');
+      say('Document opened for preview. Select this StructDoc to load its elements for submodule commits.' + (result.metadata_fallback ? ' Only basic metadata was available on this server.' : '') + ' Nothing changed in Polarion.');
     });
   }
   async function readSelected(saveAs = '') {
@@ -616,13 +669,16 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       if (!write && workspace.elements?.some(s => s.id === result.snapshot.id)) write = 'element';
       if (write) {
         const saved = await save(write, result.snapshot, null, workspace.document?.id || null); if (!current(ticket)) return;
-        workspace = saved; if (write === 'document') renderElements();
+        if (write === 'document' && workspace.document?.id !== saved.document?.id) {
+          el('ElementQuery').value = ''; el('ElementType').value = '';
+        }
+        workspace = saved;
       }
       showDetail(result.snapshot); say(write === 'document'
         ? 'Selected StructDoc for submodule commits: ' + (result.snapshot.title || result.snapshot.id) + '. Load or refresh its elements before including references. Polarion unchanged.'
         : write ? 'Snapshot saved outside Git. Polarion unchanged.' : 'Read-only details loaded. Use Set primary task / Use this StructDoc to save the association.');
       if (saveAs === 'document') {
-        renderSaved(); renderElements();
+        renderSaved();
         try { await readAndSaveElements({ ...result.snapshot }, ticket); }
         catch (error) {
           if (current(ticket)) log(`polarion: document_associated elements_ready=${polarionElementsState(workspace) === 'ready'} elements_load_failed=true no_server_writes=true`);
@@ -731,6 +787,12 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
     if (lastSearch?.kind === 'tasks') search('tasks', 1, { ...lastSearch, taskStatus: el('TaskStatus').value, taskCursors: { 1: '0:1:0' } });
     else { clearResults(); clearDetail(); }
   });
+  el('DocumentFinder').addEventListener('toggle', () => {
+    if (busy || mode !== 'documents' || el('DocumentFinder').open) return;
+    if (lastSearch || selected?.associationEligible) {
+      clearResults(); clearDetail(); say(modeHint());
+    }
+  });
   el('DocumentSearchButton').addEventListener('click', () => search(el('DocumentSource').value || 'documents'));
   el('DocumentSource').addEventListener('change', () => {
     if (!busy) {
@@ -772,10 +834,12 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
       for (const key of Object.keys(statusByMode)) delete statusByMode[key];
       connection('unknown', 'Connection not checked · Search verifies access');
       for (const id of ['ProjectQuery','TaskQuery','DocumentQuery','ElementQuery','User']) el(id).value = '';
+      el('DocumentFinder').open = true;
+      for (const section of el('PanelDocuments').querySelectorAll('details:not(#polarionDocumentFinder)')) section.open = false;
       el('DiagnosticUrl').value = ''; el('DiagnosticReport').replaceChildren();
       el('WriteReport').replaceChildren(); el('WriteSummary').textContent = 'Permissions not checked. Select a LiveDoc, then run the explicit server check.';
       el('DiagnosticSummary').textContent = 'Optional, explicit GET checks. Results stay in this tab and the log.';
-      el('DocumentHint').textContent = 'Search by name above, or paste an exact LiveDoc link to open it directly.';
+      el('DocumentHint').textContent = 'Previewing a document leaves the selected StructDoc unchanged.';
       el('Context').textContent = ''; el('ElementType').value = ''; clearResults(); clearDetail(); renderSaved(); renderElements();
       dialog.showModal(); say('Reading local Polarion associations…');
       try {
@@ -800,7 +864,8 @@ function createPolarionTaskPicker({ invoke, addMessage, log = () => {}, onDocume
           log(`polarion: document_search_context scope=parent source=${parentContext?.project ? 'project_association' : savedProjectId ? 'saved_document' : 'current_project_fallback'} local_context_read=${parentContext ? 'ok' : 'unavailable'} no_http_requests=true`);
         }
         log(`polarion: workspace_loaded document_scope=${documentRepositoryPath === loaded.repository_path ? 'current' : 'parent'} elements=${workspace.elements?.length || 0} state=${polarionElementsState(workspace)} no_http_requests=true`);
-        say('Local snapshots loaded; no server request made. Search tasks, choose a project or open StructDocs.');
+        el('DocumentFinder').open = !workspace.document;
+        say(modeHint());
       } catch (error) { if (generation === ticket) say(String(error)); }
       finally { if (generation === ticket && dialog.open) { busy = false; update(); renderSaved(); renderElements(); el(project ? 'TaskQuery' : 'ProjectQuery').focus(); } }
     },

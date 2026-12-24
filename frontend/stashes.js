@@ -1,10 +1,11 @@
 (function(global) {
+  const activity = typeof module !== 'undefined' && module.exports ? require('./git-activity.js') : global.GitActivity;
   const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function describe(entry) {
     const match = /^(?:WIP on|On) (.*?):\s*(.*)$/.exec(entry.message || '');
     const branch = entry.source_branch === undefined ? (match?.[1] || '') : (entry.source_branch || '');
     const title = match ? match[2].replace(/^[a-f0-9]{7,40}\s+/i,'') : entry.message;
-    return {branch, title:title || 'Saved changes', date: entry.timestamp ? new Date(entry.timestamp*1000).toLocaleString(undefined,{year:'numeric',month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : ''};
+    return {branch, title:title || 'Saved changes', date: entry.timestamp ? activity.displayDate(entry.timestamp, true) : ''};
   }
   function fileRow(file) {
     const stageOnly=file.default_source==='index';

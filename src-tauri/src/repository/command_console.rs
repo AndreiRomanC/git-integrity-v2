@@ -115,6 +115,22 @@ pub fn run_git_command(repository_path: String, args: String) -> Result<RawGitRe
 
 pub(in crate::repository) fn is_definitely_read_only_terminal_command(input: &str) -> bool {
     if input.chars().any(|ch| matches!(ch, '\n' | '\r' | ';' | '|' | '&' | '>' | '<' | '`')) || input.contains("$(") { return false; }
+    // A project reload changes the active graph and cancels in-progress inspections.
+    // These are exact checks from the console, not a blanket exemption for commands
+    // such as "branch", "stash", or "submodule" which also have mutating forms.
+    if matches!(input.trim(),
+        "git branch -vv" | "git remote -v" | "git stash list" | "git submodule status --recursive"
+        | "git merge-base HEAD origin/main" | "git merge-base HEAD origin/master"
+        | "git merge-base HEAD main" | "git merge-base HEAD master"
+    ) {
+        return true;
+    }
+    // Branch picker uses fully qualified, single-argument refs. Keep the
+    // exact grammar in sync with findBranchStartCommit (no shell expansion).
+    if let Some(reference) = input.strip_prefix("git merge-base HEAD refs/") {
+        return (reference.starts_with("heads/") || reference.starts_with("remotes/"))
+            && reference.chars().all(|ch| ch.is_alphanumeric() || "._/@+=-".contains(ch));
+    }
     let Ok(parts) = tokenize_git_args(input) else { return false };
     let Some(program) = parts.first().map(|part| part.to_ascii_lowercase()) else { return false };
     if program == "git" {
@@ -257,6 +273,29 @@ pub async fn run_terminal_command(repository_path: String, command_text: String)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_checks_skip_reload_only_for_the_exact_inspections() {
+        for check in [
+            "git branch -vv", "git remote -v", "git stash list", "git submodule status --recursive",
+            "git merge-base HEAD main", "git merge-base HEAD master",
+            "git merge-base HEAD origin/main", "git merge-base HEAD origin/master",
+            "git merge-base HEAD refs/heads/feature/app-v2",
+            "git merge-base HEAD refs/remotes/upstream/release_1.2",
+        ] {
+            assert!(is_definitely_read_only_terminal_command(check), "{check}");
+            for extra in [" > out", " && git add .", " | cat", " ; echo done", " extra", "\ngit add ."] {
+                assert!(!is_definitely_read_only_terminal_command(&format!("{check}{extra}")));
+            }
+        }
+        for command in [
+            "git merge-base HEAD refs/heads/other$SHELL", "git merge-base HEAD refs/remotes/a/%PATH%",
+            "git branch -vv other", "git remote add mirror local", "git stash", "git stash pop",
+            "git submodule update --init --recursive", "git submodule foreach --recursive git reset",
+        ] {
+            assert!(!is_definitely_read_only_terminal_command(command), "{command}");
+        }
+    }
 
     #[test]
     fn submodule_update_gets_the_long_budget_only_for_real_update_commands() {

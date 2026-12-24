@@ -307,3 +307,63 @@ test('recovery details offer only the verified action and identify the parent co
     assert.doesNotMatch(h.details.html, /Checked-out commit|Detached HEAD|SUBMODULE COMMIT/);
   }
 });
+
+function clickHarness(kind = 'submodule') {
+  const h = harness(), events = {}, opened = [], inspected = [], timers = new Map();
+  h.state.entries[0].kind = kind;
+  let time = 1000, sequence = 0;
+  Object.assign(h.sandbox, {
+    Date: class extends Date { static now() { return time; } },
+    ensureNavigationStatus: async () => ({ refreshed: false }),
+    setTimeout(run, delay) { const id = ++sequence; timers.set(id, { run, at: time + delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    openDirectory(path) { opened.push(path); h.state.currentPath = path; h.state.selectedEntry = null; },
+    openSubmoduleMenu(entry) { inspected.push(entry.name); },
+  });
+  h.sandbox.refs.fileList = { addEventListener(name, fn) { events[name] = fn; } };
+  vm.runInContext(app.slice(app.indexOf('let lastExplorerClick ='), app.indexOf('function renderExplorer(')) +
+    '\nlet fileListDelegationAttached = false;\n' + functionSource('attachFileListDelegation') + '\nattachFileListDelegation();', h.sandbox);
+  return { ...h, opened, inspected,
+    click(name = 'a') { events.click({ target: { closest: s => s === '[data-entry]' && { dataset: { entry: 'modules/' + name } } } }); },
+    async advance(ms) {
+      await tick(); // Settle already resolved status checks before jumping the clock.
+      time += ms;
+      for (const [id, timer] of timers) if (timer.at <= time) { timers.delete(id); timer.run(); }
+      await tick();
+    },
+  };
+}
+
+test('Explorer reads folders and submodules at 250 ms, skips fast double clicks and ignores late replies', async () => {
+  for (const kind of ['folder', 'submodule']) {
+    const fast = clickHarness(kind);
+    fast.click(); assert.equal(fast.renders[0].name, 'a');
+    await fast.advance(249); fast.click(); await fast.advance(900);
+    assert.deepEqual(fast.opened, ['modules/a']); assert.equal(fast.calls.length, 0);
+    const slow = clickHarness(kind);
+    slow.click(); await slow.advance(249); assert.equal(slow.calls.length, 0);
+    await slow.advance(1); assert.deepEqual(slow.calls.map(c => c.command), ['entry_details']);
+    await slow.advance(549); slow.click(); assert.deepEqual(slow.opened, ['modules/a']);
+    const before = slow.renders.length; slow.details(0, 'a'); await tick();
+    assert.equal(slow.renders.length, before); assert.equal(slow.calls.length, 1);
+    assert.ok(slow.logs.some(line => line.includes('phase=details_discarded')));
+    const separate = clickHarness(kind);
+    separate.click(); await separate.advance(801); separate.click(); await separate.advance(250);
+    assert.deepEqual(separate.opened, []); assert.equal(separate.calls.length, 2);
+  }
+});
+test('clicking another row cancels pending details and ordinary file clicks stay immediate', async () => {
+  const h = clickHarness('folder');
+  h.click(); await h.advance(200); h.click('b'); await h.advance(250);
+  assert.deepEqual(h.calls.map(c => c.args.relativePath), ['modules/b']);
+  const file = clickHarness('file'); file.click(); await file.advance(0);
+  assert.equal(file.calls[0].command, 'entry_details');
+});
+test('a disconnected submodule opens inspection once even on a slow double click', async () => {
+  for (const delay of [110, 510]) {
+    const h = clickHarness(); h.state.entries[0].submodule_initialized = false;
+    h.click(); await h.advance(delay); h.click(); await h.advance(900);
+    assert.deepEqual(h.opened, []); assert.deepEqual(h.inspected, ['a']);
+    assert.deepEqual(h.calls.map(c => c.command), ['entry_details']);
+  }
+});

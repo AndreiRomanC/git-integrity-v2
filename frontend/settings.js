@@ -2,6 +2,7 @@
    on explicit clicks. Service/host results never contain or persist tokens. */
 (function (root) {
   'use strict';
+  const activity = typeof module !== 'undefined' && module.exports ? require('./git-activity.js') : root.GitActivity;
   const methods = { session: 'Existing GitHub API session', environment_token: 'Token from environment', git_credentials: 'Git credential manager / configured helper', github_cli: 'GitHub CLI', portal_session: 'Polarion window session' };
   const labels = { unchecked: 'Not checked', checking: 'Checking…', connected: 'Connected · last check', sign_in_required: 'Sign-in required', failed: 'Connection not verified' };
   function key(service, host, repository = '') { return JSON.stringify([service, host.toLowerCase(), repository]); }
@@ -34,7 +35,11 @@
       text(service + '-user', result?.login ? result.login + (result.name && result.name !== result.login ? ' · ' + result.name : '') : service === 'polarion' && result?.state === 'connected' ? 'Current user not identified' : 'Account not verified');
       text(service + '-method', methods[result?.method] || (service === 'polarion' ? methods.portal_session : 'Detected when you check or sign in. Existing GitHub credentials are reused.'));
       text(service + '-detail', busy ? (result?.interactive ? 'Complete sign-in in the Git credential manager or browser window. You can close Settings while waiting.' : 'Checking this account…') : result?.detail || (service === 'github' ? (localLoading ? 'Reading repository settings…' : host ? 'Check to identify the account used by GitHub features.' : context ? 'No supported GitHub remote in this repository.' : 'Open a repository to see its GitHub connection.') : 'This app’s Polarion window has its own session; Edge sign-in is separate.'));
-      text(service + '-checked', result?.checkedAt ? 'Last check: ' + new Date(result.checkedAt).toLocaleString() : '');
+      const checkedAt = result?.checkedAt;
+      const checked = el(service + '-checked');
+      const when = Number.isFinite(checkedAt) ? activity.displayDate(checkedAt / 1000, true) : '';
+      checked.textContent = when ? 'Last check · ' + when : '';
+      checked.title = when ? new Date(checkedAt).toString() : '';
       el(service + '-check').disabled = !invoke || busy || (service === 'github' && (!host || localLoading));
       el(service + '-connect').disabled = !invoke || busy || (service === 'github' && (!host || localLoading));
       if (service === 'github') el('github-open').disabled = !invoke || !host;

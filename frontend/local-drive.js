@@ -1,4 +1,5 @@
 (function attachLocalDrive(global) {
+  const activity = typeof module !== 'undefined' && module.exports ? require('./git-activity.js') : global.GitActivity;
   function escapeHtml(value = '') {
     return String(value).replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
   }
@@ -31,9 +32,7 @@
   }
 
   function displayDate(seconds) {
-    if (!seconds) return '';
-    try { return new Date(seconds * 1000).toLocaleDateString(); }
-    catch { return ''; }
+    return seconds ? activity.displayDate(seconds) : '';
   }
 
   function displayEncoding(encoding) {

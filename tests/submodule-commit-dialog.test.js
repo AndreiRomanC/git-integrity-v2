@@ -7,12 +7,13 @@ function promptHarness() {
   const nodes = new Map();
   function $(id) {
     if (!nodes.has(id)) nodes.set(id, { handlers: {}, value: '', hidden: false, disabled: false,
+      classList: { toggle(name, active) { this[name] = active; } },
       addEventListener(type, fn) { this.handlers[type] = fn; }, removeEventListener(type) { delete this.handlers[type]; },
       showModal() { this.open = true; }, close() { this.open = false; }, focus() {}, select() {} });
     return nodes.get(id);
   }
   let notify, context, allowed = true, disposed = 0;
-  const sandbox = { $, invoke: () => { throw new Error('No Git or server operation expected'); }, jsPerfLog() {},
+  const sandbox = { $, navigator: { platform: 'MacIntel' }, invoke: () => { throw new Error('No Git or server operation expected'); }, jsPerfLog() {},
     createPolarionCommitReferences(options) { notify = options.onChange; assert.ok(options.editor); return { setContext(value) { context = value; }, canSubmit: () => allowed,
       message: base => base + '\n\nPolarion: OEM-1', dispose: () => { disposed++; } }; } };
   vm.createContext(sandbox); vm.runInContext(app.match(/function customPrompt\([^]*?\n}/)[0], sandbox);
@@ -80,4 +81,22 @@ test('an empty top message keeps the submodule commit editable without creating 
   vm.createContext(sandbox); vm.runInContext(app.match(/async function commitSubmoduleChanges\([^]*?\n}/)[0], sandbox);
   await sandbox.commitSubmoduleChanges({ kind: 'submodule', name: 'module', relative_path: 'modules/module', submodule_current_branch: 'feature' });
   assert.deepEqual(defaults, ['']); assert.deepEqual(calls, []);
+});
+
+test('personal notes keep multi-line editing and cancel without leaking layout to submodule commits', async () => {
+  const h = promptHarness(), dialog = h.$('#appPromptDialog'), editor = h.$('#appPromptTextarea');
+  const note = h.sandbox.customPrompt('src/example', 'Draft', { note: true, multiline: true });
+  assert.equal(dialog.classList['note-editor'], true);
+  assert.equal(h.$('#appPromptMessage').textContent, 'src/example');
+  assert.equal(editor.value, 'Draft');
+  editor.handlers.keydown({ key: 'Enter' });
+  assert.equal(dialog.open, true);
+  dialog.handlers.cancel();
+  assert.equal(await note, null);
+  const next = h.sandbox.customPrompt('Commit message', '', { multiline: true });
+  assert.equal(dialog.classList['note-editor'], false);
+  assert.equal(editor.placeholder, '');
+  assert.equal(editor.value, '');
+  h.$('#appPromptCancel').handlers.click();
+  assert.equal(await next, null);
 });

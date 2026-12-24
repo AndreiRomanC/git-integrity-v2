@@ -171,7 +171,11 @@ fn stash_review_selected_restore_protects_live_work_and_ignored_obstacles() {
     git(&f.path, &["add", ".gitignore"]).unwrap();
     git(&f.path, &["commit", "-m", "Ignore"]).unwrap();
     f.write("new.txt", "ignored live\n");
-    assert!(restore_stash_paths(f.path.clone(), 0, vec!["new.txt".into()]).is_err());
+    let error = restore_stash_paths(f.path.clone(), 0, vec!["new.txt".into()]).unwrap_err();
+    assert!(
+        error.contains("file already exists") || error.contains("ignored file"),
+        "{error}"
+    );
     assert_eq!(f.read("new.txt"), "ignored live\n");
 }
 #[test]
@@ -353,7 +357,12 @@ fn stash_pop_ipc_returns_conflicts_keeps_original_and_blocks_dirty_tree() {
         ))
     };
     f.write("a.txt", "local\n");
-    assert!(pop().is_err());
+    let refusal = pop().unwrap_err();
+    assert!(refusal.contains("uncommitted work") && refusal.contains("0 untracked"));
+    assert_eq!(
+        list_stashes(f.path.clone()).unwrap().stashes[0].id,
+        entry.id
+    );
     assert_eq!(f.read("a.txt"), "local\n");
     git(&f.path, &["commit", "-am", "diverge"]).unwrap();
     assert!(pop().unwrap());
@@ -424,4 +433,31 @@ fn stash_review_refuses_target_switch_even_at_same_commit() {
     assert!(restore.unwrap_err().contains("destination"));
     assert_eq!(f.read("a.txt"), "base\n");
     assert_eq!(list_stashes(f.path.clone()).unwrap().stashes[0].id, id);
+}
+
+#[test]
+fn stash_review_untracked_obstacle_blocks_the_entire_selection_and_keeps_stash() {
+    let f = Fixture::new();
+    f.write("a.txt", "saved tracked\n");
+    f.write("z-new.txt", "saved untracked\n");
+    stash_changes(f.path.clone()).unwrap();
+    let stash = list_stashes(f.path.clone()).unwrap().stashes.remove(0);
+    f.write("z-new.txt", "new local work\n");
+    let index = f.root.join(".git/index");
+    let before = fs::read(&index).unwrap();
+    let error = restore_stash_paths(f.path.clone(), 0, vec!["a.txt".into(), "z-new.txt".into()])
+        .unwrap_err();
+    assert!(
+        error.contains("an untracked file") && error.contains("stash was kept"),
+        "{error}"
+    );
+    let refusal = pop_stash(f.path.clone(), 0).unwrap_err();
+    assert!(refusal.contains("1 untracked"), "{refusal}");
+    assert_eq!(f.read("a.txt"), "base\n");
+    assert_eq!(f.read("z-new.txt"), "new local work\n");
+    assert_eq!(fs::read(index).unwrap(), before);
+    assert_eq!(
+        list_stashes(f.path.clone()).unwrap().stashes[0].id,
+        stash.id
+    );
 }
