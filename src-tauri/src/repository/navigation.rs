@@ -33,7 +33,12 @@ pub async fn navigation_status(repository_path: String) -> Result<NavigationStat
     off_main_thread(move || navigation_status_inner(&repository_path)).await
 }
 
+#[cfg(test)]
 fn refresh_navigation_status_inner(repository_path: String, head_oid: String, branch: String, force_fresh: bool) -> Result<Vec<Change>, String> {
+    refresh_navigation_status_with_progress(repository_path, head_oid, branch, force_fresh, None)
+}
+
+fn refresh_navigation_status_with_progress(repository_path: String, head_oid: String, branch: String, force_fresh: bool, progress: Option<&status_progress::Progress>) -> Result<Vec<Change>, String> {
     let same_head = |status: &NavigationStatus| status.head_oid == head_oid && status.branch == branch;
     if !same_head(&navigation_status_inner(&repository_path)?) {
         return Err("Repository HEAD/branch changed. Refresh repository before continuing.".into());
@@ -41,7 +46,7 @@ fn refresh_navigation_status_inner(repository_path: String, head_oid: String, br
     if force_fresh { invalidate_git_metadata(&repository_path); }
     let epoch = status_cache_epoch(&repository_path);
     perf_log(&format!("refresh_navigation_status: force_fresh={force_fresh} phase=status_request"), Duration::ZERO);
-    let changes = refresh_status_inner_from(repository_path.clone(), "refresh_navigation_status")?;
+    let changes = refresh_status_inner_from(repository_path.clone(), "refresh_navigation_status", progress)?;
     if !same_head(&navigation_status_inner(&repository_path)?) {
         return Err("Repository HEAD/branch changed during verification. Refresh repository before continuing.".into());
     }
@@ -56,11 +61,12 @@ fn refresh_navigation_status_inner(repository_path: String, head_oid: String, br
 }
 
 #[tauri::command]
-pub async fn refresh_navigation_status(repository_path: String, head_oid: String, branch: String, force_fresh: Option<bool>) -> Result<Vec<Change>, String> {
+pub async fn refresh_navigation_status(webview: tauri::Webview, repository_path: String, head_oid: String, branch: String, force_fresh: Option<bool>, status_preview: Option<status_progress::Preview>) -> Result<Vec<Change>, String> {
+    let progress = status_preview.map(|preview| preview.attach(webview));
     let queued = Instant::now();
     off_main_thread(move || {
         perf_log("refresh_navigation_status: phase=worker_queue", queued.elapsed());
-        refresh_navigation_status_inner(repository_path, head_oid, branch, force_fresh.unwrap_or(false))
+        refresh_navigation_status_with_progress(repository_path, head_oid, branch, force_fresh.unwrap_or(false), progress.as_ref())
     }).await
 }
 use std::hash::{Hash, Hasher};

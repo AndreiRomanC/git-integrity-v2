@@ -23,6 +23,7 @@ mod module_cache;
 mod perf_logging;
 pub mod comparison_diagnostics;
 pub mod status_diagnostics;
+pub mod status_progress;
 mod ipc_diagnostics;
 mod publish_diagnostics;
 mod process_control;
@@ -489,6 +490,10 @@ fn log_status_scan_wait(repository_key: &str, request: &str, queued: Instant) {
 }
 
 fn recent_full_statuses(repository: &Repository, repository_path: &str, caller: &str) -> Result<Vec<(String, String, bool)>, String> {
+    recent_full_statuses_with_progress(repository, repository_path, caller, None)
+}
+
+fn recent_full_statuses_with_progress(repository: &Repository, repository_path: &str, caller: &str, progress: Option<&status_progress::Progress>) -> Result<Vec<(String, String, bool)>, String> {
     let started = Instant::now();
     let request = format!("{} policy=recent_cache", perf_logging::request_context(caller));
     let key = repo_lock_key(repository_path);
@@ -522,7 +527,12 @@ fn recent_full_statuses(repository: &Repository, repository_path: &str, caller: 
     perf_log(&format!("{} {request}", perf_logging::cache_lookup_label("full_status", &key, None, cache_age, FRESH_STATUS_REUSE_WINDOW, "fresh_full_scan")), Duration::ZERO);
     let captured_epoch = capture_status_cache_epoch(repository_path, "recent_full_statuses");
     let step = Instant::now();
-    let statuses = internal_statuses_observed(repository, None, &request)?;
+    // Only the two read-only Explorer flows opt in, inside the existing
+    // single-flight gate. The cache always receives a complete scan or nothing.
+    let statuses = match progress {
+        Some(progress) => progress.scan(repository, repository_path, &request, captured_epoch)?,
+        None => internal_statuses_observed(repository, None, &request)?,
+    };
     perf_log("recent_full_statuses: MISS, fresh scan", step.elapsed());
     let published = publish_full_status_if_epoch_current(repository_path, captured_epoch, &statuses, "recent_full_statuses");
     perf_log(&format!("status_request: {request} decision=scanned published={published} changes={}", statuses.len()), started.elapsed());
@@ -1725,6 +1735,14 @@ fn internal_statuses(repository: &Repository, scope: Option<&str>) -> Result<Vec
     internal_statuses_observed(repository, scope, &request)
 }
 
+fn status_row(entry: git2::StatusEntry<'_>) -> Option<(String, String, bool)> {
+    let path = entry.path()?.to_string();
+    let value = entry.status();
+    let staged = value.intersects(Status::INDEX_NEW | Status::INDEX_MODIFIED | Status::INDEX_DELETED | Status::INDEX_RENAMED | Status::INDEX_TYPECHANGE);
+    let code = if value.contains(Status::CONFLICTED) { "U" } else if value.contains(Status::WT_NEW) { "??" } else if value.intersects(Status::WT_DELETED | Status::INDEX_DELETED) { "D" } else if value.intersects(Status::INDEX_NEW) { "A" } else if value.intersects(Status::WT_RENAMED | Status::INDEX_RENAMED) { "R" } else { "M" };
+    Some((path, code.to_string(), staged))
+}
+
 fn internal_statuses_observed(repository: &Repository, scope: Option<&str>, request: &str) -> Result<Vec<(String, String, bool)>, String> {
     let total_started = Instant::now();
     let repo_id = anonymized_repository_id(&repository.workdir().unwrap_or_else(|| repository.path()).to_string_lossy());
@@ -1768,12 +1786,7 @@ fn internal_statuses_observed(repository: &Repository, scope: Option<&str>, requ
     })?;
     let query_elapsed = query_started.elapsed();
     let collect_started = Instant::now();
-    let result = statuses.iter().filter_map(|entry| {
-        let path = entry.path()?.to_string(); let value = entry.status();
-        let staged = value.intersects(Status::INDEX_NEW | Status::INDEX_MODIFIED | Status::INDEX_DELETED | Status::INDEX_RENAMED | Status::INDEX_TYPECHANGE);
-        let code = if value.contains(Status::CONFLICTED) { "U" } else if value.contains(Status::WT_NEW) { "??" } else if value.intersects(Status::WT_DELETED | Status::INDEX_DELETED) { "D" } else if value.intersects(Status::INDEX_NEW) { "A" } else if value.intersects(Status::WT_RENAMED | Status::INDEX_RENAMED) { "R" } else { "M" };
-        Some((path, code.to_string(), staged))
-    }).collect::<Vec<_>>();
+    let result = statuses.iter().filter_map(status_row).collect::<Vec<_>>();
     let collect_elapsed = collect_started.elapsed();
     let untracked = result.iter().filter(|(_, code, _)| code == "??").count();
     let staged = result.iter().filter(|(_, _, staged)| *staged).count();
@@ -3121,17 +3134,17 @@ pub fn tag_details(repository_path: String, tag_name: String) -> Result<TagDetai
 // the app can't watch the filesystem itself, but it can cheaply re-check status at the moments that
 // actually matter (regaining window focus, opening the Working tree drawer)
 // instead of only on a full manual Refresh or the next unrelated action.
-// Always a fresh scan, deliberately bypassing the status cache — the whole
-// point is "what's actually on disk right now".
+// Reuses only a recent complete status under the existing single-flight gate.
 #[tauri::command]
-pub async fn refresh_status(repository_path: String, diagnostic_request_id: Option<u64>) -> Result<Vec<Change>, String> {
+pub async fn refresh_status(webview: tauri::Webview, repository_path: String, diagnostic_request_id: Option<u64>, status_preview: Option<status_progress::Preview>) -> Result<Vec<Change>, String> {
+    let progress = status_preview.map(|preview| preview.attach(webview));
     let timing = Arc::new(ipc_diagnostics::IpcTiming::new("refresh_status", diagnostic_request_id));
     let worker_timing = timing.clone();
     let queued = Instant::now();
     let result = off_main_thread(move || {
         worker_timing.mark("worker_started");
         perf_log("refresh_status: phase=worker_queue", queued.elapsed());
-        let result = refresh_status_inner(repository_path);
+        let result = refresh_status_inner_from(repository_path, "refresh_status", progress.as_ref());
         worker_timing.mark("worker_finished");
         result
     }).await;
@@ -3139,17 +3152,24 @@ pub async fn refresh_status(repository_path: String, diagnostic_request_id: Opti
     result
 }
 
+#[cfg(test)]
 fn refresh_status_inner(repository_path: String) -> Result<Vec<Change>, String> {
-    refresh_status_inner_from(repository_path, "refresh_status")
+    refresh_status_inner_from(repository_path, "refresh_status", None)
 }
 
-fn refresh_status_inner_from(repository_path: String, caller: &str) -> Result<Vec<Change>, String> {
+fn refresh_status_inner_from(repository_path: String, caller: &str, progress: Option<&status_progress::Progress>) -> Result<Vec<Change>, String> {
     let started = Instant::now();
     validate_path(&repository_path)?;
-    let repo = internal_repository(&repository_path)?;
+    // Explorer already resolved the exact worktree. If a nested checkout
+    // loses its .git link, never report its parent's changes in this window.
+    let repo = if progress.is_some() {
+        internal_submodule_repository(Path::new(&repository_path))?
+    } else {
+        internal_repository(&repository_path)?
+    };
     perf_log(&format!("refresh_status: caller={caller} phase=validate_and_open"), started.elapsed());
     let status_epoch = status_cache_epoch(&repository_path);
-    let internal = recent_full_statuses(&repo, &repository_path, caller)?;
+    let internal = recent_full_statuses_with_progress(&repo, &repository_path, caller, progress)?;
     let metadata_started = Instant::now();
     let statuses = internal.clone();
     let changes = internal.into_iter().map(|(path, status, staged)| Change { status, path, staged }).collect();

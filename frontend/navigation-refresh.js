@@ -6,7 +6,7 @@
   if (root) root.GitDrillDownNavigationRefresh = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  function create({ invoke, current, changed = () => {}, refreshed = () => {}, log = () => {} }) {
+  function create({ invoke, current, changed = () => {}, refreshed = () => {}, log = () => {}, preview = () => null }) {
     const jobs = new Map();
     // Clean owns temporary checkouts until its final display refresh, including
     // recovery after failure. Browsing must not inspect those intermediate HEADs.
@@ -67,9 +67,17 @@
         job.phase = 'refreshing'; job.refreshStartedAt = Date.now(); changed(); log('started', target, Date.now() - started);
         // Uses the same backend single-flight status scan and mutation epochs
         // as Working tree/Refresh; navigation clicks join, never queue reruns.
-        const changes = await invoke('refresh_navigation_status', {
-          repositoryPath: target.repositoryPath, headOid: before.head_oid, branch: before.branch, forceFresh,
-        });
+        // A normal root recheck can report progress to the current folder.
+        // Leave child verification and post-mutation refreshes on their usual path.
+        const listener = !target.submodulePath && !readStatus && !completeWith
+          ? preview(target, () => !interrupted() && current(target) && !isUpdating(target.owner)) : null;
+        let changes;
+        try {
+          changes = await invoke('refresh_navigation_status', {
+            repositoryPath: target.repositoryPath, headOid: before.head_oid, branch: before.branch, forceFresh,
+            ...listener?.args,
+          });
+        } finally { listener?.close(); }
         if (!current(target)) return { obsolete: true };
         if (isUpdating(target.owner)) return deferred();
         if (interrupted()) return { obsolete: true };

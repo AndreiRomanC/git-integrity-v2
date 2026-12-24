@@ -1733,7 +1733,7 @@ async function openRepositoryFast(path, options = {}) {
     closeSubmoduleGraph(); // a stale submodule context must never survive switching repositories
     Object.assign(state, data);
     setRepositoryOriginForPath(data.repository.path, options.origin || null, { preserve: false });
-    state.changes = []; state.statusReady = false; state.activeSubmodule = null;
+    state.changes = []; state.statusReady = false; state.statusOpenFailed = false; state.activeSubmodule = null;
     state.graphPrimaryBranch = null; // a different repository's branches share nothing with the last one's picker choice
     state.allCommits = data.commits; state.historyScope = ''; state.historyKind = ''; state.view = 'explorer'; state.commanderPath = ''; state.commanderRows = [];
     state.remoteRef = data.branches.find(branch => branch.remote)?.name || '';
@@ -1760,9 +1760,13 @@ async function openRepositoryFast(path, options = {}) {
 
 async function completeRepositoryOpenStatus(path, generation, openStarted) {
   try {
-    // The one and only full status scan in this whole flow.
+    // One verification request, including any intermediate read-only updates.
     jsPerfLog('statusRefresh requested reason=fast_repository_open', 0);
-    const changes = await invoke('refresh_status', { repositoryPath: path });
+    const preview = state.submodule_paths?.length ? startStatusPreview(path, generation, () => !state.statusReady) : null;
+    let changes;
+    try {
+      changes = await invoke('refresh_status', { repositoryPath: path, ...preview?.args });
+    } finally { preview?.close(); }
     // A newer open, or the real loadRepository, already ran (or is running)
     // since this fast-open started — its own state is what should stay on
     // screen, not this catching up a moment later and overwriting it.
@@ -1776,10 +1780,64 @@ async function completeRepositoryOpenStatus(path, generation, openStarted) {
     // reuses a fresh full scan instead of running its own scoped one when
     // one's already sitting there (see worktree_status's own doc comment).
     if (state.view === 'explorer') await openDirectory(state.currentPath, { force: true, keepVisible: true, preserveSelection: true, explorerOnly: true });
+    if (generation !== repoOpenGeneration || state.repository?.path !== path) return;
     render();
     status(`${state.commits.length} commits loaded`);
     ipcDiagnostics?.applied(changes);
-  } catch (error) { handleError(error); }
+  } catch (error) {
+    if (generation !== repoOpenGeneration || state.repository?.path !== path) return;
+    state.statusOpenFailed = !state.statusReady;
+    paintStatusPreview(null);
+    handleError(error);
+  }
+}
+
+function startStatusPreview(owner, generation, valid) {
+  const repository = state.repository;
+  const started = performance.now();
+  const current = () => generation === repoOpenGeneration && state.repository === repository && repository.path === owner && valid();
+  const watch = window.GitDrillDownStatusProgress.watch({
+    Channel: window.__TAURI__?.core?.Channel, repository, folder: state.currentPath, modules: state.submodule_paths,
+    current, paint: paintStatusPreview, prioritize: args => invoke('prioritize_status_folder', args),
+    log: label => jsPerfLog(`status_progress: ${label}`, performance.now() - started),
+  });
+  if (!watch) return null;
+  state.statusWatch = watch;
+  return { args: watch.args, close() {
+    const displayed = watch.current();
+    watch.close();
+    if (state.statusWatch !== watch) return;
+    state.statusWatch = null;
+    if (displayed && state.statusReady) paintStatusPreview(null);
+  } };
+}
+
+// Patch the badges, never replace a file button during a double-click or
+// disturb selection, scroll, the details view or the user's commit message.
+function paintStatusPreview(preview) {
+  updateChangeBadge();
+  if (state.view === 'explorer') {
+    const rows = refs.fileList.querySelectorAll('[data-entry]');
+    // A cached folder may have been drawn before its verification began.
+    if (!explorerRenderState.visibleEntries && preview) {
+      const shown = new Set([...rows].map(row => row.dataset.entry));
+      explorerRenderState.visibleEntries = new Map(state.entries.filter(entry => shown.has(entry.relative_path)).map(entry => [entry.relative_path, entry]));
+    }
+    for (const row of rows) {
+      const entry = explorerRenderState.visibleEntries?.get(row.dataset.entry);
+      if (!entry) continue;
+      const hint = preview?.hint(entry);
+      const old = row.querySelector('.git-state');
+      if (!old || (!hint && !old.hasAttribute('data-preview'))) continue;
+      const next = hint ? (hint.status || 'checked') : null;
+      if (next !== old.getAttribute('data-preview')) old.outerHTML = gitState(entry, hint);
+    }
+    updateFolderChangeCount();
+  }
+  if (refs.changesDrawer.classList.contains('open')) {
+    if (!state.statusReady || preview) renderStatusPreview(preview);
+    else renderChanges();
+  }
 }
 
 async function rememberParentReturn(target) {
@@ -2094,8 +2152,7 @@ function render() {
   refs.runCurrentUtrud.hidden = true;
   $('#showFolderChanges').hidden = state.view !== 'explorer' || !loaded;
   $('#addSubmodule').hidden = state.view !== 'explorer' || !loaded;
-  const folderChangeCount = loaded ? state.changes.filter(change => !state.currentPath || change.path === state.currentPath || change.path.startsWith(`${state.currentPath}/`)).length : 0;
-  $('#showFolderChanges').textContent = `Folder changes · ${folderChangeCount}`;
+  updateFolderChangeCount();
   renderCommitScope();
   $('#navExplorer').classList.toggle('active', state.view === 'explorer'); $('#navGraph').classList.toggle('active', state.view === 'graph');
   $('#navCommander').classList.toggle('active', state.view === 'commander');
@@ -3846,7 +3903,7 @@ function untrackedItemLabel(entry) {
 }
 
 function entryKindHint(entry) {
-  if (entry.status_known === false) return entry.kind === 'submodule' ? 'Submodule · status not checked' : entry.kind;
+  if (entry.status_known === false) return entry.kind === 'submodule' ? 'Submodule' : entry.kind;
   if (entry.kind === 'submodule') return submoduleHeadHint(entry);
   if (entry.kind === 'deleted-submodule') return 'Deleted Git submodule';
   if (entry.kind === 'deleted-folder') return 'Deleted tracked folder';
@@ -3854,7 +3911,14 @@ function entryKindHint(entry) {
   return untrackedItemLabel(entry) || entry.kind;
 }
 
-function gitState(entry) {
+function gitState(entry, preview) {
+  if (preview) {
+    const symbol = preview.checked ? '·' : ['•','M'].includes(preview.status) ? 'M' : preview.status === '??' ? '?' : preview.status;
+    const label = preview.checked ? 'No change reported by the parent so far'
+      : entry.kind === 'submodule' ? 'Submodule change detected' : 'Local change detected';
+    const title = `${label}${preview.staged ? ' · Staged' : ''}. Preview only. Full Git verification is still running.`;
+    return `<span class="git-state" data-preview="${esc(preview.status || 'checked')}" title="${esc(title)}"><b class="git-code-badge ${preview.checked ? 'loading' : preview.status === 'U' ? 'conflict' : 'changed'}" aria-label="${esc(title)}">${esc(symbol)}</b>${preview.staged ? '<b class="git-stage-label">Stg</b>' : ''}</span>`;
+  }
   const statusStates = {
     M: { code: 'M', label: 'Modified', tone: 'changed', detail: 'Uncommitted changes in this file.' },
     A: { code: 'A', label: 'Added', tone: 'changed', detail: 'Added to Git for the next commit.' },
@@ -4010,13 +4074,14 @@ function renderExplorer(pageStart) {
   const offset = capped ? Math.min(requestedStart, Math.floor((allEntries.length - 1) / EXPLORER_DOM_ROW_CAP) * EXPLORER_DOM_ROW_CAP) : 0;
   explorerRenderState = { path: state.currentPath, query, entries: state.entries, showAll, offset, pendingShowAll: false };
   const entries = capped ? allEntries.slice(offset, offset + EXPLORER_DOM_ROW_CAP) : allEntries;
+  if (state.statusWatch || state.statusReady === false) explorerRenderState.visibleEntries = new Map(entries.map(entry => [entry.relative_path, entry]));
   const upRow = state.currentPath ? `<button class="file-row file-grid up-row" data-go-up="1">
     <span class="file-main">${iconFor({kind:'up'})}<span class="entry-copy"><span class="entry-name">..</span><span class="entry-hint">Parent folder</span></span></span>
     <span></span><span></span><span></span>
   </button>` : '';
   const rowsHtml = entries.map(entry => `<button class="file-row file-grid ${entryHasKnownChanges(entry) ? 'has-change' : ''} ${entryHasPersonalNote(entry) ? 'has-personal-note' : ''} ${state.selectedEntry?.relative_path === entry.relative_path ? 'selected' : ''}" data-entry="${esc(entry.relative_path)}">
     <span class="file-main">${iconFor(entry)}<span class="entry-copy"><span class="entry-name" title="${esc(entry.name)}">${esc(entry.name)}${entryHasPersonalNote(entry) ? '<b class="personal-note-dot" title="Personal note">✎</b>' : ''}</span><span class="${['file', 'folder'].includes(entry.kind) && (entry.tracked || entry.status_known === false) ? 'sr-only ' : ''}entry-hint">${esc(entryKindHint(entry))}</span></span>${['folder','submodule'].includes(entry.kind) ? '<span class="folder-arrow">›</span>' : ''}</span>
-    ${gitState(entry)}<span class="file-size">${entry.kind === 'file' ? formatSize(entry.size) : '—'}</span><span class="file-modified">${formatModified(entry.modified)}</span>
+    ${gitState(entry, state.statusWatch?.current()?.hint(entry))}<span class="file-size">${entry.kind === 'file' ? formatSize(entry.size) : '—'}</span><span class="file-modified">${formatModified(entry.modified)}</span>
   </button>`).join('') || (state.currentPath ? '' : '<div class="empty-change">This folder is empty</div>');
   const showAllStub = capped ? `<div class="history-truncated-stub"><span>Showing ${offset ? (offset + 1) + '–' : ''}${offset + entries.length} of ${allEntries.length} items</span><button id="explorerShowAll">Show all ${allEntries.length}</button></div>` : '';
   jsPerfLog(`renderExplorer build HTML (${state.currentPath || '/'}, ${entries.length}${capped ? `/${allEntries.length}` : ''} rows)`, performance.now() - buildStarted);
@@ -4047,8 +4112,7 @@ function renderExplorerAfterStatusRefresh() {
   if (refs.graphSubtitle) refs.graphSubtitle.textContent = `${state.entries.length} items in ${state.currentPath || state.repository.name}`;
   if (refs.locationPath) refs.locationPath.textContent = `/${state.currentPath}${state.repositoryOrigin?.parentName ? ` · submodule of ${state.repositoryOrigin.parentName}` : ''}`;
   if (refs.goUp) refs.goUp.disabled = !state.currentPath;
-  const folderChangeCount = state.changes.filter(change => !state.currentPath || change.path === state.currentPath || change.path.startsWith(`${state.currentPath}/`)).length;
-  $('#showFolderChanges').textContent = `Folder changes · ${folderChangeCount}`;
+  updateFolderChangeCount();
   renderExplorer();
   renderCommitScope();
 }
@@ -4263,6 +4327,7 @@ const navigationRefresh = window.GitDrillDownNavigationRefresh.create({
   current: target => state.repository?.path === target.owner && repoOpenGeneration === target.generation &&
     state.repository.head_oid === target.rootHead && state.repository.current_branch === target.rootBranch,
   changed: syncNavigationRefreshNotice,
+  preview: (target, valid) => startStatusPreview(target.owner, target.generation, valid),
   refreshed: (target, changes) => {
     // Only expire listings belonging to the scanned repository. Keep the
     // currently displayed frame until its replacement is ready.
@@ -4411,6 +4476,7 @@ async function openDirectory(path, options = {}) {
   if (!state.repository) return;
   const changedContext = state.currentPath !== path;
   state.currentPath = path;
+  if (changedContext) state.statusWatch?.focus(path);
   if (changedContext || !options.preserveSelection) state.selectedEntry = null;
   if (changedContext) { resetFooterForContextChange(); clearDetails('Select a file or folder'); }
   const requestId = ++explorerRequestSeq;
@@ -9290,7 +9356,23 @@ async function showTagDetails(tagName) {
 // but rebuilding every change row's HTML and re-attaching its listeners
 // doesn't, since none of it is visible until the drawer is actually opened
 // (which already calls renderChanges() itself, in full, when it happens).
+function updateFolderChangeCount() {
+  const preview = state.statusWatch?.current();
+  const rows = preview?.rows || state.changes;
+  const count = state.currentPath
+    ? rows.filter(change => change.path === state.currentPath || change.path.startsWith(state.currentPath + '/')).length
+    : preview?.count ?? rows.length;
+  const label = preview || !state.statusReady ? (count ? `${count}+` : '…') : count;
+  $('#showFolderChanges').textContent = `Folder changes · ${label}`;
+}
+
 function updateChangeBadge() {
+  const preview = state.statusWatch?.current();
+  if (preview || (!state.statusReady && state.statusOpenFailed)) {
+    refs.workspaceSubtitle.textContent = preview?.label || 'Status not verified';
+    refs.changeBadge.textContent = preview?.count ? `${preview.count}+` : '…';
+    return;
+  }
   refs.changeBadge.textContent = state.statusReady ? state.changes.length : '…';
   refs.workspaceSubtitle.textContent = !state.repository ? 'No repository loaded' : !state.statusReady ? 'Loading status…' : state.changes.length ? `${state.changes.length} changed files` : 'Everything committed';
 }
@@ -9351,9 +9433,28 @@ async function applyWorkingTreeSelection(kind, paths, context, current) {
   }
 }
 
+function renderStatusPreview(preview) {
+  const scope = state.changesScope === 'folder' ? state.currentPath : '';
+  const rows = (preview?.rows || []).filter(row => !scope || row.path === scope || row.path.startsWith(`${scope}/`));
+  const failed = !state.statusReady && state.statusOpenFailed;
+  refs.drawerScopeTitle.textContent = scope ? `Changes in folder · /${scope}` : 'Working tree · entire repository';
+  refs.changesSummary.textContent = failed ? 'Status not verified' : preview ? `Preview · ${preview.label}` : 'Checking Git status…';
+  refs.selectionText.textContent = failed ? 'Refresh repository to retry' : 'Read-only until verification finishes';
+  $('#stageAllButton').disabled = $('#unstageAllButton').disabled = refs.commitButton.disabled = true;
+  workingTreeSelection.update([], new Set());
+  const message = failed ? 'Refresh the repository to verify local changes.' : 'Checking for changes…';
+  const limited = preview && preview.count > preview.rows.length;
+  refs.changes.innerHTML = rows.map(row => `<div class="change-row-wrap"><div class="change-row" role="option" aria-disabled="true">
+    <span></span><span class="status-code" data-status="${esc(row.status)}">${esc(row.status === '??' ? '?' : row.status)}</span>
+    <span class="change-path" title="${esc(row.path)}">${esc(row.path)}</span><span class="change-state">${esc(changeDisplayState(row, preview.roots))}</span></div></div>`).join('')
+    + (limited ? '<div class="empty-change">More changes will appear after verification.</div>' : rows.length ? '' : `<div class="empty-change">${message}</div>`);
+}
+
 function renderChanges() {
   syncDrawerPolarionReferences();
   updateChangeBadge();
+  const preview = state.statusWatch?.current();
+  if (state.statusReady === false || preview) return renderStatusPreview(preview);
   const scope = state.changesScope === 'folder' ? state.currentPath : ''; const scopedChanges = state.changes.filter(change => !scope || change.path === scope || change.path.startsWith(`${scope}/`));
   // One snapshot per list render, never one sorted submodule scan per row.
   // These are local lookups, not a cache: staging/status refreshes rebuild them.
@@ -9399,7 +9500,7 @@ function updateCommitMessageControls() {
   const scope = state.changesScope === 'folder' ? state.currentPath : '';
   const staged = state.changes.some(change => change.staged && (!scope || change.path === scope || change.path.startsWith(`${scope}/`)));
   const detached = Boolean(state.repository?.head_detached);
-  refs.commitButton.disabled = !staged || !refs.commitMessage.value.trim() || detached || commitWriteRunning || (drawerPolarionReferences && !drawerPolarionReferences.canSubmit());
+  refs.commitButton.disabled = !staged || !refs.commitMessage.value.trim() || detached || state.statusReady === false || !!state.statusWatch?.current() || commitWriteRunning || (drawerPolarionReferences && !drawerPolarionReferences.canSubmit());
   refs.commitButton.title = detached ? detachedHeadWorkMessage('commit') : '';
 }
 
@@ -10475,7 +10576,9 @@ function requestRepositoryStatusRefresh(repositoryPath, options = {}) {
 }
 
 async function refreshChangesLightweight() {
-  if (!invoke || !state.repository) return;
+  // Opening the drawer during verification must not queue a second full scan
+  // or make a failed initial check look successful.
+  if (!invoke || !state.repository || !state.statusReady || state.statusWatch?.pending()) return;
   const repositoryPath = state.repository.path;
   const stillCurrent = refreshChangesLightweightGuard();
   try {

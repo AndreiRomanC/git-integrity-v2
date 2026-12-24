@@ -200,7 +200,7 @@ fn measure(
 }
 
 // Best-effort invalidation only: a concurrent file edit need not change HEAD or the index.
-fn snapshot(repo: &Repository, path: &str) -> Result<String, &'static str> {
+pub(super) fn snapshot(repo: &Repository, path: &str) -> Result<String, &'static str> {
     if repo
         .path()
         .join("index.lock")

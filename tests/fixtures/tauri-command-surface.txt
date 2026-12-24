@@ -129,6 +129,7 @@ recent_git_commands
 active_git_commands
 stop_git_command
 refresh_status
+prioritize_status_folder
 diagnose_repository_performance
 remove_git_path
 rename_branch

@@ -47,6 +47,7 @@ pub fn run() {
             repository::load_older_commits,
             repository::tag_details,
             repository::refresh_status,
+            repository::status_progress::prioritize_status_folder,
             repository::status_diagnostics::diagnose_repository_performance,
             repository::navigation::capture_repository_return,
             repository::navigation::navigation_status,
